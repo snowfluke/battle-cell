@@ -11,7 +11,7 @@ import { ICON, ITEM_ICON } from "./icons.ts";
  * A category is told three times over, by colour, outline shape and drawing:
  *   enemy   magenta, square bar over a down-pointing wedge      mate   blue, round bar under a round dot
  *   immune  shield (grey, yellow ?, red !)                       item   gold ring with the thing in it
- *   cell    white ring with arrows going in                      sick   ring that fills
+ *   act     white ring with arrows going in, and the key          sick   ring that fills
  *   way out rectangular sign with an arrow                       spore  blue ring with a cross
  */
 export const COLOR = {
@@ -32,7 +32,7 @@ export const COLOR = {
 
 export const FONT = "Rubik, system-ui, sans-serif";
 const MAX_MARKERS = 40;
-const FAINTEST: Record<Marker["kind"], number> = { foe: 0.85, mate: 0.95, immune: 0.85, item: 0.78, cell: 0.85, sick: 0.82, exit: 0.92, way: 0.98, spore: 0.95, ping: 0.92, you: 1 };
+const FAINTEST: Record<Marker["kind"], number> = { foe: 0.85, mate: 0.95, immune: 0.85, item: 0.78, act: 1, sick: 0.82, exit: 0.92, way: 0.98, spore: 0.95, ping: 0.92, you: 1 };
 /**
  * Where the game loop puts a germ's sign, in units above the germ, and half the germ's length (client/signs.ts and
  * client/camera.ts): together they say where on the screen the germ itself is.
@@ -105,7 +105,7 @@ function rankOf(m: Marker): number {
     case "mate": return 4;
     case "spore": return 5;
     case "sick": return 3;
-    case "cell": return 2;
+    case "act": return 7;
     case "item": return 1;
     case "ping": return 3;
     case "you": return 11;
@@ -164,10 +164,10 @@ export class MarkerLayer {
       if (m.edge && (m.kind === "item" || m.kind === "sick" || (m.kind === "immune" && !m.onMe))) continue;
       if (m.kind === "mate" && m.life === "dead") continue;
       // Signs with a word under them need more room than a bare one.
-      const room = m.kind === "cell" || m.kind === "sick" ? 30 : 12;
+      const room = m.kind === "act" || m.kind === "sick" ? 30 : 12;
       const under = !m.edge && o.avoid.some((r) => m.x > r.left - room && m.x < r.right + room && m.y > r.top - room && m.y < r.bottom + room);
       // Behind a button nobody can read it. Things that matter step aside, the rest waits until it comes out.
-      if (under && (m.kind === "item" || m.kind === "cell" || m.kind === "sick")) continue;
+      if (under && (m.kind === "item" || m.kind === "sick")) continue;
       const wide = m.kind === "way" || m.kind === "exit" ? 74 : PAD.x;
       const at = m.edge || under ? this.inset(m.x, m.y, o.avoid, wide) : { x: m.x, y: m.y };
       if (o.body && m.kind !== "foe" && m.kind !== "immune" && m.kind !== "you") this.offBody(at, o.body, m.kind === "way" || m.kind === "exit" ? 46 : 20, tagged ? 30 : 0);
@@ -201,8 +201,8 @@ export class MarkerLayer {
         // Of things to take that lie together, one sign is enough.
         if (p.m.kind === "item") p.alpha = 0;
         p.named = false;
-        // The one cell that is marked never looks switched off.
-        if (p.rank < 8 && p.m.kind !== "cell") p.alpha *= 0.55;
+        // What the button means never looks switched off.
+        if (p.rank < 8 && p.m.kind !== "act") p.alpha *= 0.55;
       } else this.boxes.push(box);
     }
     // In a close fight the enemy's sign lies on the player's own germ. Then that one gets its name too.
@@ -280,7 +280,7 @@ export class MarkerLayer {
       case "mate": return this.mate(p, m);
       case "immune": return this.immune(p, m);
       case "item": return this.item(p, m);
-      case "cell": return this.cell(p);
+      case "act": return this.act(p, m);
       case "sick": return this.sick(p, m);
       case "exit": return this.exit(p, m, next, fleeing);
       case "way": return this.way(p, m);
@@ -515,21 +515,37 @@ export class MarkerLayer {
     if (p.named && m.dist < 36) this.text(itemName(m.item), p.x, y - r - 10, 12, COLOR.item);
   }
 
-  private cell(p: Placed): void {
-    const g = this.g;
-    const r = (p.m.edge ? 9 : 17) * p.k;
-    this.dot(p.x, p.y, r, p.m.edge ? "rgba(28,11,38,0.82)" : null, COLOR.white, 2.5);
-    // Four chevrons pointing in: go inside. Out of view there is only a small ring with an arrow, or it would seem to mark whatever it lies on.
-    for (let i = 0; i < 4 && !p.m.edge; i++) {
+  /** What the action button means, with its key in it: the sign and the button have to be seen as one thing. */
+  private act(p: Placed, m: Extract<Marker, { kind: "act" }>): void {
+    const r = (m.edge ? 15 : 21) * p.k;
+    this.dot(p.x, p.y, r, m.edge ? "rgba(28,11,38,0.82)" : null, COLOR.white, 3);
+    // Four chevrons pointing in: go inside. Out of view there is only a ring with an arrow, or it would seem to mark whatever it lies on.
+    for (let i = 0; i < 4 && !m.edge; i++) {
       const a = Math.PI / 4 + (i * Math.PI) / 2;
-      this.wedge(p.x + Math.cos(a) * r, p.y + Math.sin(a) * r, a + Math.PI, 5.5 * p.k, COLOR.white);
+      this.wedge(p.x + Math.cos(a) * r, p.y + Math.sin(a) * r, a + Math.PI, 6 * p.k, COLOR.white);
     }
-    g.fillStyle = COLOR.white;
-    this.dot(p.x, p.y, 2.5, COLOR.white, COLOR.white, 1);
-    if (p.m.edge) this.arrow(p, r + 12, COLOR.white, 11);
+    if (m.key !== null) this.cap(m.key, p.x, p.y);
+    else this.dot(p.x, p.y, 3, COLOR.white, COLOR.white, 1);
+    if (m.edge) this.arrow(p, r + 12, COLOR.white, 11);
     // The arrow may point down, where the word would be.
-    const below = !p.m.edge || p.m.y < this.height / 2 || Math.abs(p.m.x - this.width / 2) > (p.m.y - this.height / 2) * 1.2;
-    if (p.named) this.text("Infect", p.x, p.y + (below ? r + 12 : -r - 12), 13, COLOR.white, 800);
+    const below = !m.edge || m.y < this.height / 2 || Math.abs(m.x - this.width / 2) > (m.y - this.height / 2) * 1.2;
+    if (p.named) this.text(m.label, clamp(p.x, 60, this.width - 60), p.y + (below ? r + 14 : -r - 14), 15, COLOR.white, 800);
+  }
+  /** A key of the keyboard, as the buttons at the bottom show theirs. */
+  private cap(key: string, x: number, y: number): void {
+    const g = this.g;
+    g.beginPath();
+    g.roundRect(x - 10, y - 10, 20, 20, 4);
+    g.lineWidth = 3;
+    g.strokeStyle = COLOR.ink;
+    g.stroke();
+    g.fillStyle = COLOR.white;
+    g.fill();
+    g.font = `800 14px ${FONT}`;
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillStyle = COLOR.ink;
+    g.fillText(key, x, y + 1);
   }
 
   private you(p: Placed): void {

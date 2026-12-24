@@ -600,20 +600,25 @@ export class Space {
     return this.clearance(TISSUE, x, y, z) > r ? TISSUE : null;
   }
 
-  /** Whether something that is `where` can squeeze through a wall, and how long it has to push. Null for walls that hold. */
-  crossSeconds(c: Contact, at: V3, where: Where): number | null {
+  /**
+   * Whether something that is `where` can squeeze through a wall, and how long it has to push. Null for walls that hold. Nearly everyone holds
+   * "ahead" all the time, so plain swimming only leads where one wants to be: into cells, and out of the blood. Out of the cell one is
+   * infecting, or into the blood, takes a dash or the action button (`meant`).
+   */
+  crossSeconds(c: Contact, at: V3, where: Where, meant: boolean): number | null {
     if (c.what === "edge" || c.what === "nucleus") return null;
     if (c.what === "cell") {
-      // Getting in is easy. Getting out takes a deliberate push, or whoever keeps swimming ahead would shoot out of the far side.
-      if (!this.world.data.cells[c.id].enter) return null;
-      return where === c.id ? 0.75 : 0.22;
+      if (!this.world.data.cells[c.id].enter || (where === c.id && !meant)) return null;
+      return 0.22;
     }
     const t = this.world.data.tubes[c.id];
     if (!t || t.kind === "trunk") return null;
     const organ = this.world.organAt(at.x, at.y, at.z);
     if (organ < 0) return null;
-    // Whoever has made it into the blood stays in it: someone who just keeps swimming ahead would be out again through the far wall.
-    return where === TUBE && this.leaving[organ] ? null : this.world.data.organs[organ].wall;
+    // Out of an organ that burns, everybody gets into the blood, and stays in it until it has carried them away.
+    const burning = this.leaving[organ] === 1;
+    if (where === TUBE ? burning : !burning && !meant) return null;
+    return this.world.data.organs[organ].wall;
   }
 
   /** The other side of a wall: the first place along -n with room for a ball of radius r. */

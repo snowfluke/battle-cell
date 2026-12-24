@@ -94,6 +94,7 @@ export class BotMind {
     const dz = goal.z - f.body.z;
     const d = len3(dx, dy, dz) || 1;
     if (d > 0.6) this.turn(yawOf(dx, dz), pitchOf(dx, dy, dz), 9);
+    if (this.through(match, f)) buttons |= BTN.act;
     if (this.plan?.do === "travel" && d > 25 && f.where === TISSUE && f.body.dashCd === 0 && this.rng() < 0.02) buttons |= BTN.dash;
     return this.input(match, dx / d, dy / d, dz / d, buttons);
   }
@@ -142,7 +143,8 @@ export class BotMind {
   }
   private fleeing(match: Match, f: Fighter): boolean {
     if (this.plan?.do === "hide") return true;
-    return f.health + f.membrane < f.maxHealth * (0.36 - this.skill * 0.14) || feverDps(match.fever, match.world, f.body, match.tickNo) > 0;
+    // The clumsy ones notice too late that they are losing, and that is what makes them prey.
+    return f.health + f.membrane < f.maxHealth * (0.1 + this.skill * 0.18) || feverDps(match.fever, match.world, f.body, match.tickNo) > 0;
   }
 
   /** On the way out of a closing organ, or in the great vessels: whoever stops to fight there misses the exit. */
@@ -365,6 +367,14 @@ export class BotMind {
       }
       return s;
     }
+  }
+
+  /** The way goes on behind a wall: into the blood, or out of a cell that is not worth staying in. */
+  private through(match: Match, f: Fighter): boolean {
+    const next = match.nav.spots[this.path[0]];
+    if (!next || (this.plan?.do === "infect" && f.where === this.plan.cell)) return false;
+    const where = next.where >= 0 && match.space.burst[next.where] ? TISSUE : next.where;
+    return where !== f.where && (where === TUBE || f.where >= 0);
   }
 
   /** Notices when it does not get anywhere, and tries something else. */

@@ -36,6 +36,8 @@ export type ClientMsg =
   /** While dead: look through the next one's eyes. The server picks, so both sides always mean the same germ. */
   | { t: "watch" }
   | { t: "ping"; x: number; y: number; z: number }
+  /** Picked an organ on the body map to go to, or -1 for none. The server then shows the way into the blood. */
+  | { t: "go"; organ: number }
   | { t: "sync"; at: number };
 
 // ---------- Server to client ----------

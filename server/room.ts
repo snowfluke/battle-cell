@@ -248,6 +248,9 @@ export class Room {
         if (all.length > 0) c.watch = all[(all.findIndex((f) => f.id === c.watch) + 1) % all.length].id;
         return;
       }
+      case "go":
+        if (this.phase.name === "match" && c.fighter) c.fighter.goal = msg.organ;
+        return;
       case "ping":
         if (this.phase.name !== "match" || !c.fighter || this.clock - c.pingAt < PING_SECONDS * TICK_HZ) return;
         c.pingAt = this.clock;

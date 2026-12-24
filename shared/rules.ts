@@ -40,43 +40,43 @@ export interface GermDef {
 export const GERM: Record<Germ, GermDef> = {
   virus: {
     name: "Virus", health: 90, speed: 1.06,
-    attack: { name: "Virions", kind: "shots", dmg: 7, every: 0.85, range: 36, count: 3, speed: 38, homing: 5 },
-    trait: { name: "Inject", cooldown: 8, hostile: true },
+    attack: { name: "Virions", kind: "shots", dmg: 12, every: 0.85, range: 36, count: 3, speed: 38, homing: 5 },
+    trait: { name: "Drain", cooldown: 8, hostile: true },
   },
   bacterium: {
     name: "Bacterium", health: 108, speed: 1.03,
-    attack: { name: "Toxin", kind: "shots", dmg: 7, every: 0.3, range: 40, count: 1, speed: 60, homing: 1.6 },
+    attack: { name: "Toxin", kind: "shots", dmg: 12, every: 0.3, range: 40, count: 1, speed: 60, homing: 1.6 },
     trait: { name: "Divide", cooldown: 16, hostile: true },
   },
   fungus: {
     name: "Fungus", health: 130, speed: 0.98,
-    attack: { name: "Spores", kind: "cloud", dmg: 14, every: 0.5, range: 15, arc: 0.65 },
+    attack: { name: "Spores", kind: "cloud", dmg: 24, every: 0.5, range: 15, arc: 0.65 },
     trait: { name: "Sprout", cooldown: 11, hostile: true },
   },
   amoeba: {
     name: "Amoeba", health: 118, speed: 0.95,
-    attack: { name: "Lash", kind: "lash", dmg: 21, every: 0.8, range: 13, pull: 9 },
+    attack: { name: "Lash", kind: "lash", dmg: 36, every: 0.8, range: 13, pull: 9 },
     trait: { name: "Engulf", cooldown: 13, hostile: false },
   },
   parasite: {
     name: "Malaria", health: 95, speed: 1.12,
-    attack: { name: "Drill", kind: "lunge", dmg: 22, every: 0.95, range: 14, seconds: 0.2 },
+    attack: { name: "Drill", kind: "lunge", dmg: 38, every: 0.95, range: 14, /** Long enough to get as far as it marks. */ seconds: 0.32 },
     trait: { name: "New Coat", cooldown: 13, hostile: false },
   },
   prion: {
     name: "Prion", health: 95, speed: 1,
-    attack: { name: "Misfold ray", kind: "beam", dmg: 14, every: 0.1, range: 25, top: 37, ramp: 2.5 },
+    attack: { name: "Misfold ray", kind: "beam", dmg: 24, every: 0.1, range: 25, top: 63, ramp: 2.5 },
     trait: { name: "Convert", cooldown: 18, hostile: true },
   },
 };
 /** Numbers behind the traits. The rules that use them are in server/traits.ts. */
 export const TRAIT = {
   /** Lunges at a target and drinks its health. */
-  inject: { seconds: 0.4, reach: 22, dmg: 24 },
+  inject: { seconds: 0.5, reach: 22, dmg: 40 },
   /** A twin fights beside you. */
   divide: { seconds: 15, health: 45 },
   /** Threads hold and hurt everyone near. */
-  sprout: { radius: 11, dmg: 16, hold: 1.3 },
+  sprout: { radius: 11, dmg: 27, hold: 1.3 },
   /** Soaks up damage, then heals from it. */
   engulf: { seconds: 2, heals: 0.5, radius: 7, shove: 26 },
   /** Nearly invisible, and the immune system forgets you. */
@@ -85,17 +85,23 @@ export const TRAIT = {
   convert: { seconds: 18, reach: 34 },
 } as const;
 
+/**
+ * Bots hit softer than people, because they never miss a beat. The first number sets how long bots fight each other, and with it how long a
+ * match lasts. The second is what makes a match hard or easy, without making anything harder to do.
+ */
+export const BOT_HITS = { bots: 0.28, people: 0.65 };
+
 /** How far off the crosshair a target may be and still be picked, in radians. Thumbs get more help than a mouse. */
 export const ASSIST = { mouse: 0.4, touch: 0.62 } as const;
 
 // ---------- Growing stronger ----------
 
 /** Seconds inside a cell until it bursts. Being inside is all it takes. */
-export const INFECT_SECONDS = 3.6;
+export const INFECT_SECONDS = 3;
 export const INFECT_HEAL = 35;
 export const MAX_LEVEL = 5;
 /** Cells it takes to reach each strain level. The first one pays at once, the last takes most of a match. */
-export const CELLS_FOR = [0, 1, 2, 4, 6, 9] as const;
+export const CELLS_FOR = [0, 1, 3, 6, 10, 15] as const;
 /** Strain level as a number with a fraction: 2.5 is half way from 2 to 3. */
 export function strain(cells: number): number {
   if (cells >= CELLS_FOR[MAX_LEVEL]) return MAX_LEVEL;
@@ -104,7 +110,7 @@ export function strain(cells: number): number {
 }
 /** What each strain level adds. */
 export const LEVEL = { dmg: 0.07, health: 8 } as const;
-export const BURST_DMG = 14;
+export const BURST_DMG = 24;
 export const BURST_RADIUS = 7;
 
 /** Out of danger for this long, wounds close by themselves. */
@@ -163,7 +169,7 @@ export const IMMUNE: Record<ImmuneKind, ImmuneRule> = {
   neutrophil: { name: "Neutrophil", health: 60, speed: 10.8, r: 4.4, core: 1.3, dmg: 14, reach: 1.6, every: 1.2, windup: 0.3, sense: 13 },
   macrophage: { name: "Macrophage", health: 190, speed: 5.6, r: 8, core: 1.9, dmg: 32, reach: 3.2, every: 2.4, windup: 0.75, sense: 14 },
   tcell: { name: "Killer T cell", health: 85, speed: 12.8, r: 3.3, core: 1.2, dmg: 19, reach: 1.6, every: 1.1, windup: 0.3, sense: 26 },
-  twin: { name: "Twin", health: 45, speed: 14, r: 1.1, core: 0.95, dmg: 6, reach: 16, every: 0.7, windup: 0, sense: 34 },
+  twin: { name: "Twin", health: 45, speed: 14, r: 1.1, core: 0.95, dmg: 10, reach: 16, every: 0.7, windup: 0, sense: 34 },
 };
 /** Extra notice distance at full alert. */
 export const ALERT_SENSE = 34;
@@ -184,11 +190,11 @@ export const GERM_TEXT: Record<Germ, { attack: string; trait: string; size: stri
   prion: { attack: "Hurts more while it holds.", trait: "An immune cell changes sides.", size: "Far below 0.1 µm. You are a tangle." },
 };
 export const ORGAN_TEXT: Record<OrganId, { name: string; fact: string }> = {
-  skin: { name: "Skin", fact: "Loose ropes of collagen. Room to swim, few places to hide." },
-  brain: { name: "Brain", fact: "Its vessels are sealed. Getting in and out takes longer." },
-  liver: { name: "Liver", fact: "Walls of cells one row thick, with leaky vessels between them." },
-  spleen: { name: "Spleen", fact: "The immune system lives here. So does the best loot." },
-  lungs: { name: "Lungs", fact: "Air sacs a fifth of a millimetre wide, filling with fluid." },
+  skin: { name: "Skin", fact: "Room to swim, few places to hide." },
+  brain: { name: "Brain", fact: "Narrow gaps between large nerve cells." },
+  liver: { name: "Liver", fact: "Packed with cells to infect." },
+  spleen: { name: "Spleen", fact: "Home of the immune system. The best loot." },
+  lungs: { name: "Lungs", fact: "Wide air sacs. Few cells, long views." },
 };
 export const PATIENT_LINES = [
   "it's just a mosquito bite", "is it hot in here?", "I'll sleep it off", "I looked it up online", "my mum said drink water", "do I feel warm to you?",

@@ -176,7 +176,7 @@ export class WorldView {
 
   /**
    * Call once per frame after the camera has moved. `where` is where the player is, `travel` how far the blood in the
-   * large vessels has come, and `glow` how infected a cell looks, 0..1.
+   * large vessels has come, and `glow` how infected a cell looks, 0..1, plus 4 for the one that is picked.
    */
   update(camera: THREE.PerspectiveCamera, where: Where, travel: number, glow: (cell: number) => number, dt: number): void {
     const { world } = this.space;
@@ -206,7 +206,7 @@ export class WorldView {
     env.uFogDensity.value = this.air.density;
 
     this.room.group.visible = where >= 0;
-    env.uRoomKind.value = where < 0 ? 0 : world.data.cells[where].box ? 2 : 1;
+    env.uRoomKind.value = where >= 0 ? (world.data.cells[where].box ? 2 : 1) : where === TISSUE && world.room(cam.x, cam.y, cam.z) < 0.2 ? -1 : 0;
     if (where >= 0) {
       const data = world.data.cells[where];
       this.room.enter(where, data, this.look(ORGANS[data.organ]));

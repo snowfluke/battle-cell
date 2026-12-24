@@ -44,6 +44,8 @@ export class Fighter {
   rayOn: Fighter | null = null;
   /** People only: where to swim next to get out of a burning organ, into the last circle, or to a cell that is behind something. */
   way: Way | null = null;
+  /** People only: the organ they picked on the body map, or -1. */
+  goal = -1;
   rayT = 0;
   /** A drill or an injection under way: seconds left and who it is for. */
   lungeT = 0;

@@ -200,10 +200,10 @@ export class BodyMap {
   private readonly you: HTMLElement;
   private wait = 0;
   private time = 0;
-  private readonly tip = el("p", { class: "tip" }, "Tap an organ to mark it for your team.");
+  private readonly tip = el("p", { class: "tip" }, "Pick an organ to go there. The great vessels are drawn far too narrow, so a ride takes seconds.");
   open = false;
   /** An organ was picked in the list. */
-  onMark: (organ: OrganId) => void = () => {};
+  onPick: (organ: OrganId) => void = () => {};
 
   constructor(smallCanvas: HTMLCanvasElement, private readonly panel: HTMLElement) {
     this.figure.src = FIGURE.src;
@@ -217,9 +217,9 @@ export class BodyMap {
     // Head to hips, as they sit on the figure.
     for (const organ of ["brain", "lungs", "spleen", "liver", "skin"] as const) {
       const state = el("span", { class: "organ-state" });
-      const row = el("li", { role: "button", tabindex: "0" }, el("i", { "aria-hidden": "true" }), el("b", {}, organ === "skin" ? "Skin (the bite)" : ORGAN_TEXT[organ].name), state);
+      const row = el("li", { role: "button", tabindex: "0" }, el("i", { "aria-hidden": "true" }), el("b", {}, organ === "skin" ? "Skin (the bite)" : ORGAN_TEXT[organ].name), state, el("small", {}, ORGAN_TEXT[organ].fact));
       // The click goes on to the panel, which closes.
-      row.addEventListener("click", () => this.onMark(organ));
+      row.addEventListener("click", () => this.onPick(organ));
       this.rows.set(organ, { row, state });
       list.append(row);
     }
@@ -230,7 +230,7 @@ export class BodyMap {
       const away = (x: number, y: number) => Math.hypot(e.clientX - box.left - x, e.clientY - box.top - y);
       const spots = [...ORGANS.map((id) => ({ id, at: ORGAN_AT[id] })), { id: "lungs" as const, at: LUNG_LEFT }].map(({ id, at }) => ({ id, d: away(...this.large.at(...at)) }));
       const nearest = spots.sort((a, b) => a.d - b.d)[0];
-      if (nearest.d < 30) this.onMark(nearest.id);
+      if (nearest.d < 30) this.onPick(nearest.id);
     });
   }
 
@@ -258,7 +258,7 @@ export class BodyMap {
     }
     setText(this.you, `You are here: ${placeText(s.place)}`);
     show(this.you, s.self !== null);
-    show(this.tip, s.self !== null && s.mode !== "solo");
+    show(this.tip, s.self !== null);
     this.draw(this.large, s, true);
   }
 

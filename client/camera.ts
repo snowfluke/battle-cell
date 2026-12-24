@@ -8,7 +8,7 @@ export const ARM = { trunk: 13, tube: 8.5, tissue: 11, cell: 8 };
  * How far the lens may be outside a vessel or a cell. Their walls are only drawn from inside, so from there one looks into them as into a
  * cutaway. That beats squeezing the camera into the player's back.
  */
-const OUTSIDE = { tube: 2.4, cell: 7 };
+const OUTSIDE = { tube: 2.4, cell: 7, /** Units of the arm that count even beyond the edge of the organ. The edge is cut open towards the lens then. */ tissue: 6.5 };
 
 /** Follows the player from behind and never leaves the place they are in. */
 export class ChaseCamera {
@@ -37,9 +37,10 @@ export class ChaseCamera {
       want = world.nearTube >= 0 && world.data.tubes[world.nearTube].kind === "trunk" ? ARM.trunk : ARM.tube;
     }
     const right = { x: Math.cos(yaw), z: -Math.sin(yaw) };
-    // Straight behind, a little above, and off to one side so the player does not cover the target.
-    const lift = far === undefined ? want * 0.2 : 0;
-    const side = where === TISSUE || want === ARM.trunk ? want * 0.1 : 0;
+    // Straight behind, above, and off to one side, so that the player's own germ does not cover the target. Out in the tissue, where most
+    // fights are, that takes more: up close an enemy would be right behind one's own back.
+    const lift = far === undefined ? want * (where === TISSUE ? 0.27 : 0.2) : 0;
+    const side = where === TISSUE ? want * 0.2 : want === ARM.trunk ? want * 0.1 : 0;
     const dx = -f.x * want + right.x * side;
     const dy = -f.y * want + lift;
     const dz = -f.z * want + right.z * side;
@@ -47,12 +48,11 @@ export class ChaseCamera {
       const x = at.x + dx * k;
       const y = at.y + dy * k;
       const z = at.z + dz * k;
-      // Cells and vessels in the way dissolve. Only the edge of the organ stops the camera there.
-      if (where === TISSUE) return world.room(x, y, z) > 0.5;
+      // Cells and vessels in the way dissolve. Only the edge of the organ stops the camera there, but never so near that one's own germ fills the picture.
+      if (where === TISSUE) return k * want < OUTSIDE.tissue || world.room(x, y, z) > 0.5;
       if (where === TUBE) return world.tube(x, y, z) < OUTSIDE.tube;
       return world.cellDistance(where, x, y, z) < OUTSIDE.cell;
     };
-    // With the edge of the organ right behind the player it comes all the way in. Outside the edge there is nothing to see.
     let k = far === undefined ? 0 : 1;
     while (k < 1 && free(k + 0.05)) k += 0.05;
     const arm = Math.min(1, k) * want;

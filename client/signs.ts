@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { canSee } from "../shared/aim.ts";
+import type { Act, Stop } from "../shared/act.ts";
 import { organStatus } from "../shared/fever.ts";
 import { gap, type V3 } from "../shared/math.ts";
 import { FLAG, type FeverState, type MateSnap, type SickSnap } from "../shared/protocol.ts";
@@ -8,7 +9,7 @@ import { ORGANS, TISSUE, TUBE, type Space, type Where } from "../shared/world.ts
 import type { GermState, ImmuneState, ItemState, Marker } from "./state.ts";
 
 /** How far away each kind of sign still shows, in units. */
-const SHOW = { foe: 80, /** Germs smell each other this far, even out of view. */ smell: 62, immune: 70, item: 46, cell: 75, sick: 95, exit: 900 } as const;
+const SHOW = { foe: 80, /** Germs smell each other this far, even out of view. */ smell: 62, immune: 70, item: 46, sick: 95 } as const;
 const MOST_ITEMS = 9;
 /** Distance of edge signs from the border of the screen, in CSS pixels. */
 const EDGE = { x: 34, top: 84, bottom: 104 };
@@ -27,10 +28,12 @@ export interface Seen {
   locked: { germ: number | null; immune: number | null };
   /** False for a spore and for someone who only watches: nothing here is for them to fetch. */
   alive: boolean;
-  /** Whether the player still gets something out of infecting. */
-  hungry: boolean;
-  /** Where to swim next to get out of a burning organ, or into the last circle. */
-  way: V3 | null;
+  /** What the action button does, or is doing. */
+  act: Act | null;
+  /** The key for it, or null where there is a button on the screen. */
+  key: string | null;
+  /** The organ where the germ gets off next. */
+  stop: Stop | null;
   pings: { by: string; at: V3 }[];
   /** Point out the player's own germ. */
   tag: V3 | null;
@@ -41,8 +44,6 @@ export interface Seen {
 /** Turns what is around the player into signs on the screen. */
 export class Signs {
   private readonly v = new THREE.Vector3();
-  /** The one cell that carries the sign, kept until it is gone, so the sign does not jump about. */
-  private cell = -1;
   /** The place of the sign the crosshair is on, if it is one to swim to. */
   under: V3 | null = null;
   constructor(private readonly space: Space) {}
@@ -88,11 +89,10 @@ export class Signs {
       reach = d;
       this.under = at;
     };
-    const trunk = s.where === TUBE && world.organAt(s.eye.x, s.eye.y, s.eye.z) < 0;
-    const here = world.organAt(s.eye.x, s.eye.y, s.eye.z);
 
-    // The nearest few point the way even when they are out of view.
-    const smelled = new Set(s.germs.filter((g) => g.side === "foe" && g.life === "alive" && gap(g, s.eye) < SHOW.smell).sort((a, b) => gap(a, s.eye) - gap(b, s.eye)).slice(0, 3).map((g) => g.id));
+    // The nearest few point the way even when they are out of view, and the very nearest however far it is: there is always somebody to go for.
+    const foes = s.germs.filter((g) => g.side === "foe" && g.life === "alive" && !(g.flags & FLAG.trait && g.germ === "parasite")).sort((a, b) => gap(a, s.eye) - gap(b, s.eye));
+    const smelled = new Set(foes.filter((g, i) => i === 0 || (i < 3 && gap(g, s.eye) < SHOW.smell)).map((g) => g.id));
     for (const g of s.germs) {
       // In the needle everybody sits together. Names there would only hide them.
       if (g.side === "me" || g.life === "riding") continue;
@@ -107,7 +107,7 @@ export class Signs {
         }
         continue;
       }
-      if (g.side === "mate" || d > SHOW.foe) continue;
+      if (g.side === "mate" || (d > SHOW.foe && !smelled.has(g.id))) continue;
       // A name over a germ that nobody can see would give away the coat.
       if (g.flags & FLAG.trait && g.germ === "parasite") continue;
       const near = smelled.has(g.id);
@@ -167,42 +167,27 @@ export class Signs {
       const p = this.spot(camera, at, 0, d, false);
       if (p) out.push({ ...p, kind: "sick", progress: c.progress, mine: c.by === s.meId });
     }
-    if (s.where === TISSUE && s.hungry) {
-      const cell = this.nearestCell(s, here);
-      if (cell >= 0) {
-        const [x, y, z] = world.data.cells[cell].p;
-        const d = Math.max(0, world.cellDistance(cell, s.eye.x, s.eye.y, s.eye.z));
-        const p = this.spot(camera, { x, y, z }, 0, d, true);
-        if (p) {
-          out.push({ ...p, kind: "cell" });
-          swimTo(p, { x, y, z });
-        }
-      }
-    } else this.cell = -1;
-    if (trunk) {
-      const f = world.flow(s.eye.x, s.eye.y, s.eye.z, { x: 0, y: 0, z: 0 });
-      world.data.organs
-        .map((o, i) => ({ i, at: { x: o.mouth[0], y: o.mouth[1], z: o.mouth[2] } }))
-        .map((o) => ({ ...o, d: gap(o.at, s.eye), ahead: (o.at.x - s.eye.x) * f.x + (o.at.y - s.eye.y) * f.y + (o.at.z - s.eye.z) * f.z }))
-        .map((o) => ({ ...o, open: !["closing", "closed"].includes(organStatus(s.fever, o.i, s.tick)) }))
-        .filter((o) => o.ahead > 0 && o.d < (o.open ? SHOW.exit : 240))
-        // Somewhere worth going comes before somewhere that burns.
-        .sort((a, b) => Number(b.open) - Number(a.open) || a.d - b.d)
-        .slice(0, 2)
-        .forEach(({ i, at, d }) => {
-          const p = this.spot(camera, at, 0, d, true);
-          const st = organStatus(s.fever, i, s.tick);
-          if (!p) return;
-          out.push({ ...p, kind: "exit", organ: ORGANS[i], closing: st === "closing", closed: st === "closed" });
-          swimTo(p, at);
-        });
-    }
-    if (s.way) {
-      const p = this.spot(camera, s.way, 0, gap(s.way, s.eye), true);
+    const { act, stop } = s;
+    const mark = (at: V3, d: number, what: "cell" | "door", label: string) => {
+      const p = this.spot(camera, at, 0, d, true);
+      if (!p) return;
+      out.push({ ...p, kind: "act", what, label, key: s.key });
+      swimTo(p, at);
+    };
+    if (act?.do === "enter") mark(act.at, Math.max(0, world.cellDistance(act.cell, s.eye.x, s.eye.y, s.eye.z)), "cell", s.sick.some((c) => c.cell === act.cell && c.by !== s.meId) ? "Go in and fight" : "Infect");
+    else if (act?.do === "blood") mark(act.at, gap(act.at, s.eye), "door", "Into the blood");
+    else if (act?.do === "out" && s.where === TUBE) mark(act.at, gap(act.at, s.eye), "door", "Way out");
+    else if (act?.do === "way" && act.to === "cell") mark(act.at, gap(act.at, s.eye), "cell", "Cells");
+    else if (act?.do === "way" && s.where < 0) {
+      const p = this.spot(camera, act.at, 0, gap(act.at, s.eye), true);
       if (p) {
-        out.push({ ...p, kind: "way", into: organStatus(s.fever, here, s.tick) === "last" });
-        swimTo(p, s.way);
+        out.push({ ...p, kind: "way", into: act.to === "zone" });
+        swimTo(p, act.at);
       }
+    }
+    if (stop) {
+      const p = this.spot(camera, stop.mouth, 0, stop.far, true);
+      if (p) out.push({ ...p, kind: "exit", organ: ORGANS[stop.organ], closing: organStatus(s.fever, stop.organ, s.tick) === "closing", closed: false });
     }
     if (s.tag) {
       const p = this.spot(camera, s.tag, 2.3, 0, false);
@@ -216,34 +201,5 @@ export class Signs {
       }
     }
     return out;
-  }
-
-  /** The nearest cell worth entering, by a mix of distance and being in sight. Sticks with the last one unless another is clearly better. */
-  private nearestCell(s: Seen, organ: number): number {
-    const { world, burst } = this.space;
-    const busy = new Set(s.sick.filter((c) => c.by !== s.meId).map((c) => c.cell));
-    const score = (i: number): number => {
-      const c = world.data.cells[i];
-      if (c.organ !== organ || !c.enter || burst[i] || busy.has(i)) return Infinity;
-      return Math.max(0, gap({ x: c.p[0], y: c.p[1], z: c.p[2] }, s.eye) - (c.r[0] + c.r[1] + c.r[2]) / 3);
-    };
-    let best = this.cell >= 0 ? this.cell : -1;
-    let bestD = best >= 0 ? score(best) * 0.7 : SHOW.cell;
-    if (bestD === Infinity || bestD > SHOW.cell) {
-      best = -1;
-      bestD = SHOW.cell;
-    }
-    // Looking at every cell once in a while is plenty.
-    if (best < 0 || s.tick % 10 === 0) {
-      for (let i = 0; i < world.data.cells.length; i++) {
-        const d = score(i);
-        if (d < bestD) {
-          bestD = d;
-          best = i;
-        }
-      }
-    }
-    this.cell = best;
-    return best;
   }
 }

@@ -1,5 +1,5 @@
-import { BODY_R, BTN, type Body } from "./body.ts";
-import { gap, len3, lookDir, type V3 } from "./math.ts";
+import { BODY_R, BTN, swimKeys, type Body } from "./body.ts";
+import { clamp, gap, len3, lookDir, pitchOf, yawOf, type V3 } from "./math.ts";
 import { TISSUE, TUBE, WALL, type Space, type Where, type World } from "./world.ts";
 
 /**
@@ -25,6 +25,15 @@ export interface Way extends V3 {
   to: "blood" | "zone" | "cell";
 }
 
+/** What a player holds down, and where they look. */
+export interface Keys {
+  mx: number;
+  mz: number;
+  yaw: number;
+  pitch: number;
+  buttons: number;
+}
+
 /** What the button has to know. */
 export interface Scene {
   space: Space;
@@ -37,10 +46,14 @@ export interface Scene {
   way: Way | null;
   /** Cells with an enemy in them. */
   taken: ReadonlySet<number>;
+  /** The cell the germ one is fighting has gone into, or -1. */
+  refuge: number;
   /** Teammates who can be woken. */
   spores: readonly (V3 & { id: number; where: Where })[];
   /** Whether getting off at an organ is worth it: open, and for a while yet. */
   worth: (organ: number) => boolean;
+  /** In a fight, so this is not the moment to be taken anywhere. */
+  busy: boolean;
 }
 
 /** How far away a cell may be, from its surface. */
@@ -58,7 +71,11 @@ const INSIDE = 40;
 /** Units before an opening at which it can still be avoided. */
 const TOO_LATE = 330;
 /** Looks at a vessel before the button offers it instead of a cell, ten a second. A glance is not a wish. */
-const GAZE = 5;
+const GAZE = 8;
+/** Looks for which something new has to stay before the button says so. It must not change under a thumb. */
+const STEADY = 3;
+/** Ticks in an organ's vessels after which a germ that the stream has brought there gets out by itself. */
+const OUT_BY_ITSELF = 75;
 
 const at = (p: V3, d: V3, s: number): V3 => ({ x: p.x + d.x * s, y: p.y + d.y * s, z: p.z + d.z * s });
 const dot = (a: V3, b: V3): number => a.x * b.x + a.y * b.y + a.z * b.z;
@@ -96,7 +113,7 @@ export function straight(space: Space, p: V3, i: number): boolean {
   return space.world.cellDistance(i, p.x + (x - p.x) * k, p.y + (y - p.y) * k, p.z + (z - p.z) * k) < BODY_R + 0.6;
 }
 /** The cell to infect: near, and near to where the player looks. */
-export function cell(s: Pick<Scene, "space" | "p" | "yaw" | "pitch" | "taken">, before: Act | null, organ: number): Act | null {
+export function cell(s: Pick<Scene, "space" | "p" | "yaw" | "pitch" | "taken" | "refuge">, before: Act | null, organ: number): Act | null {
   const { space, p } = s;
   const { cells } = space.world.data;
   const look = lookDir(s.yaw, s.pitch);
@@ -112,8 +129,8 @@ export function cell(s: Pick<Scene, "space" | "p" | "yaw" | "pitch" | "taken">, 
     const far = Math.max(0, l - r);
     if (far > SIGHT) continue;
     const off = Math.max(0, Math.acos(Math.max(-1, Math.min(1, (dx * look.x + dy * look.y + dz * look.z) / l))) - Math.atan2(r, l));
-    // One with an enemy in it is for those who look straight at it.
-    const score = far / 30 + off * 0.6 + (s.taken.has(i) && off > 0 ? 2 : 0) - (before?.do === "enter" && before.cell === i ? 0.4 : 0);
+    // One with an enemy in it is for those who look straight at it, or who have driven it in there.
+    const score = far / 30 + off * 0.6 + (i === s.refuge ? -3 : s.taken.has(i) && off > 0 ? 2 : 0) - (before?.do === "enter" && before.cell === i ? 0.4 : 0);
     list.push({ i, score });
   }
   list.sort((a, b) => a.score - b.score);
@@ -309,12 +326,17 @@ export interface Stop {
 
 // ---------- Doing it ----------
 
+const same = (a: Act | null, b: Act | null): boolean =>
+  a === b || (a !== null && b !== null && a.do === b.do && (a.do !== "enter" || a.cell === (b as typeof a).cell) && (a.do !== "way" || a.to === (b as typeof a).to) && (a.do !== "ride" || a.organ === (b as typeof a).organ));
+
 /** Holds what the button offers and what the germ is doing by itself. One per player. */
 export class Pilot {
   offer: Act | null = null;
   going: Act | null = null;
   /** The next organ on the way round, if the germ is in the great vessels. It gets off there. */
   stop: Stop | null = null;
+  /** The organ picked on the body map, or -1. The germ goes there: into the blood, round, off, and out. */
+  goal = -1;
   /** Let go by, until it is behind. */
   private past = -1;
   private readonly loop: Loop;
@@ -322,35 +344,95 @@ export class Pilot {
   private since = 0;
   /** Ticks since it last left the blood. */
   private outFor = 1e9;
+  /** Ticks in this organ's vessels, or null when it went in there itself: then it stays until it is told otherwise. */
+  private broughtFor: number | null = 0;
   private gaze = 0;
+  private fresh = 0;
   private wasIn: Where = TISSUE;
+  private wasAt = -1;
   constructor(world: World) {
     this.loop = new Loop(world);
   }
 
   /** The button. Pressed again while the germ is at it, it stops. */
   press(): void {
-    if (this.going) this.going = null;
+    if (this.going) this.stopIt();
     else if (this.offer?.do === "ride") {
       this.past = this.offer.organ;
       this.stop = null;
       this.offer = null;
     } else {
+      if (this.offer?.do !== "way") this.goal = -1;
       this.going = this.offer;
       this.since = 0;
     }
   }
+  /** The player has something else in mind. */
+  stopIt(): void {
+    this.going = null;
+    this.goal = -1;
+  }
+  /** Picked on the body map. */
+  travel(organ: number): void {
+    this.goal = organ;
+    this.going = null;
+    this.past = -1;
+  }
+  /** Seconds until it gets out of the blood by itself, or null when it will not. */
+  get leavesIn(): number | null {
+    return this.wasIn === TUBE && this.wasAt >= 0 && this.broughtFor !== null && this.goal < 0 ? Math.max(0, (OUT_BY_ITSELF - this.broughtFor) / 30) : null;
+  }
 
-  /** Once a tick. Which way to swim and what to press, or null when the player swims alone. */
-  step(s: Scene, b: Body): { dir: V3; buttons: number } | null {
-    this.ticks++;
-    this.outFor++;
-    if (this.wasIn === TUBE && s.where !== TUBE) this.outFor = 0;
-    // What was begun in one kind of place is over in the next. Only a way goes through several.
-    if (this.wasIn !== s.where && this.going && !(this.going.do === "way" && s.where !== TUBE)) this.going = null;
+  /** Up and down are only keys, so what they cannot say is saved up and they are pressed in turns. */
+  private lift = 0;
+  /**
+   * One tick of the player's keys and the pilot's, made into one. `led` tells whether the germ goes somewhere by itself.
+   *
+   * The player may want to swim elsewhere meanwhile. A step into a cell or through a wall takes half a second and goes on; only "back" stops
+   * it. On a long way whoever swims aside or back does so for as long as they like, to dodge or to pick something up.
+   */
+  drive(s: Scene, b: Body, keys: Keys): Keys & { led: boolean } {
+    const lead = this.step(s, b);
+    const short = this.going !== null && this.going.do !== "way" && this.going.do !== "wake";
+    const own = short ? keys.mz < -0.5 : Math.abs(keys.mx) > 0.5 || keys.mz < -0.35 || (keys.buttons & (BTN.up | BTN.down)) !== 0;
+    if (short && own) this.stopIt();
+    if (!lead || own) return { ...keys, led: false };
+    const { dir } = lead;
+    const still = len3(dir.x, dir.y, dir.z) < 0.5;
+    const buttons = (keys.buttons & ~(BTN.up | BTN.down)) | lead.buttons;
+    if ((keys.buttons & (BTN.attack | BTN.trait)) === 0) return { mx: 0, mz: still ? 0 : 1, yaw: still ? keys.yaw : yawOf(dir.x, dir.z), pitch: still ? keys.pitch : pitchOf(dir.x, dir.y, dir.z), buttons, led: true };
+    // The shots go where the player looks, and the germ goes where it has to.
+    const k = swimKeys(dir.x, dir.y, dir.z, keys.yaw, keys.pitch);
+    this.lift += k.up;
+    const up = Math.round(clamp(this.lift, -1, 1));
+    this.lift -= up;
+    return { mx: k.mx, mz: k.mz, yaw: keys.yaw, pitch: keys.pitch, buttons: buttons | (up > 0 ? BTN.up : up < 0 ? BTN.down : 0), led: true };
+  }
+
+  /** Which way to swim and what to press, or null when the player swims alone. */
+  private step(s: Scene, b: Body): { dir: V3; buttons: number } | null {
+    const organ = s.space.world.organAt(s.p.x, s.p.y, s.p.z);
     const moved = this.wasIn !== s.where;
+    this.ticks++;
+    this.outFor = this.wasIn === TUBE && s.where !== TUBE ? 0 : this.outFor + 1;
+    if (organ === this.goal) this.goal = -1;
+    if (s.where === TUBE) {
+      // From the needle or out of the great vessels: nobody chose to be in here.
+      if (moved && this.ticks > 1) this.broughtFor = null;
+      else if (organ !== this.wasAt) this.broughtFor = 0;
+      else if (this.broughtFor !== null) this.broughtFor++;
+    }
+    // What was begun in one kind of place is over in the next. Only a way goes through several.
+    if (moved && this.going && !(this.going.do === "way" && s.where !== TUBE)) this.going = null;
     this.wasIn = s.where;
-    if (moved || this.ticks % 3 === 0) this.look(s);
+    this.wasAt = organ;
+    if (moved || this.ticks % 3 === 0) this.look(s, moved);
+    if (!this.going && this.offer) {
+      if ((this.leavesIn === 0 && this.offer.do === "out" && !s.busy) || (this.goal >= 0 && this.offer.do === "way" && this.offer.to === "blood")) {
+        this.going = this.offer;
+        this.since = 0;
+      }
+    }
     const act = this.going;
     if (act) {
       const doing = this.carryOut(s, b, act);
@@ -358,30 +440,38 @@ export class Pilot {
       if (!doing || (act.do !== "way" && act.do !== "wake" && ++this.since > 120)) this.going = null;
       else return doing;
     }
+    if (s.where !== TUBE || organ >= 0) return null;
     // Openings draw in whatever comes close, so whoever rides on keeps to the other side.
     const past = this.past >= 0 ? this.loop.to(b, this.past) : null;
-    if (past !== null && past < TURN_OFF) {
-      return { dir: this.loop.besides(b, this.past), buttons: 0 };
-    }
+    if (past !== null && past < TURN_OFF) return { dir: this.loop.besides(b, this.past), buttons: 0 };
     const { stop } = this;
     if (!stop || stop.far > TURN_OFF) return null;
     return { dir: toward(b, gap(b, stop.mouth) < 70 ? stop.into : stop.mouth), buttons: stop.far < 200 ? BTN.act : 0 };
   }
 
-  private look(s: Scene): void {
-    const chosen = this.stop?.organ;
-    this.stop = this.loop.next(s.p, (organ) => organ !== this.past && s.worth(organ), chosen) ?? this.loop.next(s.p, (organ) => organ !== this.past, chosen);
-    if (this.past >= 0 && (s.where !== TUBE || s.space.world.organAt(s.p.x, s.p.y, s.p.z) >= 0 || (this.loop.to(s.p, this.past) ?? 0) > this.loop.length * 0.9)) this.past = -1;
-    // Too close to an opening it draws the germ in whatever one does.
-    let next: Act | null = this.stop ? (this.stop.far > TOO_LATE ? { do: "ride", organ: this.stop.organ, at: this.stop.mouth } : null) : offer(s, this.going ?? this.offer);
+  /** Ten times a second: what there is to do. */
+  private look(s: Scene, moved: boolean): void {
+    if (this.past >= 0 && (s.where !== TUBE || this.wasAt >= 0 || (this.loop.to(s.p, this.past) ?? 0) > this.loop.length * 0.9)) this.past = -1;
+    if (s.where === TUBE && this.wasAt < 0) {
+      const chosen = this.stop?.organ;
+      const open = (organ: number) => organ !== this.past && !s.space.shut[organ];
+      this.stop = (this.goal >= 0 ? this.loop.next(s.p, (organ) => organ === this.goal && open(organ), chosen) : null)
+        ?? this.loop.next(s.p, (organ) => open(organ) && s.worth(organ), chosen) ?? this.loop.next(s.p, open, chosen);
+      // Too close to an opening it draws the germ in whatever one does.
+      this.offer = this.stop && this.stop.far > TOO_LATE ? { do: "ride", organ: this.stop.organ, at: this.stop.mouth } : null;
+      return;
+    }
+    this.stop = null;
+    let next = offer(s, this.going ?? this.offer);
     // Fresh out of the blood nobody wants back in, whatever they happen to look at.
     this.gaze = next?.do === "blood" ? this.gaze + 1 : 0;
-    if (next?.do === "blood" && (this.outFor < 90 || this.gaze < GAZE)) next = cell(s, this.offer, s.space.world.organAt(s.p.x, s.p.y, s.p.z)) ?? next;
-    this.offer = next;
-    if (this.going && next) {
-      const same = this.going.do === next.do && (this.going.do !== "enter" || this.going.cell === (next as { cell: number }).cell);
-      // The place on the wall moves along with the stream, and a way goes on from spot to spot. A cell that comes in sight ends the search for one.
-      if ((same && this.going.do !== "enter") || (this.going.do === "way" && this.going.to === "cell" && next.do === "enter")) this.going = next;
+    if (next?.do === "blood" && (this.outFor < 90 || this.gaze < GAZE)) next = cell(s, this.offer, this.wasAt) ?? next;
+    // The place on the wall moves along with the stream, and a way goes on from spot to spot. A cell that comes in sight ends the search for one.
+    if (this.going && next && this.going.do !== "enter" && (same(this.going, next) || (this.going.do === "way" && this.going.to === "cell" && next.do === "enter"))) this.going = next;
+    const gone = this.offer === null || (this.offer.do === "enter" && s.space.burst[this.offer.cell] === 1);
+    if (moved || gone || same(this.offer, next) || ++this.fresh >= STEADY) {
+      this.fresh = 0;
+      this.offer = next;
     }
   }
 
@@ -402,7 +492,7 @@ export class Pilot {
       }
       case "way": {
         // It has come to an end: the germ is where it was going.
-        if (this.offer?.do !== "way" && this.offer?.do !== "enter") return null;
+        if (!s.way || s.way.to !== act.to) return null;
         const d = gap(b, act.at);
         return { dir: toward(b, act.at), buttons: (d < 5 || s.where >= 0 ? BTN.act : 0) | dash(d > 14) };
       }

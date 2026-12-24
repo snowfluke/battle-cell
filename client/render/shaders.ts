@@ -12,7 +12,7 @@ export const env = {
   /** The player's own germ. The scenery parts around it and never hides it. */
   uMe: { value: new THREE.Vector3(1e4, 0, 0) },
   uNoise: { value: null as THREE.Data3DTexture | null },
-  /** From the world into the cell the player is in, whose surface is at 1 there. Kind 0: in no cell, 1: a round one, 2: a packed one. */
+  /** From the world into the cell the player is in, whose surface is at 1 there. Kind 0: in no cell, 1: a round one, 2: a packed one, -1: in no cell, and the lens is beyond the edge of the organ. */
   uRoom: { value: new THREE.Matrix4() },
   uRoomKind: { value: 0 },
 };
@@ -166,7 +166,7 @@ export const PACK_SHAPE = /* glsl */ `vec4 packShape(vec3 q) { vec3 a = q * q; a
 
 export const CELL_VERT = /* glsl */ `${PACK_SHAPE}
 uniform vec3 uCam; uniform float uTime; uniform highp sampler3D uNoise;
-in vec4 look; // seed, boxy, glow, wobble
+in vec4 look; // seed, boxy, glow (4 more for the picked one), wobble
 in vec3 tint; in vec4 nuc;
 out vec3 vObj; out vec3 vCamObj; out vec3 vWorld; out vec3 vN; flat out vec4 vLook; flat out vec3 vTint; flat out vec4 vNuc;
 void main() {
@@ -247,8 +247,11 @@ void main() {
   vec3 H = normalize(uKey + V);
   float s = max(dot(N, H), 0.0);
   col += vec3(1.0, 0.96, 0.9) * (pow(s, 70.0) * 0.4 + pow(s, 14.0) * 0.05) * uGloss;
+  float pick = step(2.0, vLook.z), sick = vLook.z - 4.0 * pick;
   // Below zero someone else is infecting it.
-  col = mix(col, (vLook.z < 0.0 ? FOE_GLOW : uGlowColor) * (0.45 + 0.9 * pow(1.0 - ndv, 1.4) + 0.5 * org), abs(vLook.z));
+  col = mix(col, (sick < 0.0 ? FOE_GLOW : uGlowColor) * (0.45 + 0.9 * pow(1.0 - ndv, 1.4) + 0.5 * org), abs(sick));
+  // The one the action button means.
+  col += pick * vec3(0.95, 1.0, 0.9) * (0.03 + pow(1.0 - ndv, 2.6) * (0.75 + 0.3 * sin(uTime * 5.0)));
   frag = vec4(tone(foggy(col, vWorld)), 1.0);
 }`;
 
@@ -337,6 +340,10 @@ void main() {
     vec3 q = (uRoom * vec4(vWorld, 1.0)).xyz;
     if ((uRoomKind > 1.5 ? packShape(q).w : length(q)) < 1.04) discard;
     partForPlayer(vWorld, 2.6);
+  } else if (uRoomKind < -0.5) {
+    // Looking in from outside: open everything on this side of the player.
+    vec3 me = uMe - uCam;
+    if (dot(vWorld - uCam, me) < dot(me, me) * 0.97) discard;
   }
   vec3 V = normalize(uCam - vWorld); vec3 N0 = normalize(vN); if (dot(N0, V) < 0.0) N0 = -N0;
   vec3 w = pow(abs(N0), vec3(4.0)); w /= w.x + w.y + w.z;

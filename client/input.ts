@@ -41,18 +41,24 @@ export class Controls {
   look = 1;
   enabled = false;
   onPing: () => void = () => {};
+  /** The action button, on the keyboard or on the screen. */
+  onAct: () => void = () => {};
   onMap: () => void = () => {};
   onMenu: () => void = () => {};
   /** A tap or click on the picture, whatever is going on; the game decides what it means (skip, next to watch). */
   onTap: () => void = () => {};
   /** Set by the HUD while only watching: a click then must not catch the mouse, or "Play again" is out of reach. */
   watching = false;
+  /** Set by the HUD while the body map is open and needs the mouse. */
+  reading = false;
 
   private fingered = false;
   private readonly keys = new Set<string>();
   private held = 0;
   private tapped = 0;
   private turnedAt = performance.now();
+  /** How far the view was swung just now, fading within a tenth of a second. */
+  private swung = 0;
   private stickId: number | null = null;
   private stickX = 0;
   private stickY = 0;
@@ -103,6 +109,10 @@ export class Controls {
   get lookIdle(): number {
     return (performance.now() - this.turnedAt) / 1000;
   }
+  /** A sharp swing of the view, in radians: the player wants to look at something else. */
+  get flick(): number {
+    return this.swung * Math.exp(-this.lookIdle / 0.1);
+  }
   /** Turns the view for the player, as with the stream. Does not count as looking. */
   nudge(dyaw: number, dpitch: number): void {
     this.yaw += dyaw;
@@ -131,6 +141,31 @@ export class Controls {
       window.addEventListener("pointerup", end);
       window.addEventListener("pointercancel", end);
     });
+  }
+
+  /** Makes an on-screen button do something once, the moment the finger comes down. */
+  tap(el: HTMLElement, what: () => void): void {
+    el.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.touch = e.pointerType !== "mouse";
+      el.classList.add("down");
+      const end = () => {
+        el.classList.remove("down");
+        window.removeEventListener("pointerup", end);
+        window.removeEventListener("pointercancel", end);
+      };
+      window.addEventListener("pointerup", end);
+      window.addEventListener("pointercancel", end);
+      what();
+    });
+  }
+  /** The action button. In the needle it means "let me out". */
+  act(): void {
+    if (!this.enabled) return;
+    this.tapped |= BTN.leave;
+    this.onAct();
   }
 
   /** The state for one tick. A tap shorter than a tick still counts once. */
@@ -170,6 +205,7 @@ export class Controls {
 
   private turn(dx: number, dy: number): void {
     if (dx === 0 && dy === 0) return;
+    this.swung = this.flick + Math.hypot(dx, dy) * this.look;
     this.yaw -= dx * this.look;
     this.pitch = clamp(this.pitch - dy * this.look, -PITCH_MAX, PITCH_MAX);
     this.turnedAt = performance.now();
@@ -197,11 +233,14 @@ export class Controls {
       return;
     }
     if (e.repeat) return;
+    // Any key is reason enough to catch the mouse. Someone who starts with the keyboard would not know why it does not turn the view.
+    if (!this.watching && !this.reading && e.code !== "Escape" && document.pointerLockElement !== this.surface && !document.querySelector("dialog[open]")) this.lock();
     this.keys.add(e.code);
     if (action) {
       this.held |= BTN[action];
       this.tapped |= BTN[action];
-    } else if (e.code === "KeyZ") this.onPing();
+    } else if (e.code === "KeyF") this.act();
+    else if (e.code === "KeyZ") this.onPing();
     else if (e.code === "Escape") this.onMenu();
   }
 

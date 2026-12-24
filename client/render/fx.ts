@@ -492,7 +492,7 @@ export class Fx {
   spawn(b: Burst): void {
     switch (b.kind) {
       case "door":
-        this.ring(b.at, TINT.warm, 3.4, 1.1, 1, 0, 0.6);
+        this.ring(b.at, b.urgent ? TINT.warm : TINT.white, 3.4, 1.1, 1, 0, 0.6);
         break;
       case "hit": {
         const c = SIDE[b.side];
@@ -588,7 +588,7 @@ export class Fx {
           const d = this.way();
           const o = Math.cbrt(this.rnd()) * r * 0.72;
           const at = { x: b.at.x + d[0] * o, y: b.at.y + d[1] * o, z: b.at.z + d[2] * o };
-          this.sprite({ at, colour: i % 3 ? TINT.acid : TINT.acidDark, shape: SHAPE.puff, size: r * 0.2, to: r * 0.42, life: acidCloud * this.between(0.8, 1), vel: [d[0] * 2, d[1] * 2, d[2] * 2], drag: 1.2, delay: this.rnd() * 0.25, opacity: 0.55 });
+          this.sprite({ at, colour: i % 3 ? TINT.acid : TINT.acidDark, shape: SHAPE.puff, size: r * 0.14, to: r * 0.28, life: acidCloud * this.between(0.8, 1), vel: [d[0] * 2, d[1] * 2, d[2] * 2], drag: 1.2, delay: this.rnd() * 0.25, opacity: 0.26 });
         }
         for (let i = 0; i < this.count(30); i++) {
           const d = this.way();

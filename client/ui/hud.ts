@@ -22,7 +22,7 @@ export interface FeedEntry {
 
 const FEED_SECONDS = 6;
 const SAY_SECONDS = 3.8;
-const WARNING = { fever: "The fever is burning here. Swim to the way out.", circle: "The fever is burning here. Get into the safe zone.", medicine: "Medicine in this vessel. Get into an organ." } as const;
+const WARNING = { fever: "The fever is burning here", circle: "The fever is burning here", medicine: "There is medicine in this vessel" } as const;
 
 interface Ability {
   root: HTMLButtonElement;
@@ -59,9 +59,8 @@ function sentence(e: FeedEntry): [string, string] {
 export class Hud {
   /** Watching: play again. */
   onLeave: () => void = () => {};
-  onLeaveNeedle: () => void = () => {};
-  /** An organ was picked on the body map, to mark it for the team. */
-  onMark: (organ: OrganId) => void = () => {};
+  /** An organ was picked on the body map, to go there. */
+  onTravel: (organ: OrganId) => void = () => {};
 
   private readonly root = byId("hud");
   private readonly marks = new MarkerLayer(byId<HTMLCanvasElement>("marks"));
@@ -80,8 +79,8 @@ export class Hud {
   private readonly hint = byId("hint");
   private readonly top = byId("top");
   private readonly bottom = byId("bottom");
-  private readonly needle = byId<HTMLButtonElement>("needle");
-  private readonly ride = byId("ride");
+  private readonly act = byId<HTMLButtonElement>("btn-act");
+  private readonly actIcon = icon(ICON.enter);
   private readonly strain = byId("strain");
   private readonly pips = byId("pips");
   private readonly alert = byId("alert");
@@ -113,7 +112,7 @@ export class Hud {
     const small = minimap.querySelector("canvas");
     if (!small) throw new Error("The corner map has no canvas");
     this.map = new BodyMap(small, byId("bodymap"));
-    this.map.onMark = (organ) => this.onMark(organ);
+    this.map.onPick = (organ) => this.onTravel(organ);
 
     this.attack = ability("btn-attack", "Click", ICON.attack);
     this.trait = ability("btn-trait", "E", GERM_ICON.virus);
@@ -122,8 +121,8 @@ export class Hud {
     controls.bind(this.attack.root, "attack");
     controls.bind(this.trait.root, "trait");
     controls.bind(this.dash.root, "dash");
-    // The button presses "leave" itself, and also tells whoever listens.
-    controls.bind(this.needle, "leave");
+    this.act.prepend(this.actIcon);
+    controls.tap(this.act, () => controls.act());
     controls.onMap = () => this.toggleMap();
 
     for (let i = 0; i < MAX_LEVEL; i++) this.pips.append(el("i"));
@@ -131,7 +130,6 @@ export class Hud {
     byId("btn-menu").addEventListener("click", () => controls.onMenu());
     minimap.addEventListener("click", () => this.toggleMap());
     byId("bodymap").addEventListener("click", () => this.toggleMap());
-    this.needle.addEventListener("click", () => this.onLeaveNeedle());
     byId("watch-again").addEventListener("click", () => this.onLeave());
     this.cardBox.addEventListener("click", () => this.nextCard());
     // A focused button would take the next Space, which is "swim up".
@@ -145,13 +143,17 @@ export class Hud {
     if (this.root.hidden) return;
     this.map.setOpen(!this.map.open);
     this.root.classList.toggle("map-open", this.map.open);
+    // An organ is picked with the mouse, so the map needs it free.
+    this.controls.reading = this.map.open;
+    if (!this.map.open) this.controls.lock();
+    else if (document.pointerLockElement) document.exitPointerLock();
   }
 
   visible(on: boolean): void {
     if (this.root.hidden !== on) return;
     show(this.root, on);
     // Nothing from one match may show up in the next.
-    this.controls.watching = false;
+    this.controls.watching = this.controls.reading = false;
     this.map.setOpen(false);
     this.root.classList.remove("map-open");
     this.marks.clear();
@@ -162,7 +164,8 @@ export class Hud {
     this.cards.length = 0;
     this.shock = this.bannerLeft = this.sayLeft = this.cardLeft = this.measureIn = 0;
     this.vignette.style.opacity = "0";
-    for (const e of [this.bannerBox, this.sayBox, this.cardBox, this.warning, this.hint, this.progress, this.ride, this.watch]) show(e, false);
+    for (const e of [this.bannerBox, this.sayBox, this.cardBox, this.warning, this.hint, this.progress, this.watch]) show(e, false);
+    this.act.classList.add("off");
     this.root.classList.remove("has-card");
   }
 
@@ -183,8 +186,15 @@ export class Hud {
     setText(this.place, me === null ? "" : placeText(s.place));
     if (me) this.bars(me);
 
-    show(this.ride, needle && me !== null);
-    if (s.place.in === "needle") setText(byId("ride-text"), `Now you would land between skin cells, in ${Math.ceil(s.place.seconds)} s in the blood.`);
+    // It keeps its place when there is nothing to do, or the line above it would jump up and down.
+    this.act.classList.toggle("off", s.act === null || me === null);
+    if (s.act) {
+      setText(this.act.querySelector(".long") as HTMLElement, s.act.label);
+      setText(this.act.querySelector(".short") as HTMLElement, s.act.short);
+      setIcon(this.actIcon, ICON[s.act.icon]);
+      this.act.dataset.tone = s.act.tone;
+      this.act.classList.toggle("busy", s.act.busy);
+    }
     // Nothing to click for while the mouse is caught, and "Play again" needs the mouse back.
     const watching = me === null && s.out?.again === true;
     if (watching && !this.controls.watching && document.pointerLockElement) document.exitPointerLock();
@@ -298,7 +308,7 @@ export class Hud {
     this.measureIn -= dt;
     if (this.measureIn > 0) return;
     this.measureIn = 0.5;
-    this.avoid = [...document.querySelectorAll("#corner-left, #top, #corner-right, #hint, #vitals, #btn-attack, #btn-trait, #btn-dash, #stick, #watch, #progress, #progress span")]
+    this.avoid = [...document.querySelectorAll("#corner-left, #top, #corner-right, #hint, #vitals, #btn-attack, #btn-trait, #btn-dash, #btn-act:not(.off), #stick, #watch, #progress, #progress span")]
       .map((e) => e.getBoundingClientRect())
       .filter((r) => r.width > 0 && r.height > 0);
   }

@@ -227,6 +227,7 @@ const results = new ResultsView({ leave: toMenu });
 controls.onMenu = openSettings;
 controls.onMap = () => stage.hud.toggleMap();
 controls.onPing = () => game?.ping();
+controls.onAct = () => game?.act();
 controls.onTap = () => (game?.opening ? game.skip() : game?.next());
 byId("btn-menu").addEventListener("click", openSettings);
 for (const kind of ["pointerdown", "keydown"]) window.addEventListener(kind, () => sounds.unlock(), { capture: true });
@@ -338,7 +339,7 @@ async function boot(): Promise<void> {
     needle: new NeedleView(vec(data.needle.from), vec(data.needle.to)), opener: new Opener(renderer, q), chase: new ChaseCamera(), hud: new Hud(controls), controls, sounds, coach: new Coach(),
   };
   stage.hud.onLeave = () => connect({ code: null, private: false });
-  stage.hud.onMark = (organ) => game?.ping(organ);
+  stage.hud.onTravel = (organ) => game?.travel(organ);
   scene.add(stage.world.scene, stage.germs.group, stage.items.group, stage.immune.group, stage.shots.group, stage.fx.group, stage.needle.group);
   stage.needle.group.visible = false;
   menuScene = new MenuScene(space, stage.world, stage.germs);

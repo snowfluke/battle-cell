@@ -6,7 +6,7 @@ import { clamp, gap, lookDir, makeRng, type Rng, type V3 } from "../shared/math.
 import { NEEDLE_R, needleTip, riderAt } from "../shared/needle.ts";
 import { FLAG, type DeathCause, type FeverState, type FighterSnap, type GameEvent, type SelfSnap, type Snapshot, type Standing } from "../shared/protocol.ts";
 import {
-  BITE, BURST_DMG, BURST_RADIUS, DT, EXECUTE, FEVER, INFECT_HEAL, INFECT_SECONDS, LEVEL, MAX_MEMBRANE, MEDICINE, MODES, PATIENT_LINES, REGEN_AFTER, REGEN_PER_SEC,
+  BITE, BOT_HITS, BURST_DMG, BURST_RADIUS, DT, EXECUTE, FEVER, INFECT_HEAL, INFECT_SECONDS, LEVEL, MAX_MEMBRANE, MEDICINE, MODES, PATIENT_LINES, REGEN_AFTER, REGEN_PER_SEC,
   REVIVED_HEALTH, REVIVE_REACH, REVIVE_SECONDS, SLOTS, SPORE_HEALTH, SPORE_SECONDS, TICK_HZ, TRAIT, count, strain, type Germ, type Mode,
 } from "../shared/rules.ts";
 import { ORGANS, Space, TISSUE, TUBE, type Where, type World } from "../shared/world.ts";
@@ -34,8 +34,6 @@ const KEEP_QUEUED = 2;
 const TAPS = BTN.dash | BTN.trait | BTN.leave;
 const STILL: Input = { seq: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0, seenTick: 0 };
 const NO_INPUT_GRACE = 6;
-/** Bots hit softer than people. They never miss a beat, so this is what makes them fair. */
-const BOT_DAMAGE = 0.48;
 const CALM_PER_SEC = 7;
 /** Seconds after the needle is empty in which no bot attacks a person and no immune cell hunts. */
 const QUIET_SECONDS = 20;
@@ -245,12 +243,13 @@ export class Match {
     if (f.life !== "alive" || organ < 0) return null;
     const along = (to: Way["to"], p: V3 | null): Way | null => p && { x: p.x, y: p.y, z: p.z, to };
     const status = organStatus(this.fever, organ, this.tickNo);
-    if (status === "closing" || status === "closed") return f.where === TUBE ? null : along("blood", this.nav.guide(this.space, f.body, f.where, (s) => s.where === TUBE));
+    if (f.goal === organ) f.goal = -1;
+    if (status === "closing" || status === "closed" || f.goal >= 0) return f.where === TUBE ? null : along("blood", this.nav.guide(this.space, f.body, f.where, (s) => s.where === TUBE));
     const c = this.circle;
     if (status === "last" && this.tickNo >= this.fever.at[4] && gap(f.body, c) >= c.r * 0.8) {
       return along("zone", this.nav.guide(this.space, f.body, f.where, (s) => s.where === TISSUE && gap(s, c) < Math.max(8, c.r * 0.6), c) ?? c);
     }
-    if (f.where !== TISSUE || cellAhead({ space: this.space, p: f.body, yaw: f.yaw, pitch: f.pitch, taken: NOBODY }, null, organ)) return null;
+    if (f.where !== TISSUE || cellAhead({ space: this.space, p: f.body, yaw: f.yaw, pitch: f.pitch, taken: NOBODY, refuge: -1 }, null, organ)) return null;
     return along("cell", this.nav.guide(this.space, f.body, TISSUE, (s) => s.where >= 0 && this.space.burst[s.where] === 0));
   }
 
@@ -479,7 +478,7 @@ export class Match {
       return;
     }
     if (t.life !== "alive") return;
-    if (by?.mind) amount *= BOT_DAMAGE;
+    if (by?.mind) amount *= t.mind ? BOT_HITS.bots : BOT_HITS.people;
     if (!ambient && this.tickNo < t.safeUntil) return;
     if (t.engulfing && !ambient) {
       t.absorbed += amount;

@@ -69,8 +69,8 @@ export interface ShotState extends V3 {
 export type Burst =
   | { kind: "hit" | "crit" | "heal" | "take" | "death" | "revive" | "cross" | "squish"; at: V3; side: Side }
   | { kind: "lysis"; at: V3; size: number }
-  /** Rings that close in on the spot to swim to when an organ burns. */
-  | { kind: "door"; at: V3 }
+  /** Rings that close in on the spot in a wall to go through. `urgent`: because the organ burns. */
+  | { kind: "door"; at: V3; urgent: boolean }
   | { kind: "acid" | "clot" | "sprout" | "engulf"; at: V3; radius: number }
   | { kind: "cloud"; at: V3; dir: V3; range: number; arc: number; side: Side }
   | { kind: "lash" | "arc"; pts: V3[]; side: Side };
@@ -81,8 +81,7 @@ export type Place =
   /** `seconds` until it has reached the vein and lets everyone out. */
   | { in: "needle"; seconds: number }
   | { in: "trunk"; name: string }
-  /** `thick`: the wall of an artery, which nobody gets through. */
-  | { in: "blood"; organ: OrganId; thick: boolean }
+  | { in: "blood"; organ: OrganId }
   | { in: "tissue"; organ: OrganId }
   | { in: "cell"; organ: OrganId; type: string };
 
@@ -93,7 +92,8 @@ export type Marker = { x: number; y: number; dist: number; edge: boolean } & (
   | { kind: "mate"; name: string; health: number; life: Life; far: boolean }
   | { kind: "immune"; name: string; mood: Mood; onMe: boolean; health: number; friendly: boolean }
   | { kind: "item"; item: ItemKind }
-  | { kind: "cell" }
+  /** What the action button means: a cell to go into, or a place in a wall. `key` on the sign when there is a keyboard. */
+  | { kind: "act"; what: "cell" | "door"; label: string; key: string | null }
   /** The player's own germ, named for the first moments. */
   | { kind: "you" }
   | { kind: "sick"; progress: number; mine: boolean }
@@ -147,7 +147,18 @@ export interface HudState {
   markers: Marker[];
   /** The player's own germ on the screen, so no sign is put on top of it. */
   body: { x: number; y: number; r: number } | null;
-  /** One line of help, or null. */
+  /** The action button: what it does right now. Null while there is nothing to do. */
+  act: {
+    label: string;
+    /** For the round button on a phone. */
+    short: string;
+    icon: "enter" | "leave" | "out" | "blood" | "ride" | "wake" | "stop";
+    /** `quiet`: possible, but not what most people want now. */
+    tone: "main" | "quiet" | "urgent";
+    /** The germ is at it. */
+    busy: boolean;
+  } | null;
+  /** One line of help, or what the germ is doing by itself, or null. */
   hint: string | null;
   /** Set while not playing: what happened, and whom one looks at. `again` offers another match. */
   out: { title: string; text: string; again: boolean } | null;

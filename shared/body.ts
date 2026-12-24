@@ -180,7 +180,7 @@ export function stepBody(b: Body, input: Input, space: Space, lim: Limits): void
         b.z += c.nz * c.depth;
         const into = -(wx * c.nx + wy * c.ny + wz * c.nz);
         if (into > 0.5 && into > facing) {
-          const seconds = space.crossSeconds(c, b, b.where);
+          const seconds = space.crossSeconds(c, b, b.where, act || b.dashT > 0);
           if (seconds !== null) {
             facing = into;
             wall = seconds;

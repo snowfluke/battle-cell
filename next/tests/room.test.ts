@@ -23,6 +23,7 @@ class Guest implements Socket {
   matches = 0;
   rooms = 0;
   pings = 0;
+  notices: string[] = [];
   id = -1;
   sendText(text: string): void {
     const m = JSON.parse(text) as ServerMsg;
@@ -33,6 +34,7 @@ class Guest implements Socket {
       this.match = m;
       this.matches++;
     } else if (m.t === "results") this.results = m.standings;
+    else if (m.t === "notice") this.notices.push(m.text);
     else if (m.t === "ev") this.pings += m.list.filter((e) => e.e === "ping").length;
   }
   sendBytes(bytes: ArrayBuffer): void {
@@ -253,4 +255,21 @@ test("a stalled line does not leave a player late for the rest of the match", ()
     match.tick();
     expect(seq - f.ack).toBeLessThanOrEqual(3);
   }
+});
+
+test("a full server lets rooms gather, but starts no more matches than it can run", () => {
+  const lobby = new Lobby(body);
+  // Nobody plays yet, so all of them get in.
+  const all = Array.from({ length: 31 }, () => enter(lobby, { private: true }));
+  for (const { room, guest } of all) room.handle(guest.id, { t: "start" });
+  const late = all[30];
+  expect(all.filter(({ room }) => room.phase.name === "match").length).toBe(30);
+  expect(late.room.phase.name).toBe("lobby");
+  expect(late.guest.notices.length).toBe(1);
+  expect(typeof lobby.find(ask({ private: true }))).toBe("string");
+  // As soon as others are done it starts by itself.
+  for (const { room } of all.slice(0, 29)) room.phase = { name: "closed" };
+  seconds(lobby, 9);
+  expect(late.room.phase.name).toBe("match");
+  expect(late.guest.matches).toBe(1);
 });

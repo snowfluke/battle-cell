@@ -902,6 +902,10 @@ input[type="range"] {
   line-height: 1.35;
   text-align: left;
 }
+/* A lesson can wait until nothing burns. */
+#hud:has(#warning:not([hidden])) #card {
+  display: none;
+}
 #card b {
   font-size: 16px;
   font-weight: 800;
@@ -918,12 +922,9 @@ input[type="range"] {
   border-radius: 50%;
   box-shadow: 0 0 0 1.5px var(--ink), inset 0 0 0 1.5px var(--ink);
 }
-/* In reach: the frame round the target says it all. Only a dot is left here, so it does not cover the target's name. */
+/* In reach: the frame round the target says it all, and a ring here would cover its name. */
 .locked #reticle {
-  width: 7px;
-  height: 7px;
-  margin: -3.5px;
-  border-width: 3.5px;
+  display: none;
 }
 #progress {
   position: absolute;
@@ -1079,20 +1080,36 @@ input[type="range"] {
   width: calc((100% - 12px) * var(--p, 0));
   background: var(--white);
 }
+/* The same shield the cells of the immune system carry, in the same colours. */
+#alert svg {
+  width: 15px;
+  height: 17px;
+  margin: 0 1px 0 4px;
+  fill: #d9d2e6;
+  stroke: #6b3cff;
+  stroke-width: 2;
+}
+#alert[data-state="noticed"] svg {
+  fill: var(--searching);
+}
+#alert[data-state="hunted"] svg {
+  fill: var(--danger);
+  stroke: var(--white);
+}
 .step {
   padding: 1px 6px;
   border-radius: 5px;
   color: var(--dim);
 }
-#alert[data-state="hidden"] .step:nth-child(1) {
+#alert[data-state="hidden"] .step:nth-of-type(1) {
   background: var(--white);
   color: var(--ink);
 }
-#alert[data-state="noticed"] .step:nth-child(2) {
+#alert[data-state="noticed"] .step:nth-of-type(2) {
   background: var(--searching);
   color: var(--ink);
 }
-#alert[data-state="hunted"] .step:nth-child(3) {
+#alert[data-state="hunted"] .step:nth-of-type(3) {
   background: var(--danger-plate);
   color: var(--white);
   box-shadow: 0 0 0 1.5px var(--white);
@@ -1144,15 +1161,6 @@ input[type="range"] {
   border-color: var(--danger);
   box-shadow: 0 0 0 2px var(--white), 0 0 14px 3px var(--danger);
 }
-#safe {
-  padding: 1px 9px;
-  border-radius: 6px;
-  background: var(--white);
-  color: var(--ink);
-  font-size: 12px;
-  font-weight: 700;
-}
-
 #actions {
   display: flex;
   align-items: stretch;
@@ -1542,15 +1550,16 @@ input[type="range"] {
   #bottom {
     gap: 5px;
   }
+  /* Level and immune system side by side, between the stick and the buttons. */
+  .touch #vitals {
+    width: min(316px, calc(100vw - 424px));
+  }
   #gauges {
     gap: 3px;
   }
   #strain,
   #alert {
     font-size: 12px;
-  }
-  #strain > span:first-child {
-    display: none;
   }
   .step {
     padding: 1px 5px;
@@ -1652,16 +1661,12 @@ input[type="range"] {
   #corner-right {
     max-width: 62vw;
   }
-  #feed,
-  #hud #card {
-    margin-top: 128px;
-  }
   #feed li:nth-last-child(n + 2),
   .has-card #feed {
     display: none;
   }
   #hud #card {
-    width: 226px;
+    width: 100%;
     font-size: 13px;
   }
   /* Health along the very bottom and the thumbs' controls above it, so your germ in the middle stays clear. */
@@ -1707,5 +1712,46 @@ input[type="range"] {
 @media (prefers-reduced-motion: reduce) {
   #hud.burning::after {
     animation: none;
+  }
+}
+
+/* The smallest phones: thumbs need their controls apart more than they need them large. */
+@media (orientation: portrait) and (max-width: 345px) {
+  .touch #stick {
+    left: calc(var(--l) + 62px);
+    width: 104px;
+    height: 104px;
+    margin-left: -52px;
+  }
+  .touch #stick.down {
+    margin: -52px 0 0 -52px;
+  }
+  .touch #knob {
+    inset: 28px;
+  }
+  .touch #stick {
+    bottom: calc(var(--b) + 94px);
+  }
+  .touch #actions #btn-attack {
+    bottom: calc(var(--b) + 98px);
+    width: 88px;
+    height: 88px;
+  }
+  .touch #actions #btn-trait {
+    right: calc(var(--r) + 106px);
+    bottom: calc(var(--b) + 92px);
+    width: 60px;
+    height: 60px;
+  }
+  .touch #actions #btn-dash {
+    bottom: calc(var(--b) + 194px);
+    width: 60px;
+    height: 60px;
+  }
+}
+@media (orientation: landscape) and (max-height: 345px) {
+  /* No room for lessons beside the help and the buttons. */
+  .touch #hud #card {
+    display: none;
   }
 }

@@ -133,6 +133,7 @@ class Sheet {
   }
 }
 
+const FLAME = new Path2D("M0.6-7.5C1.2-4.2 5.4-2.6 5.4 1.8A5.4 5.4 0 0 1-5.4 1.8C-5.4-0.8-3.9-2-3.6-4.4C-2.2-3.8-1.4-2.7-1.2-1.4C0-3 0.8-5 0.600-7.500Z");
 /** The same four signs on the figure and in the list: shape first, colour second. */
 function organSign(g: CanvasRenderingContext2D, x: number, y: number, r: number, state: OrganStatus, share: number): void {
   g.lineWidth = r * 0.55;
@@ -151,14 +152,17 @@ function organSign(g: CanvasRenderingContext2D, x: number, y: number, r: number,
   } else if (state === "closing") {
     g.fillStyle = COLOR.ink;
     g.fill();
+    // The time left, as a ring that empties round a flame.
+    g.beginPath();
+    g.arc(x, y, r, -Math.PI / 2, -Math.PI / 2 + TAU * clamp(share, 0.04, 1));
     g.strokeStyle = COLOR.warm;
     g.stroke();
-    // The time left, as a wedge that empties.
-    g.beginPath();
-    g.moveTo(x, y);
-    g.arc(x, y, r * 0.72, -Math.PI / 2, -Math.PI / 2 + TAU * clamp(share, 0.04, 1));
+    g.save();
+    g.translate(x, y);
+    g.scale(r / 8, r / 8);
     g.fillStyle = COLOR.warm;
-    g.fill();
+    g.fill(FLAME);
+    g.restore();
   } else if (state === "closed") {
     g.fillStyle = "#6e0f26";
     g.fill();
@@ -220,6 +224,14 @@ export class BodyMap {
       list.append(row);
     }
     list.after(this.tip);
+    // An organ on the figure does the same as its line in the list.
+    canvas.addEventListener("click", (e) => {
+      const box = canvas.getBoundingClientRect();
+      const away = (x: number, y: number) => Math.hypot(e.clientX - box.left - x, e.clientY - box.top - y);
+      const spots = [...ORGANS.map((id) => ({ id, at: ORGAN_AT[id] })), { id: "lungs" as const, at: LUNG_LEFT }].map(({ id, at }) => ({ id, d: away(...this.large.at(...at)) }));
+      const nearest = spots.sort((a, b) => a.d - b.d)[0];
+      if (nearest.d < 30) this.onMark(nearest.id);
+    });
   }
 
   setOpen(on: boolean): void {

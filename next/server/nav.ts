@@ -10,6 +10,8 @@ const LINK = 25;
 const FIT = BODY_R * 0.9;
 /** How far behind a vessel's wall the sign of a way out stands. */
 const DOOR_DEPTH = 2.5;
+/** Packs a link into one number: more than there will ever be spots. */
+const UPSTREAM = 1 << 20;
 
 export interface Spot extends V3 {
   where: Where;
@@ -34,6 +36,8 @@ export class Nav {
   private readonly leaves: number[] = [];
   readonly cellSpot = new Map<number, number>();
   private readonly buckets = new Map<number, number[]>();
+  /** Links that lead against the stream. Bots hug the wall and manage; someone who swims at a sign is swept away. */
+  private readonly upstream = new Set<number>();
   // A* scratch, reused between searches.
   private readonly g: Float32Array;
   private readonly came: Int32Array;
@@ -136,6 +140,15 @@ export class Nav {
         this.link(id, e.id, d / SWIM);
       });
     }
+    const flow = { x: 0, y: 0, z: 0 };
+    this.to.forEach((list, a) => {
+      const p = this.spots[a];
+      for (const b of list) {
+        const q = this.spots[b];
+        this.world.flow((p.x + q.x) / 2, (p.y + q.y) / 2, (p.z + q.z) / 2, flow);
+        if (flow.x * (q.x - p.x) + flow.y * (q.y - p.y) + flow.z * (q.z - p.z) < -3 * gap(p, q)) this.upstream.add(a * UPSTREAM + b);
+      }
+    });
   }
 
   private addTissue(space: Space, rng: Rng): void {
@@ -278,7 +291,7 @@ export class Nav {
     const pace = this.spots[from].organ !== target.organ ? 90 : 20;
     return this.search(from, (id) => id === goal, (id) => gap(this.spots[id], target) / pace, extra);
   }
-  private search(from: number, found: (id: number) => boolean, guess: (id: number) => number, extra: (id: number) => number): number[] | null {
+  private search(from: number, found: (id: number) => boolean, guess: (id: number) => number, extra: (id: number) => number, drifting = false): number[] | null {
     this.run++;
     const heap = this.heap;
     heap.clear();
@@ -297,6 +310,7 @@ export class Nav {
       const list = this.to[at];
       for (let i = 0; i < list.length; i++) {
         const b = list[i];
+        if (drifting && this.upstream.has(at * UPSTREAM + b)) continue;
         const c = base + this.cost[at][i] + extra(b);
         if (!(c < 1e6) || (this.seen[b] === this.run && this.g[b] <= c)) continue;
         this.seen[b] = this.run;
@@ -309,17 +323,19 @@ export class Nav {
   }
 
   /**
-   * Where to swim next on the way from somewhere in the tissue, or in a cell, to the nearest spot that will do: the farthest point of that way
-   * that can be reached in a straight line. The sign on the screen goes there, so whoever simply follows it gets there. Null when there is no way.
+   * Where to swim next on the way to the nearest spot that will do: the farthest point of that way that can be reached in a straight line.
+   * The sign on the screen goes there, so whoever simply follows it gets there. Null when there is no way. `middle` of the goal, if it has one,
+   * makes the search quicker.
    */
-  guide(space: Space, from: V3, where: Where, goal: (s: Spot) => boolean): V3 | null {
+  guide(space: Space, from: V3, where: Where, goal: (s: Spot) => boolean, middle?: V3): V3 | null {
     const start = this.startOf(space, from, where);
     if (start < 0) return null;
     // Through a cell is slow and a last resort. One that has burst is no longer there.
     const extra = (id: number) => (this.spots[id].where < 0 ? 0 : space.burst[this.spots[id].where] ? Infinity : 2.5);
-    const path = this.search(start, (id) => goal(this.spots[id]), () => 0, extra);
-    if (!path) return null;
-    if (where !== TISSUE) return this.spots[path.find((id) => this.spots[id].where !== where) ?? path[0]];
+    const path = this.search(start, (id) => goal(this.spots[id]), (id) => (middle ? gap(this.spots[id], middle) / 20 : 0), extra, true);
+    if (!path) return where >= 0 ? this.outOf(space, from, where) : null;
+    if (where >= 0) return this.spots[path.find((id) => this.spots[id].where !== where) ?? path[0]];
+    if (where === TUBE) return this.along(space, from, path);
     for (let i = path.length - 1; i > 0; i--) {
       const last = this.spots[path[i - 1]];
       const s = this.spots[path[i]].where === TUBE && last.where === TISSUE ? this.door(last) : this.spots[path[i]];
@@ -331,6 +347,45 @@ export class Nav {
     }
     // Nothing further is in plain sight. Whoever has reached the first spot goes on to the second all the same: the links between spots are sound.
     return this.spots[path[path.length > 1 && gap(from, this.spots[path[0]]) < 2.5 ? 1 : 0]];
+  }
+  /** Along the vessel to where the way leaves it, and only there out through the wall. Anywhere else the wall leads to the wrong side, or holds. */
+  private along(space: Space, from: V3, path: number[]): V3 {
+    const leaves = path.findIndex((id) => this.spots[id].where !== TUBE);
+    if (leaves > 0) {
+      const out = this.spots[path[leaves]];
+      // Near enough: straight through the wall, if it gives way there.
+      const k = space.reach(TUBE, from, out, FIT);
+      const end = { x: from.x + (out.x - from.x) * k, y: from.y + (out.y - from.y) * k, z: from.z + (out.z - from.z) * k };
+      if (gap(end, out) < 11 && this.world.tube(end.x, end.y, end.z) > -BODY_R - 1.5) {
+        const kind = this.world.data.tubes[this.world.nearTube]?.kind;
+        const n = this.world.tubeNormal(end.x, end.y, end.z, { x: 0, y: 0, z: 0 });
+        const hit = kind === "capillary" || kind === "vein" ? space.beyond(TUBE, end, -n.x, -n.y, -n.z, BODY_R) : null;
+        if (hit?.where === TISSUE) return hit.p;
+      }
+    }
+    for (let i = (leaves < 0 ? path.length : leaves) - 1; i > 0; i--) if (space.reach(TUBE, from, this.spots[path[i]], FIT) >= 1) return this.spots[path[i]];
+    // The next spot is round a bend, and so is the stream.
+    const f = space.flow(from, { x: 0, y: 0, z: 0 });
+    const v = len3(f.x, f.y, f.z);
+    return v > 1 ? { x: from.x + (f.x / v) * 12, y: from.y + (f.y / v) * 12, z: from.z + (f.z / v) * 12 } : this.spots[path[0]];
+  }
+  /** The nearest place where one gets out of a cell that no known way leads out of. */
+  private outOf(space: Space, from: V3, cell: number): V3 | null {
+    let best: V3 | null = null;
+    for (let i = 0; i < 27; i++) {
+      const [dx, dy, dz] = [(i % 3) - 1, (Math.floor(i / 3) % 3) - 1, Math.floor(i / 9) - 1];
+      const l = len3(dx, dy, dz);
+      if (l === 0) continue;
+      const far = { x: from.x + (dx / l) * 40, y: from.y + (dy / l) * 40, z: from.z + (dz / l) * 40 };
+      const k = space.reach(cell, from, far, FIT);
+      const end = { x: from.x + (far.x - from.x) * k, y: from.y + (far.y - from.y) * k, z: from.z + (far.z - from.z) * k };
+      // Leaves the outside of the membrane in `cellN`, unless it was the nucleus that was in the way.
+      if (this.world.cellDistance(cell, end.x, end.y, end.z) < -BODY_R - 1.5) continue;
+      const { x, y, z } = this.world.cellN;
+      const hit = space.beyond(cell, end, -x, -y, -z, BODY_R);
+      if (hit?.where === TISSUE && (!best || gap(from, hit.p) < gap(from, best))) best = hit.p;
+    }
+    return best;
   }
   /** Straight through the vessel wall from a spot in the tissue that is linked to it. Pushing at a slant, or somewhere else, may meet a wall that holds. */
   private door(p: Spot): Spot {

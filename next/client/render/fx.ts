@@ -370,6 +370,7 @@ const rgb = (hex: string): [number, number, number] => {
 type Colour = [number, number, number];
 const SIDE: Record<Side, Colour> = { me: rgb(SIDE_HEX.me), mate: rgb(SIDE_HEX.mate), foe: rgb(SIDE_HEX.foe) };
 const TINT = {
+  warm: rgb("#ffa36b"),
   white: rgb("#ffffff"), gold: rgb("#ffc21a"), teal: rgb("#21b3a8"), tealPale: rgb("#8fe6d6"), orange: rgb("#ff8a2e"), amber: rgb("#ffc06a"),
   membrane: rgb("#d9a6b4"), pale: rgb("#efe6f4"), acid: rgb("#c9e52e"), acidDark: rgb("#8aa812"), hypha: rgb("#e6d7b0"), fibrin: rgb("#ffe9a6"), platelet: rgb("#e3a060"),
 };
@@ -490,6 +491,9 @@ export class Fx {
 
   spawn(b: Burst): void {
     switch (b.kind) {
+      case "door":
+        this.ring(b.at, TINT.warm, 3.4, 1.1, 1, 0, 0.6);
+        break;
       case "hit": {
         const c = SIDE[b.side];
         this.ring(b.at, c, 0.5, 2.3, 0.26);

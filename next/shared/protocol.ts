@@ -84,6 +84,8 @@ export interface FeverState {
 export interface MatchMsg {
   t: "match";
   mode: Mode;
+  /** A room among friends: whoever is out waits for the next match with them. */
+  private: boolean;
   /** Your fighter, or null when you only watch. */
   you: number | null;
   fighters: FighterInfo[];
@@ -133,6 +135,8 @@ export type ServerMsg =
   | { t: "results"; standings: Standing[] }
   | { t: "skipping" }
   | { t: "error"; text: string }
+  /** Something to know. Nothing changes because of it. */
+  | { t: "notice"; text: string }
   | { t: "sync"; at: number };
 
 // ---------- Binary: inputs and snapshots ----------
@@ -204,6 +208,7 @@ export interface MateSnap {
   x: number;
   y: number;
   z: number;
+  /** In percent of what this germ can have. */
   health: number;
 }
 export const SHOT_KINDS = ["virion", "toxin", "antibody", "acid", "phage", "clot"] as const;

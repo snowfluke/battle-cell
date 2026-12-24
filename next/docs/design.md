@@ -47,16 +47,19 @@ loop. Organs are built by `assets-src/world/<organ>.ts` and dressed by `client/r
 3. **Spread.** Ride the blood to other organs. Openings pass by on the loop with a lit ring and a sign; swim into one to get off.
 4. **Fever.** Organs close in pairs, with 32 s of warning: five are open, then three, then one. Players are told that they "burn", which
    says what happens to those who stay. A closed organ's vessels
-   clamp shut, so the blood carries nobody into the fire.
+   clamp shut, so the blood carries nobody into the fire. From the warning on, its vessel walls let germs in but not back out, and the view
+   turns with the stream: whoever follows the "Way out" sign and just keeps swimming ahead gets out. The sign goes to the next spot in plain
+   sight on a way that exists (`Nav.guide`), and it also leads into the last circle.
    With one organ left, all blood goes there. Waves of medicine run through the great vessels, each stronger than the last.
 5. **Last organ.** Its fever closes in on one spot. Last team alive wins. About four minutes in all.
 
-**Infecting.** Be inside a cell for 3.6 s. No button. It bursts: health, one strain level (up to five: more damage, more health), two
+**Infecting.** Be inside a cell for 3.6 s. No button. It bursts: health, progress to the next level (up to five: more damage, more health), two
 items. A ring on the cell shows everyone outside that somebody is busy in it. With two sides in one cell the first one gets it, and the
-others are blown out with it. The strain levels take 1, 2, 4, 6 and 9 cells.
+others are blown out with it. The levels take 1, 2, 4, 6 and 9 cells. The screen says "Level"; players did not know what a strain is.
 
 **Items.** Touch to take. A better weapon replaces a worse one; weapons have a few charges and then your own attack is back. Sugar heals,
-membrane is armour.
+membrane is armour. `takes` in `shared/items.ts` decides what is taken. What it refuses has no golden bubble and no sign for that player:
+when it had, simulated beginners circled such things until somebody killed them.
 
 **Fighting.** Hold attack. The target nearest the crosshair is marked and shots go for it (`shared/aim.ts`). Out of a fight for 5 s,
 wounds close. The marker only lights when the attack will reach. A germ in its coat gets no such help: it has
@@ -88,6 +91,12 @@ colour, shape and marker; markers are drawn on top of everything at a fixed size
 | Cell to infect | a pale rim on the nearest one | white ring "Infect" on the nearest one |
 | Sick cell | glows lime for your team, magenta for an enemy | ring that fills, "Enemy inside" |
 | Way out of the blood | a ring of light in the opening | sign with the organ's name |
+| Way out of a burning organ | - | orange sign "Way out", at the vessel wall to push through |
+| Edge of the last circle | a wall of heat | "To the circle" for whoever is outside |
+
+A sign at the border of the screen has an arrow that points to where the thing is. Signs there make room for each other.
+Tested on two AI viewers who knew nothing about the game (no real people yet): 14 pictures, one answer each. You 28 of 28, enemies 62 of 62,
+teammates 35 of 36, immune cells 10 of 10 (three times the wrong kind). What they stumbled over is fixed since.
 
 Colours: you and healthy choices `#c4f22a` lime; enemies `#ff2e93` magenta (red would drown in blood); teammates `#39b6ff`; items `#ffc21a`; immune white with
 `#6b3cff`; danger `#ff2146`. Nothing in the scenery may come near these.

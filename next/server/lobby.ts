@@ -28,13 +28,16 @@ export class Lobby {
       const open = [...this.rooms.values()].filter((r) => r.accepts(msg.mode)).sort((a, b) => b.size - a.size)[0];
       if (open) return open;
     }
-    const running = [...this.rooms.values()].filter((r) => r.phase.name === "match").length;
-    if (running >= MAX_MATCHES || this.rooms.size >= MAX_ROOMS) return "The server is full. Try again in a few minutes.";
-    const room = new Room(this.newCode(), msg.private, msg.mode, this.body);
+    if (!this.hasRoom || this.rooms.size >= MAX_ROOMS) return "The server is full. Try again in a few minutes.";
+    const room = new Room(this.newCode(), msg.private, msg.mode, this.body, () => this.hasRoom);
     this.rooms.set(room.code, room);
     return room;
   }
 
+  /** Whether one more match can run. */
+  private get hasRoom(): boolean {
+    return [...this.rooms.values()].filter((r) => r.phase.name === "match").length < MAX_MATCHES;
+  }
   private newCode(): string {
     for (;;) {
       const bytes = crypto.getRandomValues(new Uint8Array(CODE_LENGTH));

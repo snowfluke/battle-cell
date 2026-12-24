@@ -5,7 +5,7 @@ import type { ItemState } from "../state.ts";
 import type { Models } from "./models.ts";
 import { env, lin, shader } from "./shaders.ts";
 
-/** Everything to pick up: the real thing, in the same golden bubble every time. */
+/** Everything to pick up: the real thing, in the same golden bubble every time. Without the bubble it is of no use to this player right now. */
 
 const BUBBLE = 1.25;
 const CAPACITY = 60;
@@ -116,13 +116,14 @@ export class ItemsView {
       const dx = cam.x - item.x;
       const dy = cam.y - y;
       const dz = cam.z - item.z;
-      const scale = 1 + 0.45 * smoothstep(25, 80, Math.hypot(dx, dy, dz));
+      const scale = item.useful ? 1 + 0.45 * smoothstep(25, 80, Math.hypot(dx, dy, dz)) : 0.6;
       at.set(item.x, y, item.z);
       size.setScalar(scale);
       // What is inside keeps its face to the viewer and only rocks, or a flat thing would vanish edge-on.
       facing.setFromEuler(euler.set(-Math.atan2(dy, Math.hypot(dx, dz)), Math.atan2(dx, dz), 0));
       sway.setFromEuler(euler.set(0, Math.sin(t * 0.9 + item.id) * 0.5, Math.sin(t * 0.6 + item.id * 2.1) * 0.14));
       thing.setMatrixAt(thing.count++, matrix.compose(at, facing.multiply(sway), size));
+      if (!item.useful) continue;
       facing.setFromEuler(euler.set(0.25, t * 0.5 + item.id, 0));
       matrix.compose(at, facing, size);
       for (const bubble of this.bubbles) bubble.setMatrixAt(n, matrix);

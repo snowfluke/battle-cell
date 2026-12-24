@@ -1,10 +1,10 @@
 import { beforeAll, expect, test } from "bun:test";
 import { BTN, newBody, stepBody, type Input } from "../shared/body.ts";
-import { circleAt, organStatus } from "../shared/fever.ts";
-import { WEAPONS } from "../shared/items.ts";
+import { circleAt, organStatus, shutOrgans } from "../shared/fever.ts";
+import { WEAPONS, takes, type Carried, type Item } from "../shared/items.ts";
 import { gap, yawOf, pitchOf, type V3 } from "../shared/math.ts";
 import { decodeInput, decodeSnapshot, encodeInput, encodeSnapshot } from "../shared/protocol.ts";
-import { GERM, GERMS, INFECT_SECONDS, REVIVE_SECONDS, TICK_HZ, type Germ, type Mode } from "../shared/rules.ts";
+import { FEVER, GERM, GERMS, INFECT_SECONDS, MAX_MEMBRANE, REVIVE_SECONDS, TICK_HZ, type Germ, type Mode } from "../shared/rules.ts";
 import { ORGANS, TISSUE, TUBE, type World } from "../shared/world.ts";
 import { loadBody } from "../server/body-file.ts";
 import type { Fighter } from "../server/fighter.ts";
@@ -416,11 +416,12 @@ test("whoever simply follows the sign gets out of a burning organ", () => {
   }
 }, 30_000);
 
-test("whoever is in the blood of a burning organ stays in it, even when swimming ahead", () => {
+test("whoever is in the blood of an organ that will burn stays in it, even when swimming ahead", () => {
   const m = quiet(["virus"]);
   for (const organ of [0, 2, 4]) {
-    m.space.shut.fill(0);
-    m.space.shut[organ] = 1;
+    m.fever.order = [organ, ...m.fever.order.filter((o) => o !== organ)];
+    shutOrgans(m.space, m.fever, m.fever.at[0] - FEVER.warn * TICK_HZ + 1);
+    expect(m.space.shut[organ]).toBe(0);
     for (const id of nav.vessels[organ].filter((_, i, all) => i % Math.ceil(all.length / 12) === 0)) {
       const b = newBody(nav.spots[id].x, nav.spots[id].y, nav.spots[id].z, TUBE);
       for (let t = 0; t < 20 * TICK_HZ; t++) stepBody(b, still({ mz: 1, yaw: id, pitch: (id % 5) / 5 - 0.4 }), m.space, { speed: 1, rooted: false });
@@ -429,18 +430,21 @@ test("whoever is in the blood of a burning organ stays in it, even when swimming
   }
 });
 
-test("the sign also leads into the last circle", () => {
+test("the sign also leads into the last circle, from between the cells and from the blood", () => {
   const m = quiet(["virus", "virus"]);
   const [me, other] = m.fighters;
   const last = m.fever.order[4];
   put(other, nav.spots[nav.tissue[(last + 1) % 5][0]]);
   let arrived = 0;
-  const starts = nav.tissue[last].filter((_, i, all) => i % Math.ceil(all.length / 24) === 0);
+  const some = (list: number[], n: number) => list.filter((_, i, all) => i % Math.ceil(all.length / n) === 0);
+  const starts = [...some(nav.tissue[last], 24), ...some(nav.vessels[last], 24)];
   for (const start of starts) {
     m.tickNo = m.fever.at[4] + 20 * TICK_HZ;
     put(me, nav.spots[start]);
+    me.body.where = nav.spots[start].where;
     me.health = other.health = 1e6;
-    const t = run(m, 40, () => m.receive(me, still(me.way ? towards(me, me.way) : {})), () => gap(me.body, m.circle) < m.circle.r);
+    me.way = null;
+    const t = run(m, 60, () => m.receive(me, still(me.way ? towards(me, me.way) : {})), () => me.where !== TUBE && gap(me.body, m.circle) < Math.max(m.circle.r, 12));
     if (t !== null) arrived++;
   }
   console.log(`last circle: ${arrived} of ${starts.length} get there`);
@@ -538,4 +542,64 @@ test("only well-formed messages get through", () => {
   expect(parseClientMsg('{"t":"ping","x":1,"y":null,"z":2}')).toBeNull();
   expect(parseClientMsg("[]")).toBeNull();
   expect(parseClientMsg("{")).toBeNull();
+});
+
+test("only what is of use is taken, and the signs follow the same rule", () => {
+  const m = quiet(["virus", "virus"]);
+  const [me] = m.fighters;
+  put(me, nav.spots[nav.tissue[0][0]]);
+  const lay = (kind: Item["kind"], charges = 0) => {
+    m.items.clear();
+    m.items.set(1, { id: 1, kind, charges, x: me.body.x, y: me.body.y, z: me.body.z, where: TISSUE });
+    const wanted = takes(me, m.items.get(1) as Item);
+    run(m, 0.2, () => m.receive(me, still()), () => false);
+    expect(m.items.has(1), `${kind} ${charges}`).toBe(!wanted);
+    return wanted;
+  };
+  me.health = me.maxHealth;
+  me.membrane = MAX_MEMBRANE;
+  expect(lay("sugar")).toBe(false);
+  expect(lay("membrane")).toBe(false);
+  me.health = me.maxHealth - 20;
+  expect(lay("sugar")).toBe(true);
+  const weapon = (): Carried | null => me.weapon;
+  me.weapon = null;
+  expect(lay("clot", 6)).toBe(true);
+  expect(weapon()).toEqual({ id: "clot", charges: 6 });
+  // Full already; then a better one; then not back to the lesser one.
+  expect(lay("clot", 6)).toBe(false);
+  expect(lay("nerve", 8)).toBe(true);
+  expect(lay("clot", 6)).toBe(false);
+  me.weapon = { id: "nerve", charges: 3 };
+  expect(lay("nerve", 2)).toBe(true);
+  expect(weapon()).toEqual({ id: "nerve", charges: 5 });
+});
+
+test("what lay in a cell that stands in the wall of the skin comes within reach when it bursts", () => {
+  const m = quiet(["virus", "virus"]);
+  const [me, other] = m.fighters;
+  put(other, nav.spots[nav.tissue[1][0]]);
+  let looked = 0;
+  for (const [cell, id] of nav.cellSpot) {
+    const c = world.data.cells[cell];
+    if (c.organ !== 0 || c.p[1] < 30 || looked >= 12) continue;
+    looked++;
+    m.items.clear();
+    m.items.set(1, { id: 1, kind: "nerve", charges: 8, x: c.p[0], y: c.p[1] + c.r[1] * 0.6, z: c.p[2], where: cell });
+    put(me, nav.spots[id]);
+    me.body.where = cell;
+    run(m, INFECT_SECONDS + 1, () => m.receive(me, still()), () => m.space.burst[cell] === 1);
+    const item = m.items.get(1);
+    if (item) expect(m.space.clearance(TISSUE, item.x, item.y, item.z), `cell ${cell}`).toBeGreaterThan(0.9);
+    else expect(me.weapon?.id).toBe("nerve");
+    me.weapon = null;
+  }
+  expect(looked).toBe(12);
+});
+
+test("a teammate's health is told as a share of what that germ can have", () => {
+  const m = quiet(["virus", "fungus", "amoeba"], "duo", [0, 0, 1]);
+  const [me, mate] = m.fighters;
+  mate.health = mate.maxHealth / 2;
+  expect(m.view(me, me).mates[0].health).toBeCloseTo(50, 5);
 });

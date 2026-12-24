@@ -53,6 +53,8 @@ export interface ItemState extends V3 {
   id: number;
   kind: ItemKind;
   where: Where;
+  /** False when the player would get nothing out of it, and touching it does not take it. */
+  useful: boolean;
 }
 export interface ShotState extends V3 {
   id: number;
@@ -67,6 +69,8 @@ export interface ShotState extends V3 {
 export type Burst =
   | { kind: "hit" | "crit" | "heal" | "take" | "death" | "revive" | "cross" | "squish"; at: V3; side: Side }
   | { kind: "lysis"; at: V3; size: number }
+  /** Rings that close in on the spot to swim to when an organ burns. */
+  | { kind: "door"; at: V3 }
   | { kind: "acid" | "clot" | "sprout" | "engulf"; at: V3; radius: number }
   | { kind: "cloud"; at: V3; dir: V3; range: number; arc: number; side: Side }
   | { kind: "lash" | "arc"; pts: V3[]; side: Side };
@@ -135,7 +139,8 @@ export interface HudState {
   /** The next thing the fever does. */
   next: { text: string; seconds: number; urgent: boolean } | null;
   /** Standing in a closed organ, outside the last circle, or in medicine. */
-  burning: "fever" | "medicine" | null;
+  /** `circle`: in the last organ, but outside what is still safe there. */
+  burning: "fever" | "circle" | "medicine" | null;
   organs: Record<OrganId, OrganStatus>;
   /** Everyone's place on the body map: 0..1 along the loop, or in an organ. */
   map: { me: MapSpot | null; mates: { name: string; spot: MapSpot }[]; /** Spots the team has marked. */ pings: MapSpot[]; medicine: number[] };

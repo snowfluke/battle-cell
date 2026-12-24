@@ -1,6 +1,6 @@
 import { newBody, stepBody, BTN, type Input, type Limits } from "../shared/body.ts";
 import { circleAt, closedCount, feverDps, medicineAt, organStatus, shutOrgans } from "../shared/fever.ts";
-import { ITEM_WEIGHTS, MEMBRANE_PIECE, SUGAR_HEAL, TAKE_REACH, WEAPONS, isWeapon, type Item, type ItemKind } from "../shared/items.ts";
+import { ITEM_WEIGHTS, MEMBRANE_PIECE, SUGAR_HEAL, TAKE_REACH, WEAPONS, isWeapon, takes, type Item, type ItemKind } from "../shared/items.ts";
 import { clamp, gap, lookDir, makeRng, type Rng, type V3 } from "../shared/math.ts";
 import { NEEDLE_R, needleTip, riderAt } from "../shared/needle.ts";
 import { FLAG, type DeathCause, type FeverState, type FighterSnap, type GameEvent, type SelfSnap, type Snapshot, type Standing } from "../shared/protocol.ts";
@@ -185,28 +185,16 @@ export class Match {
   }
   private take(f: Fighter): void {
     for (const item of this.items.values()) {
-      if (item.where !== f.where || gap(item, f.body) > TAKE_REACH) continue;
+      if (item.where !== f.where || gap(item, f.body) > TAKE_REACH || !takes(f, item)) continue;
       if (isWeapon(item.kind)) {
-        const mine = f.weapon;
-        // The same one fills up; another is only taken when it is worth more than what is left.
-        if (mine?.id === item.kind) {
-          if (mine.charges >= WEAPONS[item.kind].charges) continue;
-          mine.charges = Math.min(WEAPONS[item.kind].charges, mine.charges + item.charges);
-        } else {
-          const worth = (id: typeof item.kind, n: number) => WEAPONS[id].worth * (0.4 + n / WEAPONS[id].charges);
-          if (mine && worth(item.kind, item.charges) <= worth(mine.id, mine.charges)) continue;
-          f.weapon = { id: item.kind, charges: item.charges };
-        }
+        const left = f.weapon?.id === item.kind ? f.weapon.charges : 0;
+        f.weapon = { id: item.kind, charges: Math.min(WEAPONS[item.kind].charges, left + item.charges) };
       } else if (item.kind === "sugar") {
-        if (f.health >= f.maxHealth && f.membrane >= MAX_MEMBRANE) continue;
         // What the wounds do not need goes into the membrane, so sugar is never useless.
         const spare = Math.max(0, SUGAR_HEAL - (f.maxHealth - f.health));
         this.heal(f, SUGAR_HEAL);
         f.membrane = Math.min(MAX_MEMBRANE, f.membrane + spare * 0.35);
-      } else {
-        if (f.membrane >= MAX_MEMBRANE) continue;
-        f.membrane = Math.min(MAX_MEMBRANE, f.membrane + MEMBRANE_PIECE);
-      }
+      } else f.membrane = Math.min(MAX_MEMBRANE, f.membrane + MEMBRANE_PIECE);
       this.items.delete(item.id);
       this.emit({ e: "took", id: item.id, by: f.id });
     }
@@ -258,7 +246,7 @@ export class Match {
     if (status !== "last" || this.tickNo < this.fever.at[4]) return null;
     const c = this.circle;
     if (gap(f.body, c) < c.r * 0.8) return null;
-    return this.nav.guide(this.space, f.body, f.where, (s) => s.where === TISSUE && gap(s, c) < Math.max(8, c.r * 0.6)) ?? c;
+    return this.nav.guide(this.space, f.body, f.where, (s) => s.where === TISSUE && gap(s, c) < Math.max(8, c.r * 0.6), c) ?? c;
   }
 
   /** The immune system notices noise. */
@@ -412,7 +400,14 @@ export class Match {
       }
     }
     const loose = [...this.items.values()].filter((i) => i.where === cell);
-    for (const i of loose) i.where = TISSUE;
+    for (const i of loose) {
+      i.where = TISSUE;
+      // Some cells stand in the wall of the organ. What lay in that part has to come where someone can get at it.
+      if (!this.space.settle(TISSUE, i, 1.3, 20)) {
+        const { x, y, z } = this.nav.spots[this.nav.nearest(i, TISSUE)];
+        Object.assign(i, { x, y, z });
+      }
+    }
     if (loose.length > 0) this.emit({ e: "items", list: loose.map((i) => ({ ...i })) });
     this.immune.release(cell);
     for (const s of [...this.shots.list, ...this.shots.clouds]) if (s.where === cell) s.where = TISSUE;
@@ -646,7 +641,7 @@ export class Match {
       eye: eyes.id,
       self: me && me.life !== "dead" ? this.self(me) : null,
       fighters: this.fighters.filter((f) => f.life !== "dead" && near(f.body)).map((f) => this.snap(f)),
-      mates: this.fighters.filter((f) => f.team === team && f !== me && f.life !== "dead").map((f) => ({ id: f.id, life: f.life, x: f.body.x, y: f.body.y, z: f.body.z, health: f.health })),
+      mates: this.fighters.filter((f) => f.team === team && f !== me && f.life !== "dead").map((f) => ({ id: f.id, life: f.life, x: f.body.x, y: f.body.y, z: f.body.z, health: (100 * f.health) / f.maxHealth })),
       immune: this.immune.snaps().filter(near),
       shots: this.shots.snaps().filter(near).slice(0, 200),
       sick: [...this.sick].filter(([cell]) => near({ x: this.world.data.cells[cell].p[0], y: this.world.data.cells[cell].p[1], z: this.world.data.cells[cell].p[2] })).slice(0, 60).map(([cell, s]) => ({ cell, by: s.by.id, progress: s.progress })),

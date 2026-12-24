@@ -45,15 +45,17 @@ or stay until it breaks into a vein and let the blood take you.
 | Malaria | **Drill**, straight at the target | **New Coat**: nearly invisible, and the immune system forgets you |
 | Prion | **Misfold ray**, stronger the longer it stays on | **Convert**: turns the nearest immune cell |
 
-- **Get into cells.** Swim against one and you squeeze in. Stay inside until it bursts: it heals you, makes your strain stronger and
+- **Get into cells.** Swim against one and you squeeze in. Stay inside until it bursts: it heals you, makes you stronger and
   spills two items. Inside, only killer T cells can get at you.
 - **Ride the blood.** Push through a vessel wall to get in, and push again to get out. The veins carry you to the great vessels, which
-  pass the heart, lungs, brain, skin, liver and spleen. Swim into a lit opening to visit one.
-- **Take what you find.** Touching is enough. Weapons have a few charges, sugar heals, membrane is armour.
+  pass the heart, lungs, brain, skin, liver and spleen. Swim to the sign with an organ's name to visit it.
+- **Take what you find.** Touching is enough. Whatever has a golden bubble is of use to you. Weapons have a few charges, sugar heals,
+  membrane is armour.
 - **Hold attack.** The germ nearest your crosshair is marked, and what you do goes for it.
 - **Stay quiet, or don't.** Fighting and infecting make the immune system notice you. Neutrophils follow you through walls, macrophages
   swallow what they reach, killer T cells kill the cell you hide in. Their home is the spleen, and so is the best loot.
-- **The fever** closes the organs in pairs, then shrinks what is left. The patient complains.
+- **The fever** closes the organs in pairs, then shrinks what is left. Follow the "Way out" sign into a vessel and let the blood carry
+  you off. The patient complains.
 - **Spores.** In a team, a dead germ leaves a spore. Stay with it for a moment to wake it.
 - **Late friends** who open the link during a match take over a living bot, on your team if there is one.
 

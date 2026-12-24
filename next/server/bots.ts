@@ -1,7 +1,7 @@
 import { canSee } from "../shared/aim.ts";
 import { BTN, type Input } from "../shared/body.ts";
 import { feverDps, organStatus } from "../shared/fever.ts";
-import { WEAPONS, isWeapon, type Item } from "../shared/items.ts";
+import { WEAPONS, isWeapon, takes, type Item } from "../shared/items.ts";
 import { angleDelta, clamp, gap, len3, pitchOf, yawOf, type Rng, type V3 } from "../shared/math.ts";
 import { DT, MAX_MEMBRANE, TICK_HZ, TRAIT } from "../shared/rules.ts";
 import { ORGANS, TISSUE, TUBE, type Where } from "../shared/world.ts";
@@ -253,7 +253,7 @@ export class BotMind {
       let worth = 0;
       for (const i of match.items.values()) {
         const d = near(i);
-        if (d > 45 || i.where !== TISSUE) continue;
+        if (d > 45 || i.where !== TISSUE || !takes(f, i)) continue;
         const w = (isWeapon(i.kind) ? (f.weapon ? 0.3 : 1.6) : i.kind === "sugar" ? (weak ? 2.4 : 0) : f.membrane < MAX_MEMBRANE - 15 ? 1.2 : 0) / (8 + d);
         if (w > worth) {
           worth = w;

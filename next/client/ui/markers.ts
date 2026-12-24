@@ -40,6 +40,8 @@ const FAINTEST: Record<Marker["kind"], number> = { foe: 0.85, mate: 0.95, immune
 const GERM_LIFT = 2.1;
 const GERM_HALF = 1.5;
 const CAMERA = { arm: 11, fovWide: 66, fovTall: 82 };
+/** Room for a sign and the name under it, which is wider than it is tall. */
+const PAD = { x: 46, y: 32 };
 
 export interface Numbers {
   x: number;
@@ -86,6 +88,9 @@ const path = (d: string): Path2D => {
   return p;
 };
 
+/** Where a crowded sign at the border may move to, nearest first. */
+const ASIDE = [36, 72, 108].flatMap((d) => [[0, -d], [0, d], [-d, 0], [d, 0]] as const);
+
 /** How urgent a sign is. Higher ones are placed first and drawn last. */
 function rankOf(m: Marker): number {
   switch (m.kind) {
@@ -111,6 +116,8 @@ export class MarkerLayer {
   private readonly widths = new Map<string, number>();
   private readonly boxes: Rect[] = [];
   private time = 0;
+  /** Where the player's own germ is while an enemy's sign lies on it. */
+  private fighting: { x: number; y: number; r: number } | null = null;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     const g = canvas.getContext("2d");
@@ -147,6 +154,7 @@ export class MarkerLayer {
     g.lineCap = "round";
 
     const placed: Placed[] = [];
+    const tagged = markers.some((m) => m.kind === "you");
     for (const m of markers) {
       // Off screen only the signs that ask for action are worth an arrow.
       if (m.edge && (m.kind === "item" || m.kind === "sick" || (m.kind === "immune" && !m.onMe))) continue;
@@ -156,8 +164,9 @@ export class MarkerLayer {
       const under = !m.edge && o.avoid.some((r) => m.x > r.left - room && m.x < r.right + room && m.y > r.top - room && m.y < r.bottom + room);
       // Behind a button nobody can read it. Things that matter step aside, the rest waits until it comes out.
       if (under && (m.kind === "item" || m.kind === "cell" || m.kind === "sick")) continue;
-      const at = m.edge || under ? this.inset(m.x, m.y, o.avoid) : { x: m.x, y: m.y };
-      if (o.body && m.kind !== "foe" && m.kind !== "immune" && m.kind !== "you") this.offBody(at, o.body, m.kind === "way" || m.kind === "exit" ? 46 : 20);
+      const wide = m.kind === "way" || m.kind === "exit" ? 74 : PAD.x;
+      const at = m.edge || under ? this.inset(m.x, m.y, o.avoid, wide) : { x: m.x, y: m.y };
+      if (o.body && m.kind !== "foe" && m.kind !== "immune" && m.kind !== "you") this.offBody(at, o.body, m.kind === "way" || m.kind === "exit" ? 46 : 20, tagged ? 30 : 0);
       placed.push({
         m, x: at.x, y: at.y, rank: rankOf(m), named: true,
         k: clamp(1.1 - m.dist * 0.0035, 0.74, 1),
@@ -170,15 +179,30 @@ export class MarkerLayer {
     this.boxes.length = 0;
     for (const p of placed) {
       const germ = p.m.kind === "foe" || p.m.kind === "mate";
-      const half = germ ? 30 : p.m.kind === "exit" || p.m.kind === "way" ? 44 : 14;
+      const half = germ && !p.m.edge ? 30 : p.m.kind === "exit" || p.m.kind === "way" ? 48 : 16;
       // A germ's bar and name stand above its anchor.
-      const cy = p.y - (germ ? 24 : 0);
-      const box = { left: p.x - half * p.k, right: p.x + half * p.k, top: cy - 13 * p.k, bottom: cy + 13 * p.k };
-      if (this.boxes.some((b) => box.left < b.right && box.right > b.left && box.top < b.bottom && box.bottom > b.top)) {
+      const lift = germ && !p.m.edge ? 24 : 0;
+      const boxAt = (x: number, y: number): Rect => ({ left: x - half * p.k, right: x + half * p.k, top: y - lift - 14 * p.k, bottom: y - lift + 14 * p.k });
+      const taken = (box: Rect) => this.boxes.some((b) => box.left < b.right && box.right > b.left && box.top < b.bottom && box.bottom > b.top);
+      let box = boxAt(p.x, p.y);
+      // Signs at the border say "over there", so they may move up to make room for each other.
+      if (p.m.edge && taken(box)) {
+        const free = ASIDE.map(([x, y]) => ({ x: p.x + x, y: p.y + y })).find((q) => !this.blocked(q.x, q.y, o.avoid) && !taken(boxAt(q.x, q.y)));
+        if (free) {
+          Object.assign(p, free);
+          box = boxAt(p.x, p.y);
+        }
+      }
+      if (taken(box)) {
         p.named = false;
-        if (p.rank < 8) p.alpha *= 0.55;
+        // The one cell that is marked never looks switched off.
+        if (p.rank < 8 && p.m.kind !== "cell") p.alpha *= 0.55;
       } else this.boxes.push(box);
     }
+    // In a close fight the enemy's sign lies on the player's own germ. Then that one gets its name too.
+    const { body } = o;
+    if (body && placed.some((p) => p.m.kind === "foe" && !p.m.edge && !p.m.walled && Math.abs(p.x - body.x) < body.r + 34 && Math.abs(p.y - body.y) < body.r + 40) && !placed.some((p) => p.m.kind === "you")) this.fighting = body;
+    else this.fighting = null;
     // Least urgent first, far before near, so what matters ends up on top.
     placed.sort((a, b) => a.rank - b.rank || b.m.dist - a.m.dist);
     for (const p of placed) {
@@ -186,14 +210,21 @@ export class MarkerLayer {
       this.one(p, o.next, o.fleeing);
     }
     g.globalAlpha = 1;
+    if (this.fighting) {
+      const { x, y, r } = this.fighting;
+      // Under it, away from the enemy's name, unless the bars are there.
+      const side = this.blocked(x, y + r + 24 - PAD.y, o.avoid) ? -1 : 1;
+      this.wedge(x, y + side * (r + 10), (-side * Math.PI) / 2, 6, COLOR.you);
+      this.text("You", x, y + side * (r + 25), 14, COLOR.you, 800);
+    }
     this.blows(o.blows);
     this.numbers(o.numbers);
   }
 
-  /** Slides a sign off the player's own germ, the shortest way up or to a side. */
-  private offBody(at: { x: number; y: number }, body: { x: number; y: number; r: number }, half: number): void {
+  /** Slides a sign off the player's own germ, the shortest way up or to a side. `tag` is the height of the word above it. */
+  private offBody(at: { x: number; y: number }, body: { x: number; y: number; r: number }, half: number, tag: number): void {
     const [dx, dy] = [at.x - body.x, at.y - body.y];
-    const [w, h] = [body.r + half, body.r + 22];
+    const [w, h] = [body.r + half, body.r + 22 + tag];
     if (Math.abs(dx) >= w || Math.abs(dy) >= h) return;
     if (h + dy < w - Math.abs(dx)) at.y = body.y - h;
     else at.x = body.x + (dx < 0 ? -w : w);
@@ -206,29 +237,29 @@ export class MarkerLayer {
   }
 
   /** Brings a sign at the border inside, then slides it the shortest way clear of the buttons and bars. */
-  private inset(x: number, y: number, avoid: readonly Rect[]): { x: number; y: number } {
-    const at = { x: clamp(x, 40, this.width - 40), y: clamp(y, 40, this.height - 44) };
-    // Room for the sign and the name under it, which is wider than it is tall.
-    const padX = 46;
-    const pad = 32;
-    const blocked = (px: number, py: number) => avoid.some((r) => px > r.left - padX && px < r.right + padX && py > r.top - pad && py < r.bottom + pad);
-    if (!blocked(at.x, at.y)) return at;
+  private inset(x: number, y: number, avoid: readonly Rect[], wide: number): { x: number; y: number } {
+    const at = { x: clamp(x, wide - 6, this.width - wide + 6), y: clamp(y, 40, this.height - 44) };
+    if (!this.blocked(at.x, at.y, avoid, wide)) return at;
     let best = at;
     let far = Infinity;
     const consider = (px: number, py: number) => {
       const d = Math.hypot(px - at.x, py - at.y);
-      if (d < far && px >= 24 && px <= this.width - 24 && py >= 24 && py <= this.height - 40 && !blocked(px, py)) {
+      if (d < far && !this.blocked(px, py, avoid, wide)) {
         far = d;
         best = { x: px, y: py };
       }
     };
     for (const r of avoid) {
-      consider(at.x, r.top - pad - 1);
-      consider(at.x, r.bottom + pad + 1);
-      consider(r.left - padX - 1, at.y);
-      consider(r.right + padX + 1, at.y);
+      consider(at.x, r.top - PAD.y - 1);
+      consider(at.x, r.bottom + PAD.y + 1);
+      consider(r.left - wide - 1, at.y);
+      consider(r.right + wide + 1, at.y);
     }
     return best;
+  }
+  /** Off the screen, or on a button or a bar. */
+  private blocked(x: number, y: number, avoid: readonly Rect[], wide = PAD.x): boolean {
+    return x < 24 || x > this.width - 24 || y < 24 || y > this.height - 40 || avoid.some((r) => x > r.left - wide && x < r.right + wide && y > r.top - PAD.y && y < r.bottom + PAD.y);
   }
 
   private one(p: Placed, next: number | null, fleeing: boolean): void {
@@ -450,7 +481,7 @@ export class MarkerLayer {
       return;
     }
     if (m.health < 1) this.bar(p.x, p.y + 20 * s, 30 * p.k, 4, m.health, fill, 0);
-    if (p.named && (m.dist < 45 || m.onMe)) this.text(m.name, p.x, p.y - 23 * s, 12, hunting ? "#ffb3c0" : COLOR.white);
+    if (p.named) this.text(m.name, p.x, p.y - 23 * s, 12, hunting ? "#ffb3c0" : COLOR.white);
   }
 
   private item(p: Placed, m: Extract<Marker, { kind: "item" }>): void {
@@ -473,7 +504,10 @@ export class MarkerLayer {
     }
     g.fillStyle = COLOR.white;
     this.dot(p.x, p.y, 2.5, COLOR.white, COLOR.white, 1);
-    if (p.named) this.text("Infect", p.x, p.y + r + 12, 13, COLOR.white, 800);
+    if (p.m.edge) this.arrow(p, r + 13, COLOR.white);
+    // The arrow may point down, where the word would be.
+    const below = !p.m.edge || p.m.y < this.height / 2 || Math.abs(p.m.x - this.width / 2) > (p.m.y - this.height / 2) * 1.2;
+    if (p.named) this.text("Infect", p.x, p.y + (below ? r + 12 : -r - 12), 13, COLOR.white, 800);
   }
 
   private you(p: Placed): void {
@@ -533,16 +567,23 @@ export class MarkerLayer {
       g.stroke();
     }
     const fg = state === "closed" ? "#ff9aa8" : COLOR.ink;
-    this.icon(state === "closed" ? ICON.close : ICON.out, -w / 2 + 14, 0, 16, fg, 3, 0);
+    if (state === "closed") this.icon(ICON.close, -w / 2 + 14, 0, 16, fg, 3, 0);
+    else {
+      // Down to the spot itself, or towards it when it is out of view.
+      g.save();
+      g.translate(-w / 2 + 14, 0);
+      g.rotate(p.m.edge ? Math.atan2(p.m.y - this.height / 2, p.m.x - this.width / 2) : Math.PI / 2);
+      this.icon(ICON.out, 0, 0, 16, fg, 3, 0);
+      g.restore();
+    }
     g.fillStyle = fg;
     g.font = `800 ${size}px ${FONT}`;
     g.textAlign = "left";
     g.textBaseline = "middle";
     g.fillText(label, -w / 2 + 26, 1);
     g.restore();
-    if (p.m.edge) this.arrow({ ...p, x }, w / 2 + 12, accent);
     // A stem down to the opening itself.
-    else this.wedge(x, p.y + h / 2 + 7, Math.PI / 2, 6, accent);
+    if (!p.m.edge) this.wedge(x, p.y + h / 2 + 7, Math.PI / 2, 6, accent);
   }
 
   private spore(p: Placed, name: string): void {

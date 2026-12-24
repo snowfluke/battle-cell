@@ -22,7 +22,7 @@ export interface FeedEntry {
 
 const FEED_SECONDS = 6;
 const SAY_SECONDS = 3.8;
-const WARNING = { fever: "The fever is burning here. Swim to a way out.", medicine: "Medicine in this vessel. Get into an organ." } as const;
+const WARNING = { fever: "The fever is burning here. Swim to the way out.", circle: "The fever is burning here. Get into the circle.", medicine: "Medicine in this vessel. Get into an organ." } as const;
 
 interface Ability {
   root: HTMLButtonElement;
@@ -89,7 +89,6 @@ export class Hud {
   private readonly healthFill = byId("health-fill");
   private readonly armourFill = byId("armour-fill");
   private readonly healthText = byId("health-text");
-  private readonly safe = byId("safe");
   private readonly watch = byId("watch");
   private readonly watchName = byId("watch-name");
   private readonly attack: Ability;
@@ -183,8 +182,8 @@ export class Hud {
 
     show(this.ride, needle && me !== null);
     if (s.place.in === "needle") setText(byId("ride-text"), `Now you would land between skin cells, in ${Math.ceil(s.place.seconds)} s in the blood.`);
-    // Nothing to click for while the mouse is caught, and the watching panel needs the mouse back.
-    const watching = me === null;
+    // Nothing to click for while the mouse is caught, and "Play again" needs the mouse back.
+    const watching = me === null && s.out?.again === true;
     if (watching && !this.controls.watching && document.pointerLockElement) document.exitPointerLock();
     this.controls.watching = watching;
     show(this.hint, s.hint !== null && !this.map.open);
@@ -194,6 +193,12 @@ export class Hud {
     if (this.hint.parentElement !== home) {
       if (this.controls.touch) this.top.insertBefore(this.hint, this.sayBox);
       else this.bottom.prepend(this.hint);
+    }
+    // Upright phones have one column for everything that is said. Side by side, a card would cover the help.
+    const upright = innerWidth < innerHeight && innerWidth <= 760;
+    if ((this.cardBox.parentElement === this.top) !== upright) {
+      if (upright) this.top.append(this.cardBox, this.feedList);
+      else byId("corner-right").append(this.feedList, this.cardBox);
     }
     const working = me !== null && me.progress > 0;
     show(this.progress, working);
@@ -230,14 +235,13 @@ export class Hud {
     const armour = Math.ceil(me.membrane);
     this.healthFill.style.transform = `scaleX(${clamp(me.health / me.maxHealth, 0, 1)})`;
     this.armourFill.style.transform = `scaleX(${clamp(me.membrane / me.maxHealth, 0, 1)})`;
-    setText(this.healthText, armour > 0 ? `${health} + ${armour} armour` : `${health} health`);
+    setText(this.healthText, me.safe ? "Nobody can hurt you yet" : armour > 0 ? `${health} + ${armour} armour` : `${health} health`);
     this.health.setAttribute("aria-label", `Health ${health} of ${me.maxHealth}${armour > 0 ? `, armour ${armour}` : ""}`);
     this.health.classList.toggle("low", me.health <= me.maxHealth * 0.3);
-    show(this.safe, me.safe);
 
     const pips = this.pips.children;
     for (let i = 0; i < pips.length; i++) (pips[i] as HTMLElement).style.setProperty("--full", String(Math.max(0, Math.min(1, me.strain - i))));
-    this.strain.setAttribute("aria-label", `Strain level ${Math.floor(me.strain)} of ${MAX_LEVEL}`);
+    this.strain.setAttribute("aria-label", `Level ${Math.floor(me.strain)} of ${MAX_LEVEL}`);
 
     const state = me.hunted || me.alert >= ALERT_STEPS.hunted ? "hunted" : me.alert >= ALERT_STEPS.noticed ? "noticed" : "hidden";
     if (this.alert.dataset.state !== state) {
@@ -287,7 +291,7 @@ export class Hud {
     this.measureIn -= dt;
     if (this.measureIn > 0) return;
     this.measureIn = 0.5;
-    this.avoid = ["corner-left", "top", "corner-right", "hint", "vitals", "btn-attack", "btn-trait", "btn-dash", "stick", "watch"]
+    this.avoid = ["corner-left", "top", "corner-right", "hint", "vitals", "btn-attack", "btn-trait", "btn-dash", "stick", "watch", "progress"]
       .map((id) => byId(id).getBoundingClientRect())
       .filter((r) => r.width > 0 && r.height > 0);
   }
@@ -306,7 +310,9 @@ export class Hud {
       return;
     }
     if (this.numbers.length >= 14) this.numbers.shift();
-    this.numbers.push({ x: x + (Math.random() - 0.5) * 24, y, text, kind, age: 0, drift: (Math.random() - 0.5) * 30 });
+    // To one side of what was hit: above it stands its name.
+    const side = Math.random() < 0.5 ? -1 : 1;
+    this.numbers.push({ x: x + side * (30 + Math.random() * 12), y: y + 26, text, kind, age: 0, drift: side * 22 });
   }
 
   /** Where a hit came from, radians clockwise from straight ahead; null when it came from nowhere in particular. */

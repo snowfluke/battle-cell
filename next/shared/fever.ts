@@ -13,9 +13,12 @@ export function organStatus(f: FeverState, organ: number, tick: number): OrganSt
   if (tick >= f.at[i]) return "closed";
   return tick >= f.at[i] - FEVER.warn * TICK_HZ ? "closing" : "open";
 }
-/** Tells a match's copy of the body which organs are closed by now. */
+/** Tells a match's copy of the body which organs are closed by now, and which will be soon. */
 export function shutOrgans(space: Space, f: FeverState, tick: number): void {
-  for (let i = 0; i < f.order.length - 1; i++) space.shut[f.order[i]] = tick >= f.at[i] ? 1 : 0;
+  for (let i = 0; i < f.order.length - 1; i++) {
+    space.shut[f.order[i]] = tick >= f.at[i] ? 1 : 0;
+    space.leaving[f.order[i]] = tick >= f.at[i] - FEVER.warn * TICK_HZ ? 1 : 0;
+  }
 }
 export const closedCount = (f: FeverState, tick: number): number => f.at.slice(0, -1).filter((t) => tick >= t).length;
 

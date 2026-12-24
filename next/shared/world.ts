@@ -472,6 +472,8 @@ export class Space {
   readonly burst: Uint8Array;
   /** 1 for every organ the fever has closed. Vessels into it clamp shut, so nobody is swept into the fire. */
   readonly shut = new Uint8Array(ORGANS.length);
+  /** 1 for every organ that burns or soon will. Its vessel walls let germs in, but not back out. */
+  readonly leaving = new Uint8Array(ORGANS.length);
   constructor(readonly world: World) {
     this.burst = new Uint8Array(world.data.cells.length);
   }
@@ -593,8 +595,8 @@ export class Space {
     if (!t || t.kind === "trunk" || t.kind === "artery") return null;
     const organ = this.world.organAt(at.x, at.y, at.z);
     if (organ < 0) return null;
-    // From the blood of a burning organ nobody gets back into the fire: whoever keeps swimming ahead would, right through the far wall.
-    return where === TUBE && this.shut[organ] ? null : this.world.data.organs[organ].wall;
+    // Whoever has made it into the blood stays in it: someone who just keeps swimming ahead would be out again through the far wall.
+    return where === TUBE && this.leaving[organ] ? null : this.world.data.organs[organ].wall;
   }
 
   /** The other side of a wall: the first place along -n with room for a ball of radius r. */

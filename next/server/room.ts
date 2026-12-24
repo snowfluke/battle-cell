@@ -33,6 +33,8 @@ interface Client {
 
 const LOBBY_SECONDS = 14;
 const RESULT_SECONDS = 12;
+/** How long a room waits before it asks again for a place among the running matches. */
+const RETRY_SECONDS = 8;
 const EMPTY_SECONDS = 20;
 /** Someone who lost the line keeps their place this long, even when the room is full. */
 const AWAY_SECONDS = 20;
@@ -70,6 +72,8 @@ export class Room {
     readonly isPrivate: boolean,
     private mode: Mode,
     private readonly body: { world: World; nav: Nav },
+    /** Whether the server can take on one more match. */
+    private readonly mayStart: () => boolean,
   ) {}
 
   get closed(): boolean {
@@ -290,6 +294,13 @@ export class Room {
 
   private startMatch(): void {
     if (this.phase.name !== "lobby" || this.size === 0) return;
+    if (!this.mayStart()) {
+      // Many rooms can gather while few play. Whoever comes too late waits here and need not press anything again.
+      this.phase.endTick = this.clock + RETRY_SECONDS * TICK_HZ;
+      this.broadcast({ t: "notice", text: "The server is full. Your match starts as soon as another one ends." });
+      this.changed = true;
+      return;
+    }
     const people = this.people;
     const match = new Match(this.mode, people, Math.floor(Math.random() * 2 ** 31), this.body.world, this.body.nav);
     // Match keeps entrants in order, so the first fighters are the people.
@@ -371,7 +382,7 @@ export class Room {
   }
   private sendMatch(c: Client, match: Match, tookOver: boolean): void {
     this.send(c, {
-      t: "match", mode: match.mode, you: c.fighter?.id ?? null, fighters: match.fighters.map((f) => f.info()), items: [...match.items.values()],
+      t: "match", mode: match.mode, private: this.isPrivate, you: c.fighter?.id ?? null, fighters: match.fighters.map((f) => f.info()), items: [...match.items.values()],
       downTick: match.downTick, emptyTick: match.emptyTick, fever: match.fever, medicine: match.medicine, burst: [...match.space.burst.keys()].filter((i) => match.space.burst[i]), tookOver,
     });
   }

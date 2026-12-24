@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { pickTarget, type Target } from "../shared/aim.ts";
 import { BTN, type Input } from "../shared/body.ts";
 import { circleAt, closedCount, feverDps, medicineAt, medicineFront, organStatus, shutOrgans } from "../shared/fever.ts";
-import { WEAPONS, itemName, isWeapon, type Item } from "../shared/items.ts";
+import { WEAPONS, itemName, isWeapon, takes, type Item } from "../shared/items.ts";
 import { angleDelta, clamp, gap, lookDir, pitchOf, yawOf, type V3 } from "../shared/math.ts";
 import { riderAt } from "../shared/needle.ts";
 import { FLAG, encodeInput, type DeathCause, type FighterInfo, type GameEvent, type MatchMsg, type Snapshot } from "../shared/protocol.ts";
@@ -71,6 +71,8 @@ export class Game {
   private over = false;
   /** When this germ left the needle. */
   private outAt = Infinity;
+  /** Seconds until the next ring round the way out. */
+  private doorT = 0;
   /** Until when a teammate can still wake this germ. */
   private sporeUntil = 0;
   private skipped = false;
@@ -91,6 +93,7 @@ export class Game {
   constructor(private readonly s: Stage, private readonly net: Net, private readonly m: MatchMsg, autoAttack: boolean) {
     s.space.burst.fill(0);
     s.space.shut.fill(0);
+    s.space.leaving.fill(0);
     for (const c of m.burst) s.space.burst[c] = 1;
     for (const i of m.items) this.items.set(i.id, i);
     this.info = m.fighters;
@@ -162,7 +165,7 @@ export class Game {
           if (e.by === you && e.to !== you) {
             const p = this.signs.project(chase.camera, at, 1.6);
             // Beside the target, so the number does not cover it.
-            if (!p.behind) hud.damage(p.x + (Math.random() < 0.5 ? -30 : 30), p.y, e.dmg, "mine");
+            if (!p.behind) hud.damage(p.x, p.y, e.dmg, "mine");
             sounds.play(`hit${Math.floor(Math.random() * 3)}` as "hit0", { gain: 0.8 });
             coach.learn("attack");
           } else if (e.to !== you && !ambient) sounds.play("hit1", { at, gain: 0.35 });
@@ -214,8 +217,8 @@ export class Game {
             this.cells = e.count;
             const [before, after] = [strain(e.count - 1), strain(e.count)].map(Math.floor);
             const left = CELLS_FOR[Math.min(5, after + 1)] - e.count;
-            if (after > before) hud.banner(after < 5 ? `Strain level ${after}` : "Strain level 5, as strong as it gets", "good", 1.8);
-            else if (left > 0) hud.banner(`${left} more ${left === 1 ? "cell" : "cells"} to strain level ${after + 1}`, "good", 1.8);
+            if (after > before) hud.banner(after < 5 ? `Level ${after}` : "Level 5, as strong as it gets", "good", 1.8);
+            else if (left > 0) hud.banner(`${left} more ${left === 1 ? "cell" : "cells"} to level ${after + 1}`, "good", 1.8);
           }
           break;
         }
@@ -354,8 +357,17 @@ export class Game {
     const circle = circleAt(this.m.fever, this.line.clock);
     s.world.setDome(this.line.clock >= this.m.fever.at[4] && circle.r > 0 ? circle : null);
     const germs = this.germStates(fighters, own?.id ?? null, dt, riding, depth);
+    this.doorT -= dt;
+    const way = this.where === TISSUE ? latest.self?.way : null;
+    if (way && this.doorT <= 0) {
+      this.doorT = 0.7;
+      // A sign alone does not show which of all those vessels it means. A little this side of its wall, or it would be hidden in there.
+      const k = Math.min(1, 3 / Math.max(gap(way, this.at), 0.1));
+      s.fx.spawn({ kind: "door", at: { x: way.x + (this.at.x - way.x) * k, y: way.y + (this.at.y - way.y) * k, z: way.z + (this.at.z - way.z) * k } });
+    }
     const immune = this.immuneStates();
-    const items: ItemState[] = [...this.items.values()].filter((i) => gap(i, this.at) < 130 && this.visible(i.where));
+    const carries = latest.self && own ? { health: own.health, maxHealth: own.maxHealth, membrane: own.membrane, weapon: latest.self.weapon } : null;
+    const items: ItemState[] = [...this.items.values()].filter((i) => gap(i, this.at) < 130 && this.visible(i.where)).map((i) => ({ ...i, useful: !carries || takes(carries, i) }));
     const shots: ShotState[] = this.line.shots().filter((x) => this.visible(x.where)).map((x) => ({ id: x.id, kind: x.kind, side: this.side(x.owner), x: x.x, y: x.y, z: x.z, dir: x.dir, where: x.where }));
     s.germs.update(s.chase.inside && !riding ? germs.filter((g) => g.side !== "me") : germs, dt, now);
     s.germs.updateTwins(immune.filter((c) => c.kind === "twin"));
@@ -403,7 +415,7 @@ export class Game {
     env.uMe.value.set(at.x, at.y, at.z);
     s.world.update(s.chase.camera, TISSUE, 0, () => 0, DT);
     s.germs.update(riders, DT, 0);
-    s.items.update([...this.items.values()].filter((i) => i.where === TISSUE && gap(i, at) < 130), 0);
+    s.items.update([...this.items.values()].filter((i) => i.where === TISSUE && gap(i, at) < 130).map((i) => ({ ...i, useful: true })), 0);
     s.needle.group.visible = true;
     const picture = new THREE.WebGLRenderTarget(64, 36);
     s.renderer.setRenderTarget(picture);
@@ -462,9 +474,10 @@ export class Game {
       const c = controls.sample();
       let { buttons } = c;
       this.swims = Math.abs(c.mx) + Math.abs(c.mz) > 0.3;
-      const { yaw, pitch } = alive && c.mz > 0.6 && Math.abs(c.mx) < 0.4 && (buttons & (BTN.attack | BTN.trait)) === 0 ? this.course() : controls;
       // On a phone the marked target is attacked by itself, if the player wants that.
       if (alive && this.auto && controls.touch && (this.target.germ !== null || this.target.immune !== null)) buttons |= BTN.attack;
+      // Whoever attacks swims where they aim, or the shots would go where they swim.
+      const { yaw, pitch } = alive && c.mz > 0.6 && Math.abs(c.mx) < 0.4 && (buttons & (BTN.attack | BTN.trait)) === 0 ? this.course() : controls;
       const input: Input = { seq: ++this.seq, mx: c.mx, mz: c.mz, yaw, pitch, buttons, seenTick: this.line.shown };
       // The server gets the rounded numbers, so the prediction has to use them too.
       const wire = encodeInput(input);
@@ -487,13 +500,17 @@ export class Game {
     }
     const f = space.flow(this.at, { x: 0, y: 0, z: 0 });
     const v = Math.hypot(f.x, f.y, f.z);
-    if (v < 6) return;
+    // Along the wall of a small vessel it creeps at five units a second, and still has a direction.
+    if (v < 2) return;
     if (controls.lookIdle < 0.15) {
       const d = lookDir(controls.yaw, controls.pitch);
       const great = space.world.organAt(this.at.x, this.at.y, this.at.z) < 0;
       this.aims = Math.acos(clamp((d.x * f.x + d.y * f.y + d.z * f.z) / v, -1, 1)) > (great ? 0.12 : 0.45);
     }
-    if (controls.attacking || controls.lookIdle < 0.6 || (this.aims && (this.swims || controls.lookIdle < 1.6))) return;
+    // Out of an organ that burns, the stream leads whatever one was swimming at.
+    const organ = space.world.organAt(this.at.x, this.at.y, this.at.z);
+    const aims = this.aims && !(organ >= 0 && space.leaving[organ]);
+    if (controls.attacking || controls.lookIdle < 0.6 || (aims && (this.swims || controls.lookIdle < 1.6))) return;
     const k = 1 - Math.exp(-dt * clamp(v / 26, 0.8, 2.6));
     controls.nudge(angleDelta(controls.yaw, yawOf(f.x, f.z)) * k, (clamp(pitchOf(f.x, f.y, f.z), -0.9, 0.9) - controls.pitch) * k * 0.7);
   }
@@ -611,7 +628,7 @@ export class Game {
     const status = here >= 0 ? organStatus(fever, here, tick) : "open";
     const organs = Object.fromEntries(ORGANS.map((id, i) => [id, organStatus(fever, i, tick)])) as HudState["organs"];
     const closing = status === "closing" || status === "closed";
-    const burning = own?.life === "alive" ? (this.where === TUBE && here < 0 && medicineAt(this.m.medicine, tick, this.along(), this.loop) >= 0 ? "medicine" : feverDps(fever, world, this.at, tick) > 0 ? "fever" : null) : null;
+    const burning = own?.life === "alive" ? (this.where === TUBE && here < 0 && medicineAt(this.m.medicine, tick, this.along(), this.loop) >= 0 ? "medicine" : feverDps(fever, world, this.at, tick) > 0 ? (status === "last" ? "circle" : "fever") : null) : null;
 
     const closed = closedCount(fever, tick);
     const circle = circleAt(fever, tick);
@@ -652,10 +669,10 @@ export class Game {
       },
       markers,
       body: own?.life === "alive" ? this.s.chase.spot(this.at, 1.7) : null,
-      hint: this.s.world.missing ? `Loading the ${ORGAN_TEXT[this.s.world.missing].name.toLowerCase()}` : own?.life === "alive" || riding ? coach.hint({ place, closing: status === "closing", burning: status === "closed", condemned, foeMarked: marked, cellMarked: markers.some((m) => m.kind === "cell"), touch: controls.touch, trait: self && self.traitIn === 0 && own && this.traitFits(this.info[own.id].germ, germs) ? this.info[own.id].germ : null }) : null,
+      hint: this.s.world.missing ? `Loading the ${ORGAN_TEXT[this.s.world.missing].name.toLowerCase()}` : own?.life === "alive" || riding ? coach.hint({ place, closing: status === "closing", burning: status === "closed", outside: burning === "circle", condemned, foeMarked: marked, cellMarked: markers.some((m) => m.kind === "cell"), touch: controls.touch, trait: self && self.traitIn === 0 && own && this.traitFits(this.info[own.id].germ, germs) ? this.info[own.id].germ : null }) : null,
       out: self && own?.life !== "spore" ? null : own?.life === "spore"
         ? { title: "You are a spore", text: `A teammate next to you wakes you.${this.sporeUntil > tick ? ` ${Math.ceil((this.sporeUntil - tick) / TICK_HZ)} s left` : ""}`, again: false }
-        : { title: "You are out", text: watching === null ? "" : `Watching ${watching}`, again: true },
+        : { title: "You are out", text: watching === null ? "" : `Watching ${watching}`, again: !this.m.private },
     };
   }
   /** Someone is near enough to use the trait on. */
@@ -682,7 +699,7 @@ export class Game {
     // The patient's heart is the clock of the match.
     sounds.heartbeat(now, Sounds.tempo(urgency), place.in === "trunk" ? 1 : 0.75);
     sounds.loop("infect", hud.self && place.in === "cell" && hud.self.progress > 0 ? 0.7 + hud.self.progress * 0.3 : 0, 1 + (hud.self?.progress ?? 0) * 0.6);
-    sounds.loop("burn", hud.burning === "fever" ? 0.9 : 0);
+    sounds.loop("burn", hud.burning === "fever" || hud.burning === "circle" ? 0.9 : 0);
     sounds.loop("medicine", hud.burning === "medicine" ? 1 : 0);
     const firing = this.line.latest?.fighters.some((f) => f.aim !== 255 && gap(f, this.at) < 60) ?? false;
     sounds.loop("beam", firing ? 0.7 : 0);
@@ -758,17 +775,19 @@ export class Game {
       else if (organ === -1 && hud.self && coach.learn("trunk")) ui.card(...TRUNK_CARD, true);
       else if (organ >= 0) ui.banner(ORGAN_TEXT[ORGANS[organ]].name, "plain", 1.6);
     }
-    if (hud.self) for (const c of immune) {
+    // A lesson about a cell comes when it is there to be seen, and not in the middle of a fight.
+    const busy = this.target.germ !== null || hud.next?.urgent === true;
+    if (hud.self && !busy) for (const c of immune) {
       if (c.kind === "twin" || c.side !== "foe" || c.where !== this.where || gap(c, this.at) > 42) continue;
-      if (coach.learn(`immune-${c.kind}`)) ui.card(...immuneCard(c.kind));
+      if (hud.markers.some((m) => m.kind === "immune" && !m.edge && m.name === IMMUNE[c.kind].name) && coach.learn(`immune-${c.kind}`)) ui.card(...immuneCard(c.kind));
     }
     this.watchExits(organ, hud.self !== null);
     const news = ORGANS.filter((id) => hud.organs[id] !== "open" && !this.announced.has(`${id}-${hud.organs[id]}`));
     for (const id of news) this.announced.add(`${id}-${hud.organs[id]}`);
     const named = (status: string) => news.filter((id) => hud.organs[id] === status).map((id) => ORGAN_TEXT[id].name).join(" and ");
     const [soon, last] = [named("closing"), named("last")];
-    // Both come at the same moment, and one banner would wipe out the other.
-    if (soon || last) ui.banner([soon && `${soon} will burn`, last && `${last} is the last organ`].filter(Boolean).join(". "), "bad", soon && last ? 4.6 : 3.4);
+    // What burns next, and when, is written at the top all the time.
+    if (last) ui.banner(`${last} is the last organ`, "bad", 3.4);
     if (soon) sounds.play("organ_warning");
     if (named("closed")) sounds.play("organ_closed", { gain: 0.8 });
     while (this.pings.length > 0 && this.pings[0].until < this.line.clock) this.pings.shift();

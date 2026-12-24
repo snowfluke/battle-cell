@@ -1,7 +1,7 @@
 import { pickTarget } from "../shared/aim.ts";
 import { BTN, type Input } from "../shared/body.ts";
 import { feverDps, organStatus } from "../shared/fever.ts";
-import { WEAPONS } from "../shared/items.ts";
+import { WEAPONS, takes } from "../shared/items.ts";
 import { angleDelta, clamp, gap, len3, makeRng, pitchOf, yawOf, type Rng, type V3 } from "../shared/math.ts";
 import type { GameEvent } from "../shared/protocol.ts";
 import { ASSIST, GERMS, TICK_HZ, type Mode } from "../shared/rules.ts";
@@ -34,6 +34,9 @@ class Newcomer {
   private wanderPitch = 0;
   private readonly leaveAt: number;
   private exitChoice: number | null = null;
+  /** Ticks in a small vessel, and how many it takes to read the hint and act on it. */
+  private inSmall = 0;
+  private readonly patience = 60;
   constructor(private readonly rng: Rng) {
     this.yaw = rng() * 6.28;
     this.leaveAt = rng() < 0.6 ? 0.2 + rng() * 0.8 : 2;
@@ -99,7 +102,9 @@ class Newcomer {
       const burning = here >= 0 && organStatus(m.fever, here, m.tickNo) !== "open" && organStatus(m.fever, here, m.tickNo) !== "last";
       const flow = world.flow(b.x, b.y, b.z, { x: 0, y: 0, z: 0 });
       // In a small vessel it is told: push against the wall to get out. After a while it does.
-      if (!burning && world.nearTube >= 0 && world.data.tubes[world.nearTube].kind !== "artery" && this.rng() < 0.5) {
+      const small = world.nearTube >= 0 && world.data.tubes[world.nearTube].kind !== "artery";
+      this.inSmall = small ? this.inSmall + 1 : 0;
+      if (!burning && this.inSmall > this.patience) {
         const n = world.tubeNormal(b.x, b.y, b.z, { x: 0, y: 0, z: 0 });
         return { p: { x: b.x + n.x * 20, y: b.y + n.y * 20, z: b.z + n.z * 20 }, foe: false };
       }
@@ -122,7 +127,7 @@ class Newcomer {
     }
     for (const i of m.items.values()) {
       const d = gap(i, b);
-      if (i.where === TISSUE && d < 26 && d < bestD && !(i.kind === "sugar" && f.health >= f.maxHealth)) {
+      if (i.where === TISSUE && d < 26 && d < bestD && takes(f, i)) {
         bestD = d;
         best = { p: i, foe: false };
       }

@@ -89,6 +89,7 @@ function openMenuScene(): void {
   if (document.pointerLockElement) document.exitPointerLock();
   stage.space.burst.fill(0);
   stage.space.shut.fill(0);
+  stage.space.leaving.fill(0);
   sounds.place("blood", "skin");
   sounds.music("lobby", 0);
 }
@@ -169,6 +170,9 @@ function onMessage(m: ServerMsg): void {
       results.visible(true);
       return;
     }
+    case "notice":
+      notice(m.text);
+      return;
     case "error":
     case "sync":
       return;

@@ -118,7 +118,14 @@ export class Signs {
       out.push({ ...p, kind: "foe", name: g.name, health: g.health / g.maxHealth, level: g.level, locked, walled });
     }
     for (const m of s.mates) {
-      if (m.life === "spore" || m.life === "dead") continue;
+      if (m.life === "dead") continue;
+      if (m.life === "spore") {
+        // In a cell, in a vessel or far off it is not among the germs around, and it is still the one place to get to.
+        if (!s.alive || s.germs.some((g) => g.id === m.id)) continue;
+        const p = this.spot(camera, m, 1.8, gap(m, s.eye), true);
+        if (p) out.push({ ...p, kind: "spore", name: s.nameOf(m.id) });
+        continue;
+      }
       const near = s.germs.find((g) => g.id === m.id);
       const at = near ?? m;
       const d = gap(at, s.eye);
@@ -140,7 +147,7 @@ export class Signs {
       if (p) out.push({ ...p, kind: "immune", name: IMMUNE[c.kind].name, mood: c.mood, onMe: c.onMe, health: c.health, friendly: c.side !== "foe" });
     }
     if (s.alive) s.items
-      .filter((i) => i.where === s.where)
+      .filter((i) => i.where === s.where && i.useful)
       .map((i) => ({ i, d: gap(i, s.eye) }))
       .filter((x) => x.d < SHOW.item)
       .sort((a, b) => a.d - b.d)

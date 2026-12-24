@@ -4,7 +4,7 @@ import { clamp, lookDir, smoothstep, type V3 } from "../../shared/math.ts";
 import { IMMUNE, type ImmuneKind } from "../../shared/rules.ts";
 import { TISSUE, TUBE, WALL, type Space, type Where } from "../../shared/world.ts";
 import type { ImmuneState } from "../state.ts";
-import { env, lin, shader } from "./shaders.ts";
+import { PACK_SHAPE, env, lin, shader } from "./shaders.ts";
 
 /**
  * The body's own white cells. The game moves only a small core through gaps, so the drawn cell, several times wider,
@@ -139,7 +139,7 @@ in vec4 part;
 out vec3 vWorld; out vec3 vN; out vec3 vDir; out float vCup; out float vContact; out float vThin; out float vPart;
 
 float smin(float a, float b, float k) { float h = max(k - abs(a - b), 0.0) / k; return min(a, b) - h * h * k * 0.25; }
-float norm4(vec3 v) { vec3 q = v * v; return sqrt(sqrt(dot(q, q))); }
+${PACK_SHAPE}
 
 /**
  * The limit for a ray that just misses, m obstacle radii away at distance tc. It starts at the point of touching and
@@ -171,7 +171,7 @@ float limitAlong(vec3 rd) {
       float h = tc - sqrt(max(1.3 - m * m, 0.0) / dd);
       for (int j = 0; j < 2; j++) {
         vec3 u = o + d * h;
-        rad = length(u) / max(norm4(u), 1e-4);
+        rad = length(u) / max(packShape(u).w, 1e-4);
         h = tc - sqrt(max(rad * rad - m * m, 0.0) / dd);
       }
     }
@@ -377,7 +377,7 @@ const FRAG = /* glsl */ `
 uniform vec3 uBody, uShade, uNuc, uGrainColor, uDanger, uSide, uCentre; uniform mat3 uFrame;
 uniform float uR, uCup, uSnap, uDull, uSideK, uFlash, uRagged, uSeed, uGrainScale, uGrain;
 uniform vec4 uLobe[${LOBES}]; uniform int uNLobe;
-uniform vec4 uBubble[${BUBBLES}]; uniform int uNBubble;
+uniform vec4 uBubble[${BUBBLES}]; uniform int uNBubble; uniform float uVeil;
 in vec3 vWorld; in vec3 vN; in vec3 vDir; in float vCup; in float vContact; in float vThin; in float vPart;
 out vec4 frag;
 
@@ -386,7 +386,13 @@ float sphereHit(vec3 ro, vec3 rd, vec4 s) { vec3 o = ro - s.xyz; float b = dot(o
 void main() {
   partForPlayer(vWorld, 2.3);
   // With the lens inside a cell, its hairs would be left floating: they go first.
-  if (vPart > 1.5 && dither() >= smoothstep(6.0, 10.0, distance(uCam, vWorld))) discard;
+  // The lens can end up inside a cell this large. Then it is drawn from inside, as a thin veil: one sees that it is there, and past it.
+  if (!gl_FrontFacing && uVeil < 0.01) discard;
+  if (uVeil > 0.01 && dither() > mix(1.0, 0.3, uVeil)) discard;
+  float lens = distance(uCam, vWorld);
+  if (vPart > 1.5 && dither() >= smoothstep(6.0, 10.0, lens)) discard;
+  // A white cell is larger than the way from the lens to the player. Next to the lens it would be a white sheet over everything.
+  if (dither() >= smoothstep(3.0, 9.0, lens)) discard;
   vec3 V = normalize(uCam - vWorld);
   vec3 local = transpose(uFrame) * (vWorld - uCentre);
   vec3 bump = textureLod(uNoise, local * (1.1 / uR) + uSeed, 0.0).gar - 0.5;
@@ -630,7 +636,7 @@ class Around {
       const dd = dx * dx + dy * dy + dz * dz;
       const tc = -(ox * dx + oy * dy + oz * dz) / dd;
       if (tc <= 0) continue;
-      const rad = i >= this.boxFrom ? 1.12 : 1;
+      const rad = i >= this.boxFrom ? 1.07 : 1;
       const m2 = (ox + dx * tc) ** 2 + (oy + dy * tc) ** 2 + (oz + dz * tc) ** 2;
       if (m2 < rad * rad) lim = Math.min(lim, Math.max(0, tc - Math.sqrt((rad * rad - m2) / dd)));
     }
@@ -645,7 +651,8 @@ class Around {
             const bx = b.x - a.x, by = b.y - a.y, bz = b.z - a.z;
             const px = o.x + d.x * t - a.x, py = o.y + d.y * t - a.y, pz = o.z + d.z * t - a.z;
             const h = clamp((px * bx + py * by + pz * bz) / (bx * bx + by * by + bz * bz), 0, 1);
-            best = Math.min(best, Math.hypot(px - bx * h, py - by * h, pz - bz * h) - (a.w + (b.w - a.w) * h));
+            const qx = px - bx * h, qy = py - by * h, qz = pz - bz * h;
+            best = Math.min(best, Math.sqrt(qx * qx + qy * qy + qz * qz) - (a.w + (b.w - a.w) * h));
           }
           t += Math.max(-best, 0);
         }
@@ -719,6 +726,8 @@ class Cell {
   private readonly found = new THREE.Vector3(1e9, 0, 0);
   private foundFor: Where = 1e9;
   private foundAge = 0;
+  /** Free room around it, summed over the probes. */
+  private volume = PROBES.length;
   private phase = 0;
   private pol = 0;
   private dull = 1;
@@ -812,7 +821,8 @@ class Cell {
     // In a vessel the body draws out long, so more of the vessel has to be known.
     const extent = R * SHAPES[this.kind].extent * (s.where === TUBE ? 1.35 : 1);
     this.foundAge += dt;
-    if (s.where !== this.foundFor || at.distanceToSquared(this.found) > 1 || this.foundAge > 0.4) {
+    const fresh = s.where !== this.foundFor || at.distanceToSquared(this.found) > 1 || this.foundAge > 0.4;
+    if (fresh) {
       obstacles.find(this.around, s.where, at, extent);
       this.found.copy(at);
       this.foundFor = s.where;
@@ -826,8 +836,11 @@ class Cell {
     u.uNPlane.value = a.nPlane;
 
     // Flesh that has no room on one side goes out on the others.
-    let volume = 0;
-    for (const d of PROBES) volume += (Math.min(R, a.limit(at, d)) / R) ** 3;
+    if (fresh) {
+      this.volume = 0;
+      for (const d of PROBES) this.volume += (Math.min(R, a.limit(at, d)) / R) ** 3;
+    }
+    const { volume } = this;
     const lost = PROBES.length / Math.max(volume, PROBES.length * 0.2);
     const tubeAxis = u.uAxis.value as THREE.Vector3;
     if (a.inside && a.nCap > 0) tubeAxis.set(a.capB[0].x - a.capA[0].x, a.capB[0].y - a.capA[0].y, a.capB[0].z - a.capA[0].z).normalize();
@@ -842,6 +855,7 @@ class Cell {
 
     u.uR.value = R * (this.kind === "neutrophil" ? 0.98 : this.kind === "tcell" ? 1.02 : 0.95);
     u.uCore.value = rule.core;
+    u.uVeil.value = 1 - smoothstep(R * 1.05, R * 1.6, at.distanceTo(env.uCam.value));
     u.uPol.value = this.pol;
     u.uPhase.value = this.phase;
     u.uCup.value = this.cup;
@@ -982,14 +996,14 @@ export class ImmuneView {
     const fours = (n: number) => Array.from({ length: n }, () => new THREE.Vector4());
     const value = <T>(v: T) => ({ value: v });
     return shader(VERT, FRAG, {
-      uR: value(1), uCore: value(1), uPol: value(0), uPhase: value(0), uCup: value(0), uSnap: value(0), uRagged: value(0), uBulge: value(1), uStretch: value(0), uSeed: value(0), uMost: value(99), uGape: value(shape.gape), uTight: value(0),
+      uR: value(1), uCore: value(1), uPol: value(0), uPhase: value(0), uCup: value(0), uSnap: value(0), uRagged: value(0), uBulge: value(1), uStretch: value(0), uSeed: value(0), uMost: value(99), uGape: value(shape.gape), uTight: value(0), uVeil: value(0),
       uCentre: value(new THREE.Vector3()), uAxis: value(new THREE.Vector3(0, 0, 1)), uFrame: value(new THREE.Matrix3()),
       uEll: value([]), uNEll: value(0), uBoxFrom: value(0), uCapA: value([]), uCapB: value([]), uNCap: value(0), uInside: value(0), uPlane: value([]), uNPlane: value(0),
       uArmA: value(vectors(ARMS)), uArmB: value(vectors(ARMS)), uArmC: value(vectors(ARMS)), uArmR: value(1),
       uBody: value(lin(shape.body)), uShade: value(lin(shape.shade)), uNuc: value(lin("#6b3cff")), uGrainColor: value(lin(shape.grain)), uDanger: value(lin("#ff2146")),
       uSide: value(new THREE.Color()), uDull: value(0), uSideK: value(0), uFlash: value(0), uGrainScale: value(shape.grainScale * 2.2), uGrain: value(shape.grainAmount),
       uLobe: value(fours(LOBES)), uNLobe: value(0), uBubble: value(fours(BUBBLES)), uNBubble: value(0),
-    }, { defines: { [kind.toUpperCase()]: 1 } });
+    }, { defines: { [kind.toUpperCase()]: 1 }, side: THREE.DoubleSide });
   }
 
   private take(kind: Looked, id: number): Cell {

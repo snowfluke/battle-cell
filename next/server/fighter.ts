@@ -2,7 +2,7 @@ import { newBody, type Body, type Input } from "../shared/body.ts";
 import type { Carried } from "../shared/items.ts";
 import type { V3 } from "../shared/math.ts";
 import type { DeathCause, FighterInfo, Life } from "../shared/protocol.ts";
-import { GERM, LEVEL, TICK_HZ, type Germ, type GermDef } from "../shared/rules.ts";
+import { GERM, LEVEL, type Germ, type GermDef } from "../shared/rules.ts";
 import type { Where } from "../shared/world.ts";
 import type { BotMind } from "./bots.ts";
 
@@ -117,9 +117,9 @@ export class Fighter {
     this.trail[k + 1] = this.body.y;
     this.trail[k + 2] = this.body.z;
   }
-  /** Where this fighter was at an earlier tick, limited to what is remembered: about a third of a second. */
+  /** Where this fighter was at an earlier tick, limited to what is remembered: half a second, enough for a slow phone line. */
   at(tick: number, now: number): V3 {
-    const t = Math.max(now - TICK_HZ / 3, Math.min(now - 1, tick));
+    const t = Math.max(now - (HISTORY - 1), Math.min(now - 1, tick));
     const k = (t % HISTORY) * 3;
     return { x: this.trail[k], y: this.trail[k + 1], z: this.trail[k + 2] };
   }

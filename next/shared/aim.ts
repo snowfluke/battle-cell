@@ -5,6 +5,8 @@ export interface Target extends V3 {
   where: Where;
   /** Half its size, so a big cell counts from its edge. */
   r: number;
+  /** Nearly invisible: the crosshair gets no help and has to be right on it. */
+  faint?: boolean;
 }
 
 /**
@@ -23,7 +25,7 @@ export function pickTarget<T extends Target>(from: V3 & { where: Where }, yaw: n
     const d = len3(dx, dy, dz);
     if (d - t.r > range) continue;
     // Something right in your face is a target wherever you look, within reason.
-    const wide = cone + Math.atan2(t.r + 0.6, Math.max(d, 0.5));
+    const wide = (t.faint ? 0 : cone) + Math.atan2(t.r + 0.6, Math.max(d, 0.5));
     const off = Math.acos(Math.max(-1, Math.min(1, (dx * f.x + dy * f.y + dz * f.z) / Math.max(d, 1e-3))));
     if (off > wide) continue;
     const score = off / wide + (d / range) * 0.55;

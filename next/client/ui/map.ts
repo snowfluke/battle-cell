@@ -11,7 +11,7 @@ const WAVE = 0.067;
 /** How far u and v of a spot reach from the middle of its organ, in metres of the figure. */
 const REACH: Record<OrganId, number> = { skin: 0.02, brain: 0.045, liver: 0.045, spleen: 0.03, lungs: 0.045 };
 
-const STATE_TEXT: Record<OrganStatus, string> = { open: "Open", closing: "Closing", closed: "Closed", last: "Last one left" };
+const STATE_TEXT: Record<OrganStatus, string> = { open: "Open", closing: "Burns", closed: "Burning", last: "Last one left" };
 
 /** MapSpot.loop (and a wave of medicine) as a place on the figure's vessels. */
 export function loopPoint(at: number): [number, number] {
@@ -196,7 +196,10 @@ export class BodyMap {
   private readonly you: HTMLElement;
   private wait = 0;
   private time = 0;
+  private readonly tip = el("p", { class: "tip" }, "Tap an organ to mark it for your team.");
   open = false;
+  /** An organ was picked in the list. */
+  onMark: (organ: OrganId) => void = () => {};
 
   constructor(smallCanvas: HTMLCanvasElement, private readonly panel: HTMLElement) {
     this.figure.src = FIGURE.src;
@@ -210,10 +213,13 @@ export class BodyMap {
     // Head to hips, as they sit on the figure.
     for (const organ of ["brain", "lungs", "spleen", "liver", "skin"] as const) {
       const state = el("span", { class: "organ-state" });
-      const row = el("li", {}, el("i", { "aria-hidden": "true" }), el("b", {}, organ === "skin" ? "Skin (the bite)" : ORGAN_TEXT[organ].name), state);
+      const row = el("li", { role: "button", tabindex: "0" }, el("i", { "aria-hidden": "true" }), el("b", {}, organ === "skin" ? "Skin (the bite)" : ORGAN_TEXT[organ].name), state);
+      // The click goes on to the panel, which closes.
+      row.addEventListener("click", () => this.onMark(organ));
       this.rows.set(organ, { row, state });
       list.append(row);
     }
+    list.after(this.tip);
   }
 
   setOpen(on: boolean): void {
@@ -240,6 +246,7 @@ export class BodyMap {
     }
     setText(this.you, `You are here: ${placeText(s.place)}`);
     show(this.you, s.self !== null);
+    show(this.tip, s.self !== null && s.mode !== "solo");
     this.draw(this.large, s, true);
   }
 
@@ -305,6 +312,17 @@ export class BodyMap {
       g.strokeStyle = ring;
       g.stroke();
     };
+    for (const p of s.map.pings) {
+      const at = sheet.at(...spotPoint(p));
+      const beat = (this.time * 1.6) % 1;
+      g.beginPath();
+      g.arc(at[0], at[1], (large ? 8 + beat * 14 : 5 + beat * 8) * unit, 0, TAU);
+      g.strokeStyle = COLOR.mate;
+      g.lineWidth = 2.6 * unit;
+      g.globalAlpha = 1 - beat * 0.8;
+      g.stroke();
+      g.globalAlpha = 1;
+    }
     for (const [i, m] of s.map.mates.entries()) {
       const at = sheet.at(...spotPoint(m.spot));
       dot(at, (large ? 5.5 : 3.2) * unit, COLOR.mate, COLOR.white);

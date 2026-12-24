@@ -150,6 +150,18 @@ export class Opener {
     await compiled;
   }
 
+  /** Everything is here and the film can be shown. */
+  get ready(): boolean {
+    return this.stage !== null;
+  }
+  /** Gives back the memory of the film's pictures, about 30 MB on a phone, until it is shown again. */
+  rest(): void {
+    this.lens.target.depthTexture?.dispose();
+    this.lens.target.dispose();
+    this.shadow.depthTexture?.dispose();
+    this.shadow.dispose();
+  }
+
   resize(w: number, h: number): void {
     this.aspect = w / Math.max(1, h);
     this.camera.aspect = this.aspect;

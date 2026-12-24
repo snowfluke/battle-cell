@@ -13,6 +13,8 @@ export const DASH_COOLDOWN = 2;
 const DASH_SPEED = 44;
 /** Seconds it takes to squeeze through a wall once it gives way. */
 export const CROSS_SECONDS = 0.34;
+/** After getting into a vessel its walls hold this long. It is only a few germs wide, and most people keep pressing ahead. */
+const VESSEL_HOLDS = 1.1;
 
 export const BTN = { up: 1, down: 2, dash: 4, attack: 8, trait: 16, leave: 32 } as const;
 
@@ -38,7 +40,7 @@ export interface Body extends V3 {
   ky: number;
   kz: number;
   where: Where;
-  /** Seconds spent pushing against a wall that gives way. */
+  /** Seconds spent pushing against a wall that gives way. Negative while the wall does not give way yet. */
   push: number;
   /** Squeezing through a wall: seconds left, and where it ends. */
   crossT: number;
@@ -99,6 +101,7 @@ export function stepBody(b: Body, input: Input, space: Space, lim: Limits): void
       b.crossT = 0;
       b.where = b.to;
       b.vx = b.vy = b.vz = 0;
+      b.push = b.where === TUBE ? -VESSEL_HOLDS : 0;
     }
     return;
   }
@@ -122,6 +125,8 @@ export function stepBody(b: Body, input: Input, space: Space, lim: Limits): void
     trunk = t >= 0 && space.world.data.tubes[t].kind === "trunk";
   } else stream.x = stream.y = stream.z = 0;
 
+  // What holds a germ also stops one that is already on its way.
+  if (lim.rooted) b.dashT = 0;
   if (b.dashT > 0) {
     b.dashT = Math.max(0, b.dashT - DT);
     const s = DASH_SPEED * lim.speed * (trunk ? 1.6 : 1);
@@ -172,7 +177,7 @@ export function stepBody(b: Body, input: Input, space: Space, lim: Limits): void
         b.z += c.nz * c.depth;
         const into = -(wx * c.nx + wy * c.ny + wz * c.nz);
         if (into > 0.5 && into > facing) {
-          const seconds = space.crossSeconds(c, b);
+          const seconds = space.crossSeconds(c, b, b.where);
           if (seconds !== null) {
             facing = into;
             wall = seconds;
@@ -186,6 +191,10 @@ export function stepBody(b: Body, input: Input, space: Space, lim: Limits): void
     }
   }
 
+  if (b.push < 0) {
+    b.push = Math.min(0, b.push + DT);
+    return;
+  }
   if (wall === null || lim.rooted) {
     // A bumpy wall breaks contact for a tick now and then. That should not start the push over.
     b.push = Math.max(0, b.push - DT * 2);

@@ -5,6 +5,7 @@ import type { Germ } from "../../shared/rules.ts";
 import { GERMS, IMMUNE, MAX_MEMBRANE } from "../../shared/rules.ts";
 import type { GermState, ImmuneState, Side } from "../state.ts";
 import type { Models } from "./models.ts";
+import { ball } from "./ball.ts";
 import { env, lin, makeNoise, shader } from "./shaders.ts";
 
 /*
@@ -601,7 +602,7 @@ export class GermsView {
     ]);
     this.threads = new Layer(this.group, [{ geometry: models.geometry("threads"), material: material(7) }]);
     this.halos = new Layer(this.group, [{ geometry: new THREE.PlaneGeometry(2, 2), material: shader(HALO_VERT, HALO_FRAG, {}, CLEAR), order: 3 }]);
-    this.shells = new Layer(this.group, [{ geometry: new THREE.IcosahedronGeometry(1, 5), material: shader(SHELL_VERT, SHELL_FRAG, {}, CLEAR), order: 4 }], SHELLS);
+    this.shells = new Layer(this.group, [{ geometry: ball(5), material: shader(SHELL_VERT, SHELL_FRAG, {}, CLEAR), order: 4 }], SHELLS);
     this.rays = this.makeRays();
   }
 

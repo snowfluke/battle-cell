@@ -10,8 +10,8 @@ export interface Sample {
 const KEYS: Partial<Record<string, Action>> = {
   Space: "up", KeyC: "down", ControlLeft: "down", ControlRight: "down", ShiftLeft: "dash", ShiftRight: "dash", KeyE: "trait",
 };
-/** Any of these also means "let me out" while still in the needle. The server ignores `leave` everywhere else. */
-const LEAVES = BTN.up | BTN.down | BTN.dash | BTN.attack | BTN.trait;
+/** Also means "let me out" while still in the needle. Swimming does not: whoever only tries the keys should not fall out by accident. */
+const LEAVES = BTN.up;
 
 const PITCH_MAX = 1.35;
 const STICK_RADIUS = 58;
@@ -203,8 +203,6 @@ export class Controls {
       this.tapped |= BTN[action];
     } else if (e.code === "KeyZ") this.onPing();
     else if (e.code === "Escape") this.onMenu();
-    // Any other key, swimming included, also means "let me out of the needle".
-    else this.tapped |= BTN.leave;
   }
 
   private mouse(e: MouseEvent): void {

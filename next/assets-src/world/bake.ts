@@ -97,13 +97,16 @@ function roomWalls(w: World, organ: number): Surface[] {
   const o = w.data.organs[organ];
   const h = 5;
   const size = 4 * h;
-  const bump = (x: number, y: number, z: number) => 1.6 + 1.4 * Math.sin(x * 0.11 + Math.sin(z * 0.07) * 2) * Math.sin(z * 0.13 + y * 0.09) + 0.8 * Math.sin(y * 0.21 + x * 0.05);
+  const bump = (x: number, y: number, z: number) => 2.4 + 1.4 * Math.sin(x * 0.11 + Math.sin(z * 0.07) * 2) * Math.sin(z * 0.13 + y * 0.09) + 0.8 * Math.sin(y * 0.21 + x * 0.05);
   const f = (x: number, y: number, z: number) => w.room(x, y, z) + bump(x, y, z);
+  /** The search areas of neighbouring organs overlap; each may only draw its own edge. */
+  const mine = (x: number, y: number, z: number) => w.data.organs.every((q, i) => i === organ || Math.hypot(x - q.c[0], y - q.c[1], z - q.c[2]) - q.r > Math.hypot(x - o.c[0], y - o.c[1], z - o.c[2]) - o.r);
   function* blocks(): Generator<[number, number, number]> {
     const n = Math.ceil(o.r / size) + 1;
     const c = o.c.map((v) => Math.floor(v / size));
     for (let i = c[0] - n; i <= c[0] + n; i++) for (let j = c[1] - n; j <= c[1] + n; j++) for (let k = c[2] - n; k <= c[2] + n; k++) {
-      if (Math.abs(f((i + 0.5) * size, (j + 0.5) * size, (k + 0.5) * size)) < size * 0.95) yield [i, j, k];
+      const [x, y, z] = [(i + 0.5) * size, (j + 0.5) * size, (k + 0.5) * size];
+      if (mine(x, y, z) && Math.abs(f(x, y, z)) < size * 0.95) yield [i, j, k];
     }
   }
   return [skinOf("walls", f, blocks(), h, () => 0)];

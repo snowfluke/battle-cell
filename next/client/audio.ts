@@ -177,6 +177,9 @@ export class Sounds {
     void this.load(ctx);
   }
 
+  /** The rest of the sounds wait for this. On a slow line the pictures of the opening come first. */
+  hold: Promise<unknown> = Promise.resolve();
+
   setVolume(v: number): void {
     this.volume = v;
     if (this.graph) this.graph.master.gain.value = v;
@@ -196,7 +199,13 @@ export class Sounds {
     // What the menu needs comes first.
     const first: (Sound | Loop)[] = ["ui", "ui_back", "music_lobby", "amb_tissue"];
     await Promise.all(first.map(one));
-    await Promise.all([...LOOPS, ...ONE_SHOTS].filter((n) => !first.includes(n)).map(one));
+    await this.hold;
+    // A few at a time, so that the shapes of the body, which come at the same moment, get most of the line.
+    const rest = [...LOOPS, ...ONE_SHOTS].filter((n) => !first.includes(n));
+    const line = async (): Promise<void> => {
+      for (let n = rest.shift(); n; n = rest.shift()) await one(n);
+    };
+    await Promise.all([line(), line(), line()]);
   }
 
   /** The listener: a point, and the way it faces around the vertical. Looking up or down changes nothing. */

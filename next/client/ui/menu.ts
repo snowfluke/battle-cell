@@ -1,4 +1,4 @@
-import type { RoomMsg, Standing } from "../../shared/protocol.ts";
+import { CODE_LENGTH, ROOM_CODE, type RoomMsg, type Standing } from "../../shared/protocol.ts";
 import { GERM, GERM_TEXT, GERMS, MODES, SLOTS, type Germ, type Mode } from "../../shared/rules.ts";
 import type { Settings } from "../settings.ts";
 import { button, byId, choice, el, ordinal, setText, show } from "./dom.ts";
@@ -91,11 +91,11 @@ export class Menu {
       act.changed();
     });
 
-    const code = el("input", { id: "code", type: "text", maxlength: "4", autocomplete: "off", autocapitalize: "characters", spellcheck: "false", enterkeyhint: "go" });
+    const code = el("input", { id: "code", type: "text", maxlength: String(CODE_LENGTH), autocomplete: "off", autocapitalize: "characters", spellcheck: "false", enterkeyhint: "go" });
     const join = () => {
-      if (/^[A-Za-z]{4}$/.test(code.value)) act.play({ code: code.value.toUpperCase(), private: false });
+      if (ROOM_CODE.test(code.value.toUpperCase())) act.play({ code: code.value.toUpperCase(), private: false });
       else {
-        code.setCustomValidity("A room code has 4 letters");
+        code.setCustomValidity(`A room code has ${CODE_LENGTH} letters`);
         code.reportValidity();
       }
     };
@@ -277,7 +277,7 @@ const KEYS_HELP: [string, string][] = [
   ["Space, C", "Swim up and down"], ["M", "Body map"], ["Z", "Mark a spot for your team"],
 ];
 const TOUCH_HELP: [string, string][] = [
-  ["Left thumb", "Swim"], ["Right thumb", "Look around"], ["Attack", "Hold it. Drag from it to aim"], ["Trait, Dash", "Tap them"], ["The small body", "Tap for the map"],
+  ["Left thumb", "Swim"], ["Right thumb", "Look around"], ["Attack", "Hold it. Drag from it to aim"], ["Trait, Dash", "Tap them"], ["The small body", "Tap for the map. Tap an organ there to mark it for your team"],
 ];
 export class SettingsView {
   private readonly root = byId<HTMLDialogElement>("settings");

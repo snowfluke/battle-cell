@@ -4,6 +4,10 @@ import { TAU, clamp } from "./math.ts";
 import { IMMUNE_KINDS, type Germ, type ImmuneKind, type Mode } from "./rules.ts";
 import type { Where } from "./world.ts";
 
+/** What a room code looks like. Long enough that nobody guesses their way into someone else's room. */
+export const CODE_LENGTH = 5;
+export const ROOM_CODE = new RegExp(`^[A-Z]{${CODE_LENGTH}}$`);
+
 // ---------- Client to server ----------
 
 export interface JoinMsg {
@@ -28,8 +32,8 @@ export type ClientMsg =
   | { t: "skip" }
   | { t: "setup"; mode: Mode }
   | { t: "germ"; germ: Germ; tint: number }
-  /** While dead: whose eyes to look through. */
-  | { t: "watch"; id: number }
+  /** While dead: look through the next one's eyes. The server picks, so both sides always mean the same germ. */
+  | { t: "watch" }
   | { t: "ping"; x: number; y: number; z: number }
   | { t: "sync"; at: number };
 
@@ -106,7 +110,7 @@ export type GameEvent =
   | { e: "cellhit"; by: number; id: number; dmg: number; x: number; y: number; z: number }
   | { e: "cellkill"; by: number | null; kind: ImmuneKind; x: number; y: number; z: number }
   /** A cell has burst: `by` infected it, or null when a killer T cell put it down. */
-  | { e: "burst"; cell: number; by: number | null; level: number }
+  | { e: "burst"; cell: number; by: number | null; /** Cells this germ has infected so far. */ count: number }
   | { e: "trait"; by: number; x: number; y: number; z: number }
   /** A cloud of spores, a lash, an arc. `pts` are x, y, z in a row: from the attacker to what it hit. */
   | { e: "strike"; by: number; kind: "cloud" | "lash" | "arc"; pts: number[] }
@@ -258,6 +262,8 @@ export interface Snapshot {
   /** Teams still in the match and fighters still in play. */
   teams: number;
   alive: number;
+  /** The fighter this client looks through. */
+  eye: number;
   self: SelfSnap | null;
   fighters: FighterSnap[];
   mates: MateSnap[];
@@ -276,7 +282,7 @@ const MATE_BYTES = 9;
 const IMMUNE_BYTES = 16;
 const SHOT_BYTES = 12;
 const SICK_BYTES = 4;
-const HEAD_BYTES = 4 + 2 + 6 + 6;
+const HEAD_BYTES = 4 + 3 + 6 + 6;
 
 const angle16 = (a: number) => Math.round((((a % TAU) + TAU) % TAU) * (65535 / TAU));
 
@@ -310,6 +316,7 @@ export function encodeSnapshot(s: Snapshot, eye: { x: number; y: number; z: numb
   o = 4;
   u8(s.teams);
   u8(s.alive);
+  u8(s.eye);
   u8(s.self ? 1 : 0);
   u8(s.fighters.length);
   u8(s.mates.length);
@@ -401,6 +408,7 @@ export function decodeSnapshot(buf: ArrayBuffer): Snapshot {
   const tick = v.getUint32(0);
   const teams = u8();
   const alive = u8();
+  const eye = u8();
   const hasSelf = u8() === 1;
   const [nFighters, nMates, nImmune, nShots, nSick] = [u8(), u8(), u8(), u8(), u8()];
   const ox = i16();
@@ -456,5 +464,5 @@ export function decodeSnapshot(buf: ArrayBuffer): Snapshot {
   for (let i = 0; i < nShots; i++) shots.push({ id: u16(), kind: SHOT_KINDS[u8()], owner: u8(), ...near(), where: i16() });
   const sick: SickSnap[] = [];
   for (let i = 0; i < nSick; i++) sick.push({ cell: u16(), by: u8(), progress: u8() / 255 });
-  return { tick, teams, alive, self, fighters, mates, immune, shots, sick };
+  return { tick, teams, alive, eye, self, fighters, mates, immune, shots, sick };
 }

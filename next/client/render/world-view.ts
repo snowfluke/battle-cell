@@ -6,7 +6,7 @@ import { CellsView } from "./cells-view.ts";
 import { LOOKS } from "./looks/index.ts";
 import { BLOOD, LINING, type Air, type OrganLook } from "./looks/look.ts";
 import { readMeshFile, type MeshPart } from "./mesh-file.ts";
-import { LINING_FRAG, LINING_VERT, SHEET_FRAG, THREAD_FRAG, THREAD_VERT, env, lin, makeLining, makeNoise, shader } from "./shaders.ts";
+import { LINING_FRAG, LINING_VERT, RING_FRAG, RING_VERT, SHEET_FRAG, THREAD_FRAG, THREAD_VERT, env, lin, makeLining, makeNoise, shader } from "./shaders.ts";
 
 export interface Quality {
   /** How far scenery is drawn, in units. */
@@ -34,12 +34,18 @@ export class WorldView {
   private readonly organs = new Map<OrganId, OrganView>();
   private readonly loading = new Map<string, Promise<void>>();
   private trunk: { group: THREE.Group; torrent: TorrentView } | null = null;
-  private room: { id: number; view: CellRoom } | null = null;
+  private readonly room = new CellRoom(GLOW);
+  private readonly rings: { group: THREE.Group; on: { value: number }; color: { value: THREE.Color } }[] = [];
   private readonly tile = makeLining();
   private readonly frustum = new THREE.Frustum();
   private readonly projection = new THREE.Matrix4();
   private readonly air = { a: lin(BLOOD.small.a), b: lin(BLOOD.small.b), density: BLOOD.small.density };
   private where: Where | null = null;
+  /** The camera is outside the cell the player is in. */
+  lensOut = false;
+  /** The organ the player is in, while its shapes are still on their way. */
+  missing: OrganId | null = null;
+  private askAgainAt = 0;
 
   constructor(private readonly space: Space, private readonly quality: Quality) {
     env.uNoise.value ??= makeNoise();
@@ -49,20 +55,53 @@ export class WorldView {
     ));
     sky.renderOrder = -10;
     sky.frustumCulled = false;
-    this.scene.add(sky);
+    this.scene.add(sky, this.room.group);
+    for (const [organ, o] of space.world.data.organs.entries()) this.rings.push(this.ring(organ, o.mouth));
+  }
+
+  /** Light in the opening of the branch to an organ. Its rim shows through blood and wall, or nobody would find it in time. */
+  private ring(organ: number, mouth: [number, number, number]): WorldView["rings"][number] {
+    const gate = this.space.world.data.tubes.find((t) => t.gate && t.organ === organ);
+    if (!gate) throw new Error(`No way into organ ${organ}`);
+    const p = gate.pts;
+    let near = 0;
+    for (let i = 0; i < p.length; i += 4) if (Math.hypot(p[i] - mouth[0], p[i + 1] - mouth[1], p[i + 2] - mouth[2]) < Math.hypot(p[near] - mouth[0], p[near + 1] - mouth[1], p[near + 2] - mouth[2])) near = i;
+    const next = Math.min(p.length - 4, near + 4);
+    const r = p[near + 3] * 0.86;
+    const on = { value: 1 };
+    const color = { value: lin("#c4f22a") };
+    const glow = (disc: number) => shader(RING_VERT, RING_FRAG, { uColor: color, uOn: on, uDisc: { value: disc } }, { transparent: true, depthWrite: false, depthTest: disc === 1, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
+    const group = new THREE.Group();
+    group.add(new THREE.Mesh(new THREE.TorusGeometry(r, 0.7, 8, 56), glow(0)), new THREE.Mesh(new THREE.PlaneGeometry(r * 2, r * 2), glow(1)));
+    group.position.set(p[near], p[near + 1], p[near + 2]);
+    group.lookAt(p[next], p[next + 1], p[next + 2]);
+    group.renderOrder = 6;
+    this.scene.add(group);
+    return { group, on, color };
+  }
+  /** `state` per organ: open, closing or closed. */
+  setRings(state: (organ: number) => "open" | "closing" | "closed"): void {
+    this.rings.forEach((r, organ) => {
+      const s = state(organ);
+      r.on.value = s === "closed" ? 0 : 1;
+      r.color.value.set(s === "closing" ? "#ff9a4a" : "#c4f22a");
+    });
   }
 
   private look(id: OrganId): OrganLook {
     return LOOKS[id];
   }
 
+  has(id: OrganId): boolean {
+    return this.organs.has(id);
+  }
   /** Fetches the meshes of an organ, or of the large vessels. Safe to call again. */
   load(id: OrganId | "trunk"): Promise<void> {
     let p = this.loading.get(id);
     if (!p) {
-      p = fetch(`/world/${id}.bin`).then(async (r) => {
+      p = fetch(`/world/${id}.bin`, { signal: AbortSignal.timeout(60_000) }).then(async (r) => {
         if (!r.ok) throw new Error(`Could not load ${id}: ${r.status}`);
-        this.add(id, readMeshFile(await r.arrayBuffer()));
+        this.add(id, await readMeshFile(await r.arrayBuffer()));
       });
       // A failed download may be tried again.
       p.catch(() => this.loading.delete(id));
@@ -99,14 +138,16 @@ export class WorldView {
         const mesh = new THREE.Mesh(part.geometry, material);
         mesh.renderOrder = order;
         mesh.frustumCulled = false;
+        // Scenery never moves. Without this three.js would work out thousands of matrices again in every frame.
+        mesh.matrixAutoUpdate = false;
         parts.push({ mesh, part, when });
         this.scene.add(mesh);
       }
     };
     use("vessels", this.lining(look.lining ?? LINING, 0.052, false), "in");
     use("vessels", this.lining(look.vessel, 0.052, true), "out", 5);
-    use("walls", shader(LINING_VERT, SHEET_FRAG, { uWallA: { value: lin(look.wall[0]) }, uWallB: { value: lin(look.wall[1]) }, uTile: { value: this.tile }, uPaved: { value: look.paved ? 1 : 0 } }, { side: THREE.DoubleSide }), "out");
-    for (const [name, t] of Object.entries(look.threads)) use(name, shader(THREAD_VERT, THREAD_FRAG, { uColor: { value: lin(t.color) }, uBand: { value: t.band } }), "out");
+    use("walls", shader(LINING_VERT, SHEET_FRAG, { uWallA: { value: lin(look.wall[0]) }, uWallB: { value: lin(look.wall[1]) }, uTile: { value: this.tile }, uPaved: { value: look.paved ? 1 : 0 }, uNet: { value: lin(look.net ?? "#000") } }, { side: THREE.DoubleSide }), "out");
+    for (const [name, t] of Object.entries(look.threads)) use(name, shader(THREAD_VERT, THREAD_FRAG, { uColor: { value: lin(t.color) }, uBand: { value: t.band }, uPulse: { value: lin(t.pulse ?? "#000") } }), "out");
     const cells = new CellsView(data.cells.flatMap((c, i) => (c.organ === organ ? [{ id: i, data: c }] : [])), look.cells, GLOW);
     tissue.add(cells.group);
     const blood = new BloodView(data.tubes.filter((t) => t.organ === organ), 0.1, this.quality.redCells, this.quality.redDetail, look.vessel[1]);
@@ -152,21 +193,23 @@ export class WorldView {
     env.uFogB.value.copy(this.air.b);
     env.uFogDensity.value = this.air.density;
 
-    if (this.room && this.room.id !== where) {
-      this.scene.remove(this.room.view.group);
-      this.room.view.dispose();
-      this.room = null;
-    }
+    this.room.group.visible = where >= 0;
     if (where >= 0) {
-      if (!this.room) {
-        const data = world.data.cells[where];
-        this.room = { id: where, view: new CellRoom(where, data, this.look(ORGANS[data.organ]), GLOW) };
-        this.scene.add(this.room.view.group);
-      }
-      this.room.view.update(glow(where));
+      const data = world.data.cells[where];
+      this.room.enter(where, data, this.look(ORGANS[data.organ]));
+      this.room.update(glow(where));
+    }
+    this.missing = organ !== null && !this.organs.has(organ) ? organ : null;
+    const need = this.missing ?? (trunk && !this.trunk ? "trunk" : null);
+    if (need && performance.now() > this.askAgainAt) {
+      // Before its turn, or a second time when the line dropped it.
+      this.askAgainAt = performance.now() + 2500;
+      this.load(need).catch((err: unknown) => console.warn(err));
     }
 
+    this.lensOut = where >= 0 && world.cellDistance(where, cam.x, cam.y, cam.z) > 0;
     const { range } = this.quality;
+    for (const r of this.rings) r.group.visible = where === TUBE && r.on.value > 0 && r.group.position.distanceTo(cam) < 420;
     if (this.trunk) {
       this.trunk.group.visible = where === TUBE;
       this.trunk.torrent.mesh.visible = where === TUBE;
@@ -178,14 +221,16 @@ export class WorldView {
     }
     for (const [id, v] of this.organs) {
       const o = world.data.organs[ORGANS.indexOf(id)];
-      const near = where < 0 && Math.hypot(cam.x - o.c[0], cam.y - o.c[1], cam.z - o.c[2]) < o.r + range;
-      v.blood.mesh.visible = near;
-      v.tissue.visible = near && where === TISSUE;
+      const near = Math.hypot(cam.x - o.c[0], cam.y - o.c[1], cam.z - o.c[2]) < o.r + range;
+      // From a cell one looks out as well, wherever the lens is outside its membrane.
+      const outside = where === TISSUE || (where >= 0 && this.lensOut);
+      v.blood.mesh.visible = near && (outside || where === TUBE);
+      v.tissue.visible = near && outside;
       for (const p of v.parts) {
-        p.mesh.visible = near && (p.when === "in") === (where === TUBE) && p.part.centre.distanceTo(cam) - p.part.radius < range && this.frustum.intersectsSphere(p.part.geometry.boundingSphere as THREE.Sphere);
+        p.mesh.visible = near && (p.when === "in" ? where === TUBE : outside) && p.part.centre.distanceTo(cam) - p.part.radius < range && this.frustum.intersectsSphere(p.part.geometry.boundingSphere as THREE.Sphere);
       }
-      if (near) v.blood.update(range, where === TISSUE);
-      if (v.tissue.visible) v.cells.update(this.frustum, range, this.space.burst, glow);
+      if (v.blood.mesh.visible) v.blood.update(range, where !== TUBE);
+      if (v.tissue.visible) v.cells.update(this.frustum, where >= 0 ? 60 : range, this.space.burst, glow, where);
     }
   }
 }

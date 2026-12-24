@@ -3,7 +3,12 @@ import { lookDir, type V3 } from "../shared/math.ts";
 import { TISSUE, TUBE, type Space, type Where } from "../shared/world.ts";
 
 /** Units between lens and player. */
-const ARM = { trunk: 10, tube: 6.6, tissue: 8.2, cell: 5.4 };
+export const ARM = { trunk: 13, tube: 8.5, tissue: 11, cell: 8 };
+/**
+ * How far the lens may be outside a vessel or a cell. Their walls are only drawn from inside, so from there one looks into them as into a
+ * cutaway. That beats squeezing the camera into the player's back.
+ */
+const OUTSIDE = { tube: 2.4, cell: 7 };
 
 /** Follows the player from behind and never leaves the place they are in. */
 export class ChaseCamera {
@@ -33,7 +38,7 @@ export class ChaseCamera {
     }
     const right = { x: Math.cos(yaw), z: -Math.sin(yaw) };
     // Straight behind, a little above, and off to one side so the player does not cover the target.
-    const lift = want * 0.2;
+    const lift = far === undefined ? want * 0.2 : 0;
     const side = where === TISSUE || want === ARM.trunk ? want * 0.1 : 0;
     const dx = -f.x * want + right.x * side;
     const dy = -f.y * want + lift;
@@ -43,18 +48,33 @@ export class ChaseCamera {
       const y = at.y + dy * k;
       const z = at.z + dz * k;
       // Cells and vessels in the way dissolve. Only the edge of the organ stops the camera there.
-      return where === TISSUE ? world.room(x, y, z) > 0.5 : space.clearance(where, x, y, z) > 0.45;
+      if (where === TISSUE) return world.room(x, y, z) > 0.5;
+      return where === TUBE ? world.tube(x, y, z) < OUTSIDE.tube : world.cellDistance(where, x, y, z) < OUTSIDE.cell;
     };
-    let k = 0.25;
+    // With the edge of the organ right behind the player it comes all the way in. Outside the edge there is nothing to see.
+    let k = 0;
     while (k < 1 && free(k + 0.05)) k += 0.05;
     const arm = Math.min(1, k) * want;
-    // In quickly, out slowly.
-    this.arm += (arm - this.arm) * (1 - Math.exp(-dt * (arm < this.arm ? 18 : 3.5)));
+    // In quickly, out slowly. A distance set by hand counts at once.
+    this.arm += (arm - this.arm) * (far !== undefined ? 1 : 1 - Math.exp(-dt * (arm < this.arm ? 18 : 3.5)));
     const s = Math.min(this.arm, arm) / want;
     this.eye.set(at.x + dx * s, at.y + dy * s, at.z + dz * s);
     this.shake = Math.max(0, this.shake - dt * 2.4);
     const j = this.shake * this.shake * 0.5;
     this.camera.position.set(this.eye.x + Math.sin(now * 0.061) * j, this.eye.y + Math.sin(now * 0.073) * j, this.eye.z);
     this.camera.lookAt(this.eye.x + f.x, this.eye.y + f.y, this.eye.z + f.z);
+  }
+
+  /** The lens is so near that the player's own germ would fill the picture. */
+  get inside(): boolean {
+    return this.arm < 2.6;
+  }
+  /** Where a ball of this radius is on the screen, in CSS pixels. Null behind the lens. */
+  spot(p: V3, r: number): { x: number; y: number; r: number } | null {
+    const v = new THREE.Vector3(p.x, p.y, p.z).applyMatrix4(this.camera.matrixWorldInverse);
+    if (v.z > -0.5) return null;
+    const size = (r * innerHeight) / (2 * Math.tan((this.camera.fov * Math.PI) / 360) * -v.z);
+    v.applyMatrix4(this.camera.projectionMatrix);
+    return { x: (v.x + 1) * 0.5 * innerWidth, y: (1 - v.y) * 0.5 * innerHeight, r: size };
   }
 }

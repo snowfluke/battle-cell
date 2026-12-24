@@ -3,6 +3,7 @@ import { WEAPONS } from "../../shared/items.ts";
 import { clamp } from "../../shared/math.ts";
 import type { DeathCause } from "../../shared/protocol.ts";
 import { ALERT_STEPS, GERM, IMMUNE, MAX_LEVEL, type ImmuneKind } from "../../shared/rules.ts";
+import type { OrganId } from "../../shared/world.ts";
 import type { Controls } from "../input.ts";
 import type { HudState, Side } from "../state.ts";
 import { byId, clock, el, setText, show } from "./dom.ts";
@@ -59,6 +60,8 @@ export class Hud {
   /** Watching: play again. */
   onLeave: () => void = () => {};
   onLeaveNeedle: () => void = () => {};
+  /** An organ was picked on the body map, to mark it for the team. */
+  onMark: (organ: OrganId) => void = () => {};
 
   private readonly root = byId("hud");
   private readonly marks = new MarkerLayer(byId<HTMLCanvasElement>("marks"));
@@ -78,6 +81,7 @@ export class Hud {
   private readonly top = byId("top");
   private readonly bottom = byId("bottom");
   private readonly needle = byId<HTMLButtonElement>("needle");
+  private readonly ride = byId("ride");
   private readonly strain = byId("strain");
   private readonly pips = byId("pips");
   private readonly alert = byId("alert");
@@ -95,7 +99,7 @@ export class Hud {
   private bannerLeft = 0;
   private sayLeft = 0;
   private cardLeft = 0;
-  private readonly cards: { title: string; text: string }[] = [];
+  private readonly cards: { title: string; text: string; place: boolean }[] = [];
   private feedLines: { node: HTMLElement; left: number }[] = [];
   private numbers: Numbers[] = [];
   private blows: Blow[] = [];
@@ -108,6 +112,7 @@ export class Hud {
     const small = minimap.querySelector("canvas");
     if (!small) throw new Error("The corner map has no canvas");
     this.map = new BodyMap(small, byId("bodymap"));
+    this.map.onMark = (organ) => this.onMark(organ);
 
     this.attack = ability("btn-attack", "Click", ICON.attack);
     this.trait = ability("btn-trait", "E", GERM_ICON.virus);
@@ -156,7 +161,7 @@ export class Hud {
     this.cards.length = 0;
     this.shock = this.bannerLeft = this.sayLeft = this.cardLeft = this.measureIn = 0;
     this.vignette.style.opacity = "0";
-    for (const e of [this.bannerBox, this.sayBox, this.cardBox, this.warning, this.hint, this.progress, this.needle, this.watch]) show(e, false);
+    for (const e of [this.bannerBox, this.sayBox, this.cardBox, this.warning, this.hint, this.progress, this.ride, this.watch]) show(e, false);
     this.root.classList.remove("has-card");
   }
 
@@ -176,7 +181,8 @@ export class Hud {
     setText(this.place, me === null ? "" : placeText(s.place));
     if (me) this.bars(me);
 
-    show(this.needle, needle && me !== null);
+    show(this.ride, needle && me !== null);
+    if (s.place.in === "needle") setText(byId("ride-text"), `Now you would land between skin cells, in ${Math.ceil(s.place.seconds)} s in the blood.`);
     // Nothing to click for while the mouse is caught, and the watching panel needs the mouse back.
     const watching = me === null;
     if (watching && !this.controls.watching && document.pointerLockElement) document.exitPointerLock();
@@ -200,7 +206,7 @@ export class Hud {
 
     this.age(dt);
     this.measure(dt);
-    this.marks.draw(s.markers, { dt, next: s.next?.seconds ?? null, fleeing: s.burning === "fever", avoid: this.avoid, numbers: this.numbers, blows: this.blows });
+    this.marks.draw(s.markers, { dt, next: s.next?.seconds ?? null, fleeing: s.burning === "fever", avoid: this.avoid, body: s.body, numbers: this.numbers, blows: this.blows });
     this.map.update(s, dt);
   }
 
@@ -226,8 +232,8 @@ export class Hud {
     show(this.safe, me.safe);
 
     const pips = this.pips.children;
-    for (let i = 0; i < pips.length; i++) pips[i].classList.toggle("on", i < me.level);
-    this.strain.setAttribute("aria-label", `Strain level ${me.level} of ${MAX_LEVEL}`);
+    for (let i = 0; i < pips.length; i++) (pips[i] as HTMLElement).style.setProperty("--full", String(Math.max(0, Math.min(1, me.strain - i))));
+    this.strain.setAttribute("aria-label", `Strain level ${Math.floor(me.strain)} of ${MAX_LEVEL}`);
 
     const state = me.hunted || me.alert >= ALERT_STEPS.hunted ? "hunted" : me.alert >= ALERT_STEPS.noticed ? "noticed" : "hidden";
     if (this.alert.dataset.state !== state) {
@@ -344,9 +350,16 @@ export class Hud {
   }
 
   /** First meeting with something. One at a time, at the side, never over the middle. */
-  card(title: string, text: string): void {
+  /** `place`: about where you are now. It goes first, and one about the place before is out of date. */
+  card(title: string, text: string, place = false): void {
     if (this.cards.some((c) => c.title === title)) return;
-    this.cards.push({ title, text });
+    if (place) {
+      const rest = this.cards.filter((c) => !c.place);
+      this.cards.splice(0, this.cards.length, { title, text, place }, ...rest.slice(0, 2));
+      this.showCard();
+      return;
+    }
+    this.cards.push({ title, text, place });
     // A backlog of lessons is noise; keep the one showing and the two after it.
     if (this.cards.length > 3) this.cards.splice(1, this.cards.length - 3);
     if (this.cards.length === 1) this.showCard();

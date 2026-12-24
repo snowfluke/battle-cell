@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { join } from "node:path";
 import { BTN, stepBody, type Body, type Input } from "../shared/body.ts";
-import { decodeInput, decodeSnapshot, encodeInput, type JoinMsg, type MatchMsg, type RoomMsg, type ServerMsg, type Snapshot } from "../shared/protocol.ts";
+import { ROOM_CODE, decodeInput, decodeSnapshot, encodeInput, type JoinMsg, type MatchMsg, type RoomMsg, type ServerMsg, type Snapshot } from "../shared/protocol.ts";
 import { GERM } from "../shared/rules.ts";
 import { Space, World, type WorldData } from "../shared/world.ts";
 
@@ -57,7 +57,7 @@ test("friends join by code, land on one team, play, and a late friend takes over
   const a = new Peer({ name: "Ana" });
   await a.until("room", () => a.room !== null);
   const code = a.room?.code ?? "";
-  expect(code).toMatch(/^[A-Z]{4}$/);
+  expect(code).toMatch(ROOM_CODE);
   const b = new Peer({ name: "Ben", code });
   await b.until("room", () => b.room?.players.length === 2);
   expect(b.room?.players.map((p) => p.team)).toEqual([0, 0]);
@@ -102,9 +102,9 @@ test("friends join by code, land on one team, play, and a late friend takes over
 }, 15_000);
 
 test("a wrong code gives a reason, and garbage does not take the server down", async () => {
-  const p = new Peer({ code: "ZZZZ" });
+  const p = new Peer({ code: "ZZZZZ" });
   await p.until("error", () => p.error !== null);
-  expect(p.error).toContain("ZZZZ");
+  expect(p.error).toContain("ZZZZZ");
   const raw = new WebSocket(`ws://localhost:${PORT}/ws`);
   await new Promise((r) => (raw.onopen = r));
   raw.send("{");

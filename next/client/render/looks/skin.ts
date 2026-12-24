@@ -8,10 +8,10 @@ export const skin: OrganLook = {
   wall: ["#5a3038", "#b88474"],
   threads: { collagen: { color: "#cbab98", band: 1 }, elastin: { color: "#a9767e", band: 0 } },
   cells: {
-    skincell: { cyto: "#c98f92", deep: "#7d4358", nuc: "#4d2f6e", org: "#dba08c", rim: 0.4 },
+    skincell: { cyto: "#c98f92", deep: "#7d4358", nuc: "#4d2f6e", org: "#e2b0a0", rim: 0.4, fibre: 1, spots: 0.5 },
     flatcell: { cyto: "#c7a08a", deep: "#85584f", nuc: "#5a3a5e", org: "#e0bd9a", rim: 0.4, grain: 0.9 },
-    fibroblast: { cyto: "#cf9d9c", deep: "#7c4560", nuc: "#53357a", org: "#e2b3a0" },
-    fatcell: { cyto: "#e2c08a", deep: "#c79a55", nuc: "#5d3b62", org: "#f0dbae", grain: 0.2, rim: 0.7, wobble: 0.12 },
+    fibroblast: { cyto: "#cf9d9c", deep: "#7c4560", nuc: "#53357a", org: "#e6bba8", fibre: 0.85, spots: 0.5 },
+    fatcell: { cyto: "#e2c08a", deep: "#c79a55", nuc: "#5d3b62", org: "#f0dbae", grain: 0.2, rim: 0.7, wobble: 0.12, spots: 0.35 },
     mastcell: { cyto: "#b98fae", deep: "#6d3f74", nuc: "#43285f", org: "#dcc0dd", grain: 1.3 },
   },
 };

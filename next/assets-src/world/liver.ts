@@ -1,10 +1,12 @@
 import { prune, solveFlow, type Builder, type Edge, type Net, type Recipe } from "./builder.ts";
+import { packNorm } from "../../shared/world.ts";
 import { add, cross, dist, mix, norm, rope, spline, sub, type P, type PR, type Quat } from "./vec.ts";
 
 /**
  * A pie slice of one liver lobule. The point of the slice is the central vein; the wide end is the portal side, where
  * blood arrives at three portal triads (vein, artery, bile duct). Plates of hepatocytes one cell thick radiate from
- * the central vein, and leaky sinusoids wind between them from the portal side inward.
+ * the central vein, and leaky sinusoids wind between them from the portal side inward. The bile channels between the cells are left out:
+ * they run where two cells touch, so nobody would ever see them.
  *
  * Places are given as (r, deg, y): distance from the central vein, angle away from the slice's middle, height.
  */
@@ -150,7 +152,7 @@ const SHELL: P[] = (() => {
   const steps = [-1, -0.6, -0.2, 0.2, 0.6, 1];
   for (const u of steps) for (const v of steps) for (const w of steps) {
     if (Math.max(Math.abs(u), Math.abs(v), Math.abs(w)) < 1) continue;
-    const l = (u ** 4 + v ** 4 + w ** 4) ** 0.25;
+    const l = packNorm(u, v, w);
     out.push([u / l, v / l, w / l]);
   }
   return out;
@@ -184,7 +186,7 @@ const PLATES: Plate[] = [
 ];
 
 /** One hepatocyte, if it fits. It is moved or thinned a little before a gap is left in the plate. */
-function hepatocyte(b: Builder, p: P, deg: number): { p: P; half: P } | null {
+function hepatocyte(b: Builder, p: P, deg: number): void {
   const across: P = [Math.sin(rad(deg)), 0, Math.cos(rad(deg))];
   for (const [shift, thin] of [[0, 0], [1.4, 0], [-1.4, 0], [0, 0.7], [1.8, 0.7], [-1.8, 0.7]]) {
     const q = add(p, across, shift);
@@ -195,53 +197,22 @@ function hepatocyte(b: Builder, p: P, deg: number): { p: P; half: P } | null {
       type: fat ? "fattyhep" : "hepatocyte", p: q, r: half, q: radial(deg), box: true, enter: true,
       n: [b.range(-0.18, 0.18), b.range(-0.18, 0.18), b.range(-0.12, 0.12), b.range(0.34, 0.4)],
     });
-    return { p: q, half };
-  }
-  return null;
-}
-
-/**
- * Bile canaliculi: the fine channels liver cells make between themselves. Drawn in the grooves between neighbours,
- * so a plate shows the chicken-wire pattern a stained liver section shows.
- */
-function canaliculi(b: Builder, plate: Plate, cells: Map<string, { p: P; half: P }>): void {
-  const across: P = [Math.sin(rad(plate.deg)), 0, Math.cos(rad(plate.deg))];
-  const along: P = [-Math.cos(rad(plate.deg)), 0, Math.sin(rad(plate.deg))];
-  const channel = (a: P, z: P): void => {
-    const pts: PR[] = Array.from({ length: 6 }, (_, i): PR => {
-      const t = i / 5;
-      const p = add(add(mix(a, z, t), across, b.range(-0.35, 0.35)), [0, 1, 0], Math.sin(t * Math.PI * 2) * 0.5);
-      return [...p, 0.2];
-    });
-    b.strands.push({ type: "canaliculus", pts });
-  };
-  for (const [key, cell] of cells) {
-    const [k, j] = key.split(",").map(Number);
-    for (const side of [-1, 1]) {
-      const face = add(cell.p, across, side * cell.half[2] * 0.78);
-      const top = add(face, [0, 1, 0], cell.half[1] * 0.96);
-      const end = add(face, along, cell.half[0] * 0.96);
-      if (cells.has(`${k},${j + 1}`)) channel(add(top, along, -cell.half[0] * 0.95), add(top, along, cell.half[0] * 0.95));
-      if (cells.has(`${k + 1},${j}`)) channel(add(end, [0, 1, 0], -cell.half[1] * 0.95), add(end, [0, 1, 0], cell.half[1] * 0.95));
-    }
+    return;
   }
 }
 
 function plates(b: Builder): void {
   for (const plate of PLATES) {
-    const built = new Map<string, { p: P; half: P }>();
     ROWS.forEach((y, j) => {
-      // Rows are laid like brickwork, so the seams do not run straight through.
-      const offset = (j % 2) * 4.5;
+      // Each cell sits in the hollow between two of the row below, as packed cells do.
+      const offset = (j % 2) * (COLUMN / 2);
       for (let k = 0; k < plate.columns; k++) {
         if (plate.windows.some(([c, r]) => c === k && r === j)) continue;
         const r = plate.from + CELL[0] + k * COLUMN + offset;
         if (r + CELL[0] > R_OUTER - 6) continue;
-        const cell = hepatocyte(b, polar(r, plate.deg + b.range(-0.25, 0.25), y + b.range(-0.3, 0.3)), plate.deg);
-        if (cell) built.set(`${k},${j}`, cell);
+        hepatocyte(b, polar(r, plate.deg + b.range(-0.25, 0.25), y + b.range(-0.3, 0.3)), plate.deg);
       }
     });
-    canaliculi(b, plate, built);
   }
   // Behind the central vein the other plates of the lobule begin: short spokes that show they all radiate from it.
   for (const deg of [-68, 68, -112, 112, -150, 150]) {

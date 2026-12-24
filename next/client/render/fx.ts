@@ -3,6 +3,7 @@ import { TRAIT } from "../../shared/rules.ts";
 import { WEAPONS } from "../../shared/items.ts";
 import { makeRng, type V3 } from "../../shared/math.ts";
 import type { Burst, Side } from "../state.ts";
+import { ball } from "./ball.ts";
 import { lin, shader } from "./shaders.ts";
 import { SIDE_HEX } from "./shots-view.ts";
 
@@ -107,8 +108,8 @@ void main() {
   if (shape == 3 || shape == 7) {
     vec3 me = uMe - uCam, v = p - uCam;
     float along = dot(v, me) / max(dot(me, me), 0.01);
-    float inWay = step(0.0, along) * step(along, 1.0) * (1.0 - smoothstep(size * 0.4, size + 1.5, length(v - me * along)));
-    vAlpha *= smoothstep(size * 0.6, size * 2.2, length(v)) * (1.0 - 0.6 * inWay);
+    float inWay = step(0.0, along) * step(along, 1.0) * (1.0 - smoothstep(size * 0.6, size * 1.15 + 1.5, length(v - me * along)));
+    vAlpha *= smoothstep(size * 0.6, size * 2.2, length(v)) * (1.0 - 0.88 * inWay);
   }
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
 }`;
@@ -133,7 +134,8 @@ void main() {
   } else if (vShape == 3) {
     // A soft lumpy cloud.
     vec3 q = vec3(vUv * 0.55, vSeed * 7.0 + vK * 0.25);
-    float n = textureLod(uNoise, q, 0.0).g * 0.65 + textureLod(uNoise, q * 2.3, 0.0).a * 0.35;
+    // Two sizes of cloud, both far coarser than the noise itself, or its grid would show.
+    float n = textureLod(uNoise, q, 0.0).g * 0.7 + textureLod(uNoise, q.zxy * 1.7 + 0.3, 0.0).g * 0.3;
     a = smoothstep(1.0, 0.15, r + (0.5 - n) * 1.1);
     col *= 0.65 + 0.7 * n + 0.22 * vUv.y;
   } else if (vShape == 4) {
@@ -159,7 +161,7 @@ void main() {
 // ---------- Membrane flaps ----------
 
 const FLAP_VERT = /* glsl */ `
-uniform float uNow;
+uniform float uNow; uniform vec3 uCam;
 in vec4 aCentre; // xyz, radius of what burst
 in vec4 aDir; // xyz, size of this piece
 in vec4 aTime; // birth, life, speed, seed
@@ -188,7 +190,9 @@ void main() {
   local *= aDir.w * (1.0 - smoothstep(0.7, 1.0, k) * 0.5);
   local = local * ca + cross(axis, local) * sa + axis * dot(axis, local) * (1.0 - ca);
   n = n * ca + cross(axis, n) * sa + axis * dot(axis, n) * (1.0 - ca);
-  vec3 p = aCentre.xyz + d * (aCentre.w * 0.9 + aTime.z * travel) + local;
+  vec3 middle = aCentre.xyz + d * (aCentre.w * 0.9 + aTime.z * travel);
+  // What flies at the lens shrinks away before it can cover the picture.
+  vec3 p = middle + local * smoothstep(5.0, 20.0, distance(middle, uCam));
   vWorld = p; vN = n; vColor = aColor.rgb; vUv = uv; vK = k; vSeed = seed;
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
 }`;
@@ -201,8 +205,8 @@ void main() {
   float edge = length(vUv * vec2(0.92, 1.0)) + (n - 0.5) * 1.5 + (m - 0.5) * 0.3;
   if (edge > 0.95 - smoothstep(0.55, 1.0, vK) * 0.95) discard;
   if (dither() < smoothstep(0.75, 1.0, vK)) discard;
-  partForPlayer(vWorld, 3.2);
-  if (dither() >= smoothstep(2.5, 8.0, distance(uCam, vWorld))) discard;
+  // A burst is worth seeing, but never at the price of seeing nothing else.
+  partForPlayer(vWorld, 5.0);
   vec3 V = normalize(uCam - vWorld); vec3 N = normalize(vN);
   bool inner = dot(N, V) < 0.0; if (inner) N = -N;
   float ndv = max(dot(N, V), 0.0); float key = 0.5 + 0.5 * dot(N, uKey);
@@ -396,7 +400,7 @@ export class Fx {
     const over = { transparent: true, depthWrite: false, side: THREE.DoubleSide, premultipliedAlpha: true };
     this.sprites = new Pool(new THREE.PlaneGeometry(2, 2), ["aPos", "aVel", "aSize", "aColor"], high ? 1400 : 700, shader(SPRITE_VERT, SPRITE_FRAG, u, over), 10);
     this.flaps = new Pool(new THREE.PlaneGeometry(2, 2, high ? 8 : 5, high ? 8 : 5), ["aCentre", "aDir", "aTime", "aColor"], high ? 72 : 36, shader(FLAP_VERT, FLAP_FRAG, u, { side: THREE.DoubleSide }), 0);
-    this.shells = new Pool(new THREE.IcosahedronGeometry(1, high ? 8 : 5), ["aCentre", "aTime", "aColor"], 10, shader(SHELL_VERT, SHELL_FRAG, u, over), 9);
+    this.shells = new Pool(ball(high ? 8 : 5), ["aCentre", "aTime", "aColor"], 10, shader(SHELL_VERT, SHELL_FRAG, u, over), 9);
     // A tube along z from 0 to 1, one unit in radius.
     const tube = new THREE.CylinderGeometry(1, 1, 1, high ? 7 : 5, high ? 14 : 8, true).rotateX(Math.PI / 2).translate(0, 0, 0.5);
     this.strands = new Pool(tube, ["aA", "aB", "aMid", "aTime", "aColor", "aHub"], high ? 220 : 130, shader(STRAND_VERT, STRAND_FRAG, u, { side: THREE.DoubleSide }), 0);
@@ -554,7 +558,7 @@ export class Fx {
         this.shell(b.at, TINT.tealPale, s * 0.7, s * 2.5, 0.55, 1);
         this.shell(b.at, TINT.white, s * 0.5, s * 1.9, 0.4, 0.6, 0.07);
         this.ring(b.at, TINT.tealPale, s * 0.6, s * 2.6, 0.5, 0, 0.55);
-        this.flapsOf(b.at, s * 0.62, 30, s * 0.46, TINT.membrane, s * 2.6, 1.25);
+        this.flapsOf(b.at, s * 0.62, 34, s * 0.33, TINT.membrane, s * 2.6, 1.05);
         this.spray(b.at, 22, SHAPE.puff, TINT.teal, [s * 0.15, s * 0.28], [s * 0.3, s * 1.2], [0.8, 1.3], 4.5, s * 0.35, 2.1, 0.75);
         this.spray(b.at, 24, SHAPE.puff, TINT.orange, [s * 0.14, s * 0.26], [s * 0.6, s * 1.5], [0.7, 1.15], 4.5, s * 0.3, 2, 0.9);
         this.spray(b.at, 34, SHAPE.drop, TINT.orange, [s * 0.025, s * 0.075], [s * 0.6, s * 1.9], [0.7, 1.25], 5, s * 0.4, 0.7);

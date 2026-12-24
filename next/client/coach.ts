@@ -1,4 +1,4 @@
-import { IMMUNE, ORGAN_TEXT, type ImmuneKind } from "../shared/rules.ts";
+import { GERM, GERM_TEXT, IMMUNE, ORGAN_TEXT, type Germ, type ImmuneKind } from "../shared/rules.ts";
 import type { OrganId } from "../shared/world.ts";
 import type { Place } from "./state.ts";
 
@@ -7,6 +7,9 @@ const KEY = "battlecell.learned";
 /** What a player has done or met before, so nothing is explained twice. */
 export class Coach {
   private readonly known: Set<string>;
+  /** Seconds each hint has been on screen. After its share it gives up, or it would only be in the way. */
+  private readonly shown = new Map<string, number>();
+  private last = 0;
   constructor() {
     let list: unknown = [];
     try {
@@ -32,19 +35,32 @@ export class Coach {
   }
 
   /** The one line of help that fits right now, or null. The most pressing thing comes first. */
-  hint(s: { place: Place; closing: boolean; foeMarked: boolean; foeNear: boolean; touch: boolean; full: boolean }): string | null {
+  hint(s: { place: Place; closing: boolean; /** A killer T cell is putting down the cell the player is in. */ condemned: boolean; foeMarked: boolean; touch: boolean; /** Set while the trait is ready and there is someone to use it on. */ trait: Germ | null }): string | null {
+    const now = performance.now() / 1000;
+    const dt = Math.min(0.1, now - this.last);
+    this.last = now;
+    const text = this.advice(s);
+    if (text === null || s.closing || s.condemned) return text;
+    const spent = this.shown.get(text) ?? 0;
+    if (spent > 9) return null;
+    this.shown.set(text, spent + dt);
+    return text;
+  }
+  private advice(s: Parameters<Coach["hint"]>[0]): string | null {
     const { place } = s;
-    if (place.in === "needle") return s.touch ? "Tap anywhere to leave the needle" : "Press any key to leave the needle";
+    if (place.in === "needle") return "Infect cells to grow stronger. The last germ alive wins.";
+    if (s.condemned) return "A killer T cell has found this cell and kills it. Get out!";
     if (s.closing) {
-      if (place.in === "tissue") return "This organ is closing. Swim into the vessel with the sign.";
-      if (place.in === "cell") return "This organ is closing. Get out and find a vessel.";
+      if (place.in === "tissue") return "This organ burns soon. Swim into the vessel with the sign.";
+      if (place.in === "cell") return "This organ burns soon. Get out and find a vessel.";
       if (place.in === "blood") return "Let the blood carry you out.";
     }
     if (s.foeMarked && !this.knows("attack")) return s.touch ? "Hold Attack. Shots go for the marked germ." : "Hold the left button. Shots go for the marked germ.";
     if (place.in === "cell" && !this.knows("infect")) return "Stay inside until it bursts.";
     if (place.in === "tissue" && !this.knows("infect")) return "Swim into the marked cell to infect it.";
     if (place.in === "trunk" && !this.knows("exit")) return "Swim into a lit opening to reach that organ.";
-    if (place.in === "blood" && !this.knows("leave-blood")) return "Push against the wall to squeeze out.";
+    if (s.trait && !this.knows(`trait-${s.trait}`)) return `${s.touch ? "Tap" : "Press E for"} ${GERM[s.trait].trait.name}. ${GERM_TEXT[s.trait].trait}`;
+    if (place.in === "blood" && !this.knows("leave-blood")) return place.thick ? "This wall is too thick. Ride on to the small vessels." : "Push against the wall to squeeze out.";
     return null;
   }
 }
@@ -56,4 +72,4 @@ export const IMMUNE_CARDS: Record<Exclude<ImmuneKind, "twin">, string> = {
 };
 export const immuneCard = (kind: Exclude<ImmuneKind, "twin">): [string, string] => [IMMUNE[kind].name, IMMUNE_CARDS[kind]];
 export const organCard = (organ: OrganId): [string, string] => [ORGAN_TEXT[organ].name, ORGAN_TEXT[organ].fact];
-export const TRUNK_CARD: [string, string] = ["Great vessels", "Really three centimetres wide. Here they are narrow and short, so the ride takes seconds. Everything else is true to scale."];
+export const TRUNK_CARD: [string, string] = ["Great vessels", "Really three centimetres wide. Here they are narrow and short, so the ride takes seconds. Cells and small vessels have their true size."];

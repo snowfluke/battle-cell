@@ -7,7 +7,7 @@ import { env, lin, shader } from "./shaders.ts";
 
 /** Everything to pick up: the real thing, in the same golden bubble every time. */
 
-const BUBBLE = 1.5;
+const BUBBLE = 1.25;
 const CAPACITY = 60;
 const GOLD = "#ffc21a";
 

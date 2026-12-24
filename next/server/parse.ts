@@ -1,4 +1,4 @@
-import type { ClientMsg } from "../shared/protocol.ts";
+import { ROOM_CODE, type ClientMsg } from "../shared/protocol.ts";
 import { GERMS, MODES, SLOTS, type Germ, type Mode } from "../shared/rules.ts";
 
 const isMode = (v: unknown): v is Mode => typeof v === "string" && Object.hasOwn(MODES, v);
@@ -25,7 +25,7 @@ export function parseClientMsg(raw: string): ClientMsg | null {
   switch (m.t) {
     case "join": {
       if (!isGerm(m.germ) || !isMode(m.mode)) return null;
-      const code = typeof m.code === "string" && /^[A-Z]{4}$/.test(m.code.toUpperCase()) ? m.code.toUpperCase() : null;
+      const code = typeof m.code === "string" && ROOM_CODE.test(m.code.toUpperCase()) ? m.code.toUpperCase() : null;
       if (m.code !== null && code === null) return null;
       const key = typeof m.key === "string" && m.key.length <= 64 ? m.key : null;
       return { t: "join", name: cleanName(m.name), germ: m.germ, tint: isTint(m.tint) ? m.tint : 0, code, mode: m.mode, private: m.private === true, key, touch: m.touch === true };
@@ -41,7 +41,7 @@ export function parseClientMsg(raw: string): ClientMsg | null {
     case "germ":
       return isGerm(m.germ) && isTint(m.tint) ? { t: "germ", germ: m.germ, tint: m.tint } : null;
     case "watch":
-      return typeof m.id === "number" && Number.isInteger(m.id) && m.id >= 0 && m.id < SLOTS ? { t: "watch", id: m.id } : null;
+      return { t: "watch" };
     case "ping":
       return isCoord(m.x) && isCoord(m.y) && isCoord(m.z) ? { t: "ping", x: m.x, y: m.y, z: m.z } : null;
     case "sync":

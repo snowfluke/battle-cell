@@ -1,6 +1,6 @@
 import * as THREE from "three";
-import type { RoomMsg, ServerMsg } from "../shared/protocol.ts";
-import { Space, World, type WorldData } from "../shared/world.ts";
+import { ROOM_CODE, type RoomMsg, type ServerMsg } from "../shared/protocol.ts";
+import { ORGANS, Space, World, type WorldData } from "../shared/world.ts";
 import { Sounds } from "./audio.ts";
 import { ChaseCamera } from "./camera.ts";
 import { Coach } from "./coach.ts";
@@ -30,7 +30,15 @@ const root = document.documentElement;
 // ---------- Renderer ----------
 
 const quality = (): "low" | "high" => (settings.graphics === "auto" ? (coarse ? "low" : "high") : settings.graphics);
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: !coarse, powerPreference: "high-performance", stencil: false });
+const renderer = makeRenderer();
+function makeRenderer(): THREE.WebGLRenderer {
+  try {
+    return new THREE.WebGLRenderer({ canvas, antialias: !coarse, powerPreference: "high-performance", stencil: false });
+  } catch (err) {
+    setText(byId("boot-text"), "This browser cannot draw the game, because it has no WebGL 2. Update the browser, or turn on hardware acceleration in its settings.");
+    throw err;
+  }
+}
 // The shaders write finished display colours.
 renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
 renderer.setClearColor("#1c0b26");
@@ -99,10 +107,11 @@ function toMenu(): void {
 function connect(o: { code: string | null; private: boolean }): void {
   sounds.unlock();
   net?.close();
+  room = null;
+  lastMe = null;
   if (coarse && document.fullscreenEnabled && !document.fullscreenElement) void root.requestFullscreen().catch(() => {});
-  // The film and the rest of the body arrive while people gather.
-  void stage.opener.load().catch((err: unknown) => console.error(err));
-  void stage.world.load("trunk");
+  // On its way since the menu opened. This only matters when the line dropped it.
+  stage.opener.load().catch((err: unknown) => console.error(err));
   net = new Net(
     { t: "join", name: settings.name, germ: settings.germ, tint: settings.tint, code: o.code, mode: settings.mode, private: o.private, key: null, touch: controls.touch },
     {
@@ -154,7 +163,8 @@ function onMessage(m: ServerMsg): void {
       game?.end();
       if (document.pointerLockElement) document.exitPointerLock();
       const won = m.standings[0]?.members.some((x) => x.id === lastMe) ?? false;
-      sounds.play(won ? "win" : "lose");
+      // Someone who only just came in has not lost anything.
+      if (game) sounds.play(won ? "win" : "lose");
       results.render(m.standings, lastMe);
       results.visible(true);
       return;
@@ -182,7 +192,7 @@ async function invite(): Promise<void> {
   }
 }
 
-const invited = /^[A-Za-z]{4}$/.exec(new URLSearchParams(location.search).get("r") ?? "")?.[0].toUpperCase() ?? null;
+const invited = ROOM_CODE.exec((new URLSearchParams(location.search).get("r") ?? "").toUpperCase())?.[0] ?? null;
 const settingsView = new SettingsView(settings, coarse, { changed: applySettings, leave: toMenu });
 const openSettings = () => {
   if (document.pointerLockElement) document.exitPointerLock();
@@ -212,6 +222,7 @@ const lobby = new LobbyView({
 const results = new ResultsView({ leave: toMenu });
 controls.onMenu = openSettings;
 controls.onMap = () => stage.hud.toggleMap();
+controls.onPing = () => game?.ping();
 controls.onTap = () => (game?.opening ? game.skip() : game?.next());
 byId("btn-menu").addEventListener("click", openSettings);
 for (const kind of ["pointerdown", "keydown"]) window.addEventListener(kind, () => sounds.unlock(), { capture: true });
@@ -220,22 +231,43 @@ window.addEventListener("keydown", () => game?.opening && game.skip());
 // ---------- Loop ----------
 
 let last = 0;
-let slow = 0;
-let fast = 0;
-/** Trades sharpness for smoothness: sustained slow frames lower the resolution, sustained fast ones raise it. */
+/** Frames of the last second and a half: how long they took together, how many, and how many of them were slow. */
+const span = { time: 0, frames: 0, slow: 0 };
+/** Set for one such span after the picture was made smaller, to see whether that helped. */
+let trial: { mean: number; scale: number } | null = null;
+/** Frames this long are the phone's own limit, for example while it saves power. A smaller picture does not make them faster. */
+let limit = 0;
+let calm = 0;
+/** Trades sharpness for smoothness: the picture gets smaller while frames are slow and grows back when they are not. */
 function adapt(dt: number): void {
   if (document.hidden || dt > 0.2) return;
-  slow = dt > 1 / 42 ? slow + dt : Math.max(0, slow - dt * 2);
-  fast = dt < 1 / 55 ? fast + dt : 0;
-  if (slow > 1.5 && scale > 0.45) {
-    scale = Math.max(0.45, scale * 0.82);
-    slow = 0;
-    resize();
-  } else if (fast > 12 && scale < 1) {
-    scale = Math.min(1, scale * 1.15);
-    fast = 0;
-    resize();
+  span.time += dt;
+  span.frames++;
+  if (dt > 1 / 42) span.slow++;
+  if (span.time < 1.5) return;
+  const mean = span.time / span.frames;
+  const slow = span.slow / span.frames;
+  span.time = span.frames = span.slow = 0;
+  if (trial) {
+    if (mean > trial.mean * 0.88) {
+      limit = trial.mean * 1.15;
+      setScale(trial.scale);
+    }
+    trial = null;
+  } else if (slow > 0.4 && scale > 0.45 && mean > limit) {
+    // One large step. After a small one a slow phone would still miss every second picture, and nothing would seem to have changed.
+    trial = { mean, scale };
+    calm = 0;
+    setScale(Math.max(0.45, scale * 0.67));
+  } else if (slow > 0.05) calm = 0;
+  else if (++calm >= 5 && scale < 1) {
+    calm = 0;
+    setScale(Math.min(1, scale * 1.15));
   }
+}
+function setScale(to: number): void {
+  scale = to;
+  resize();
 }
 /** Pixels hidden by whichever panel is open over the picture. */
 function covered(): { left: number; bottom: number } {
@@ -259,11 +291,28 @@ function frame(ms: number): void {
   show(byId("opening"), opening);
   if (opening) {
     const { text, share } = stage.opener.scaleBar;
-    setText(byId("scale-text"), text);
-    byId("scale-bar").style.width = `${Math.round(share * innerWidth)}px`;
+    const { ready } = stage.opener;
+    setText(byId("scale-text"), ready ? text : "Loading");
+    byId("scale-bar").style.width = ready ? `${Math.round(share * innerWidth)}px` : "0";
   }
   show(byId("look-hint"), game !== null && !opening && controls.enabled && !controls.touch && document.pointerLockElement === null);
   root.classList.toggle("touch", controls.touch);
+}
+
+/** Fetches the rest in the order it is needed, one after the other. All at once would mean everything late on a slow line. */
+async function fetchRest(): Promise<void> {
+  const { world, opener, scene, chase } = stage;
+  const others = ORGANS.filter((id) => id !== "skin");
+  let filmIsHere = () => {};
+  sounds.hold = new Promise<void>((resolve) => (filmIsHere = resolve));
+  const steps: (() => Promise<unknown>)[] = [
+    // Compiled as soon as it is there, or the first moment in the needle would freeze.
+    () => world.load("skin"), () => renderer.compileAsync(scene, chase.camera),
+    () => opener.load().finally(filmIsHere), () => world.load("trunk"), () => renderer.compileAsync(scene, chase.camera),
+    ...others.map((id) => () => world.load(id)),
+  ];
+  // What fails is asked for again when it is needed.
+  for (const step of steps) await step().catch((err: unknown) => console.warn(err));
 }
 
 async function boot(): Promise<void> {
@@ -285,16 +334,19 @@ async function boot(): Promise<void> {
     needle: new NeedleView(vec(data.needle.from), vec(data.needle.to)), opener: new Opener(renderer, q), chase: new ChaseCamera(), hud: new Hud(controls), controls, sounds, coach: new Coach(),
   };
   stage.hud.onLeave = () => connect({ code: null, private: false });
+  stage.hud.onMark = (organ) => game?.ping(organ);
   scene.add(stage.world.scene, stage.germs.group, stage.items.group, stage.immune.group, stage.shots.group, stage.fx.group, stage.needle.group);
   stage.needle.group.visible = false;
   menuScene = new MenuScene(space, stage.world, stage.germs);
-  await stage.world.load("skin");
   resize();
   applySettings();
   openMenuScene();
   show(byId("boot"), false);
   menu.visible(true);
   requestAnimationFrame(frame);
+  void fetchRest();
+  // For scripts/play.ts, which drives the real page. Only on the machine that runs the server.
+  if (location.hostname === "localhost") Object.assign(window, { battlecell: { stage, controls, game: () => game } });
 }
 boot().catch((err: unknown) => {
   console.error(err);

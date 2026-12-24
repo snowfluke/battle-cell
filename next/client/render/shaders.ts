@@ -125,15 +125,26 @@ export function makeLining(c = 7, size = 256): THREE.DataTexture {
     }
     const k = y * size + x;
     seam[k] = Math.min(1, (d2 - d1) * 2.4);
-    bulge[k] = Math.max(0, 1 - d1 * 2.6);
-    h[k] = seam[k] * 0.55 + bulge[k] * bulge[k] * 0.9;
+    bulge[k] = Math.exp(-((d1 * 3) ** 2));
+    // A low dome that drops off at its border, with the nucleus as a soft swelling. Straight slopes would look like pitched roofs.
+    const e = Math.min(1, (d2 - d1) * 1.25);
+    h[k] = (1 - (1 - e) ** 3) * 0.6 + bulge[k] * 0.42;
+  }
+  // Rounds off the ridges where the slopes of a dome meet.
+  const at = (n: number) => (n + size) % size;
+  for (let pass = 0; pass < 3; pass++) for (const [dx, dy] of [[1, 0], [0, 1]]) {
+    const from = h.slice();
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+      let sum = 0;
+      for (let o = -2; o <= 2; o++) sum += from[at(y + dy * o) * size + at(x + dx * o)];
+      h[y * size + x] = sum / 5;
+    }
   }
   const d = new Uint8Array(size * size * 4);
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
     const k = y * size + x;
-    const wrap = (n: number) => (n + size) % size;
-    d[k * 4] = Math.max(0, Math.min(255, 128 + 250 * (h[y * size + wrap(x + 1)] - h[y * size + wrap(x - 1)])));
-    d[k * 4 + 1] = Math.max(0, Math.min(255, 128 + 250 * (h[wrap(y + 1) * size + x] - h[wrap(y - 1) * size + x])));
+    d[k * 4] = Math.max(0, Math.min(255, 128 + 420 * (h[y * size + at(x + 1)] - h[y * size + at(x - 1)])));
+    d[k * 4 + 1] = Math.max(0, Math.min(255, 128 + 420 * (h[at(y + 1) * size + x] - h[at(y - 1) * size + x])));
     d[k * 4 + 2] = seam[k] * 255;
     d[k * 4 + 3] = bulge[k] * 255;
   }
@@ -147,14 +158,17 @@ export function makeLining(c = 7, size = 256): THREE.DataTexture {
   return t;
 }
 
-export const CELL_VERT = /* glsl */ `
+/** The shape of packed cells, as `packNorm` in shared/world.ts has it. xyz: which way its surface faces, w: 1 on the surface. */
+export const PACK_SHAPE = /* glsl */ `vec4 packShape(vec3 q) { vec3 a = q * q; a *= a; float s = dot(abs(q), vec3(1.0)) / 1.7; float s2 = s * s, s4 = s2 * s2; return vec4(a * q * q * q + sign(q) * s4 * s2 * s / 1.7, sqrt(sqrt(sqrt(dot(a, a) + s4 * s4)))); }`;
+
+export const CELL_VERT = /* glsl */ `${PACK_SHAPE}
 uniform vec3 uCam; uniform float uTime; uniform highp sampler3D uNoise;
 in vec4 look; // seed, boxy, glow, wobble
 in vec3 tint; in vec4 nuc;
 out vec3 vObj; out vec3 vCamObj; out vec3 vWorld; out vec3 vN; flat out vec4 vLook; flat out vec3 vTint; flat out vec4 vNuc;
 void main() {
   vec3 q = position; vec3 g = position;
-  if (look.y > 0.5) { vec3 a = q * q; a *= a; q *= inversesqrt(sqrt(a.x + a.y + a.z)); g = q * q * q; }
+  if (look.y > 0.5) { vec4 s = packShape(q); q /= s.w; g = s.xyz; }
   // A lumpy, slowly breathing outline. Boxy cells only sink in, so neighbours stay apart.
   float w = textureLod(uNoise, q * 0.21 + look.x * 7.3 + uTime * 0.006, 0.0).g - 0.5;
   q *= 1.0 + (look.y > 0.5 ? min(w, 0.0) : w) * look.w;
@@ -171,7 +185,8 @@ void main() {
 // finds the nucleus, and picks up organelles from the noise volume on the way.
 export const CELL_FRAG = /* glsl */ `
 in vec3 vObj; in vec3 vCamObj; in vec3 vWorld; in vec3 vN; flat in vec4 vLook; flat in vec3 vTint; flat in vec4 vNuc;
-uniform vec3 uCyto; uniform vec3 uDeep; uniform vec3 uNuc; uniform vec3 uOrg; uniform float uLobes; uniform float uRim; uniform float uGrain; uniform float uGloss; uniform vec3 uGlowColor;
+uniform vec3 uCyto; uniform vec3 uDeep; uniform vec3 uNuc; uniform vec3 uOrg; uniform float uLobes; uniform float uRim; uniform float uGrain; uniform float uGloss; uniform float uNucleolus; uniform float uFibre; uniform float uSpots; uniform vec3 uGlowColor;
+const vec3 FOE_GLOW = vec3(0.85, 0.06, 0.34);
 out vec4 frag;
 float ball(vec3 ro, vec3 rd, vec3 c, float r) { vec3 o = ro - c; float b = dot(o, rd); float h = b * b - dot(o, o) + r * r; return h < 0.0 ? -1.0 : -b - sqrt(h); }
 void main() {
@@ -204,8 +219,14 @@ void main() {
     vec3 p = ro + rd * path * (0.08 + float(i) * 0.3);
     float nz = textureLod(uNoise, p * uGrain + seed * 3.0, 0.0).b;
     if (close > 0.0) nz = mix(nz, max(nz * 0.82, textureLod(uNoise, p * uGrain * 2.7 + seed * 5.0, 0.0).b), close);
+    if (uFibre > 0.0) {
+      // Filaments: they run from the nucleus out to the membrane and lean over on the way.
+      vec3 out_ = p - vNuc.xyz; float far = length(out_);
+      out_ /= max(far, 0.05);
+      nz = mix(nz, 0.16 + textureLod(uNoise, out_ * 1.9 + vec3(far * 0.16, seed * 3.0, far * 0.1), 0.0).b, uFibre);
+    }
     float o = smoothstep(0.60, mix(0.80, 0.70, close), nz);
-    org += o * seen; seen *= (1.0 - 0.38 * o) * 0.76;
+    org += o * seen * uSpots; seen *= (1.0 - 0.38 * o) * 0.76;
   }
   vec3 thin = uCyto * vTint;
   float lit = 0.5 + 0.5 * dot(N, uKey);
@@ -215,7 +236,7 @@ void main() {
     vec3 np = ro + rd * hit; vec3 nn = normalize(np - hc);
     float chrom = textureLod(uNoise, np * 1.5 + 9.0 * seed, 0.0).r;
     vec3 nc = uNuc * (0.45 + 0.75 * (0.5 + 0.5 * dot(nn, vec3(0.3, 0.9, 0.25)))) * (0.72 + 0.6 * chrom);
-    if (uLobes < 1.5 && ball(ro, rd, hc + vec3(0.1, 0.06, -0.05) * r0 * 2.0, r0 * 0.36) > 0.0) nc *= 0.6;
+    if (uNucleolus > 0.5 && uLobes < 1.5 && ball(ro, rd, hc + vec3(0.1, 0.06, -0.05) * r0 * 2.0, r0 * 0.36) > 0.0) nc *= 0.6;
     col = mix(nc, col, 1.0 - exp(-hit * 1.1));
   }
   col *= 0.5 + 0.72 * lit;
@@ -223,8 +244,22 @@ void main() {
   vec3 H = normalize(uKey + V);
   float s = max(dot(N, H), 0.0);
   col += vec3(1.0, 0.96, 0.9) * (pow(s, 70.0) * 0.4 + pow(s, 14.0) * 0.05) * uGloss;
-  col = mix(col, uGlowColor * (0.45 + 0.9 * pow(1.0 - ndv, 1.4) + 0.5 * org), vLook.z);
+  // Below zero someone else is infecting it.
+  col = mix(col, (vLook.z < 0.0 ? FOE_GLOW : uGlowColor) * (0.45 + 0.9 * pow(1.0 - ndv, 1.4) + 0.5 * org), abs(vLook.z));
   frag = vec4(tone(foggy(col, vWorld)), 1.0);
+}`;
+
+/** The lit opening of a branch that leads to an organ. */
+export const RING_VERT = /* glsl */ `out vec3 vWorld; out vec2 vUv; void main(){ vUv = uv; vec4 w = modelMatrix * vec4(position, 1.0); vWorld = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`;
+export const RING_FRAG = /* glsl */ `
+in vec3 vWorld; in vec2 vUv; uniform vec3 uColor; uniform float uOn; uniform float uDisc; out vec4 frag;
+void main() {
+  float r = length(vUv - 0.5) * 2.0;
+  float run = 0.5 + 0.5 * sin(uTime * 3.0 - r * 9.0);
+  // Rings of light that run inwards: swim here.
+  float a = uDisc > 0.5 ? smoothstep(1.0, 0.75, r) * smoothstep(0.1, 0.9, r) * (0.10 + 0.24 * run) : 0.95;
+  a *= uOn * (1.0 - 0.7 * hazeAt(distance(uCam, vWorld) * 0.3));
+  frag = vec4(uColor * a, a);
 }`;
 
 const FLAT_VERT = /* glsl */ `in float extra; out vec3 vWorld; out vec3 vN; out float vExtra;
@@ -257,9 +292,11 @@ void main() {
   float head = 1.0 / (1.0 + d * d * 0.0012);
   vec3 col = base * (0.24 + 0.5 * (0.5 + 0.5 * dot(N, uKey)) + 0.85 * head * ndv);
   col += uWallB * vec3(1.0, 0.5, 0.35) * pow(1.0 - ndv, 2.2) * 0.42;
-  col += vec3(1.0, 0.86, 0.78) * (pow(max(dot(N, V), 0.0), 90.0) * 0.5 * head + pow(max(dot(N, normalize(uKey + V)), 0.0), 60.0) * 0.28);
+  // Wet, not polished: a broad soft sheen. A sharp one shows every facet of the mesh.
+  col += mix(uWallB, vec3(1.0, 0.86, 0.78), 0.4) * (pow(max(dot(N, V), 0.0), 26.0) * 0.12 * head + pow(max(dot(N, normalize(uKey + V)), 0.0), 22.0) * 0.1);
   #ifdef OUTSIDE
-  float alpha = mix(0.40, 0.94, pow(1.0 - max(dot(n0, V), 0.0), 1.6));
+  // Clear in the middle and dense at the rim, so a vessel reads as a tube and what is behind it still shows.
+  float alpha = mix(0.2, 0.82, pow(1.0 - max(dot(n0, V), 0.0), 1.9));
   #else
   float alpha = 1.0;
   #endif
@@ -268,7 +305,7 @@ void main() {
 
 /** The edge of an organ: felted fibres, or a pavement of flat cells where that is what lines it, as in the air sacs. */
 export const SHEET_FRAG = /* glsl */ `
-in vec3 vWorld; in vec3 vN; in float vExtra; uniform vec3 uWallA; uniform vec3 uWallB; uniform sampler2D uTile; uniform float uPaved; out vec4 frag;
+in vec3 vWorld; in vec3 vN; in float vExtra; uniform vec3 uWallA; uniform vec3 uWallB; uniform sampler2D uTile; uniform float uPaved; uniform vec3 uNet; out vec4 frag;
 // Fibres running one way: long streaks at two sizes. Returns height and its slope across them.
 vec2 fibres(vec2 p, float seed) {
   float a = textureLod(uNoise, vec3(p.x * 0.010, p.y * 0.21, seed), 0.0).a;
@@ -292,12 +329,30 @@ void main() {
     col = mix(uWallA, uWallB, 0.25 + 0.55 * big + 0.2 * grain);
     col = mix(col * 0.62, col, smoothstep(0.0, 0.42, t.b));
     col = mix(col, uWallA * 0.8, t.a * 0.55);
+    if (uNet.r > 0.0) {
+      // An air sac: under a skin too thin to see lies a net of capillaries so dense that only small islands are left between them.
+      vec3 e = vWorld * 0.0125;
+      vec4 k = texture(uTile, e.zy) * w.x + texture(uTile, e.xz) * w.y + texture(uTile, e.xy) * w.z;
+      float across = clamp(k.b * 1.25, 0.0, 1.0);
+      float tube = sqrt(max(0.0, 1.0 - across * across));
+      N = normalize(N0 - (vec3(k.r, k.g, k.r) - 0.5) * 2.6 * smoothstep(0.0, 0.3, tube));
+      // Red cells squeeze through one after the other.
+      float cells = textureLod(uNoise, vWorld * 0.075 + vec3(uTime * 0.05, 0.0, uTime * 0.035), 0.0).b;
+      col = mix(mix(uWallA, uWallB, 0.55) * (0.55 + 0.4 * grain), uNet * (0.62 + 0.55 * smoothstep(0.42, 0.72, cells)), smoothstep(0.05, 0.55, tube) * 0.8);
+      // The outlines of the flat cells over it, each as large as a dozen meshes.
+      vec3 f = vWorld * 0.0031;
+      float seam = texture(uTile, f.zy).b * w.x + texture(uTile, f.xz).b * w.y + texture(uTile, f.xy).b * w.z;
+      col *= mix(0.72, 1.0, smoothstep(0.0, 0.09, seam));
+    }
   } else {
+    // Real fibres wander. Bending the whole field also hides that there are only three directions.
+    vec4 bend = textureLod(uNoise, vWorld * 0.0085, 0.0), bend2 = textureLod(uNoise, vWorld * 0.031 + 0.5, 0.0);
+    p += (bend.ga - 0.5) * 17.0 + (bend2.ag - 0.5) * 3.0;
     vec2 f1 = fibres(p, 0.1), f2 = fibres(vec2(p.x * 0.5 + p.y * 0.87, p.y * 0.5 - p.x * 0.87), 0.55), f3 = fibres(vec2(p.x * 0.5 - p.y * 0.87, p.y * 0.5 + p.x * 0.87), 0.8);
     float h = max(f1.x, max(f2.x, f3.x));
     float slope = h == f1.x ? f1.y : h == f2.x ? f2.y : f3.y;
     N = normalize(N0 + vec3(slope, slope * 0.6, -slope) * mix(0.9, 0.2, hazeAt(d)));
-    col = mix(uWallA * 0.6, uWallB, smoothstep(0.42, 0.82, h) * 0.8 + 0.2 * big);
+    col = mix(uWallA * 0.55, uWallB, smoothstep(0.42, 0.82, h) * (0.55 + 0.6 * bend.g) + 0.2 * big);
   }
   float key = 0.5 + 0.5 * dot(N, uKey);
   float head = 1.0 / (1.0 + d * d * 0.0012);
@@ -316,15 +371,20 @@ void main() {
   vWorld = p; vN = normal; vExtra = extra; gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
 }`;
 export const THREAD_FRAG = /* glsl */ `
-in vec3 vWorld; in vec3 vN; in float vExtra; uniform vec3 uColor; uniform float uBand; out vec4 frag;
+in vec3 vWorld; in vec3 vN; in float vExtra; uniform vec3 uColor; uniform float uBand; uniform vec3 uPulse; out vec4 frag;
 void main() {
-  partForPlayer(vWorld, 1.6);
+  partForPlayer(vWorld, 2.4);
+  // Close to the lens a thread would turn into a beam.
+  float near = distance(uCam, vWorld);
+  if (near < 9.0 && dither() >= smoothstep(2.0, 9.0, near)) discard;
   vec3 V = normalize(uCam - vWorld); vec3 N = normalize(vN);
   float ndv = max(dot(N, V), 0.0); float key = 0.5 + 0.5 * dot(N, uKey);
   // Each thread is a bundle of finer ones: soft streaks and a dark crease at the edge, no pattern.
   float streak = mix(1.0, 0.72 + 0.56 * textureLod(uNoise, vWorld * vec3(0.045, 0.16, 0.045) + vExtra * 5.0, 0.0).g, uBand);
   vec3 col = uColor * (0.7 + vExtra * 0.4) * streak * (0.28 + 0.72 * key) * mix(0.55, 1.0, smoothstep(0.0, 0.55, ndv));
   col += vec3(1.0) * pow(max(dot(N, normalize(uKey + V)), 0.0), 24.0) * 0.05;
+  // Nerve signals run along the threads that carry them.
+  col += uPulse * 0.3 * pow(max(0.0, sin(dot(vWorld, vec3(0.21, 0.17, 0.19)) - uTime * 6.0 + vExtra * 37.0)), 24.0);
   frag = vec4(tone(foggy(col, vWorld)), 1.0);
 }`;
 
@@ -401,12 +461,14 @@ void main() {
 }`;
 
 /** The membrane seen from inside a cell, with the web of fibres under it. */
-export const INNER_VERT = /* glsl */ `out vec3 vWorld; out vec3 vN; out vec3 vObj; uniform float uBox;
-void main(){ vec3 q = position; vec3 g = q; if (uBox > 0.5) { vec3 a = q * q; a *= a; q *= inversesqrt(sqrt(a.x + a.y + a.z)); g = q * q * q; }
+export const INNER_VERT = /* glsl */ `${PACK_SHAPE}
+out vec3 vWorld; out vec3 vN; out vec3 vObj; uniform float uBox;
+void main(){ vec3 q = position; vec3 g = q; if (uBox > 0.5) { vec4 s = packShape(q); q /= s.w; g = s.xyz; }
   mat4 M = modelMatrix; vec4 w = M * vec4(q, 1.0); vec3 s2 = vec3(dot(M[0].xyz, M[0].xyz), dot(M[1].xyz, M[1].xyz), dot(M[2].xyz, M[2].xyz));
   vWorld = w.xyz; vObj = q; vN = normalize(M[0].xyz * g.x / s2.x + M[1].xyz * g.y / s2.y + M[2].xyz * g.z / s2.z); gl_Position = projectionMatrix * viewMatrix * w; }`;
 export const INNER_FRAG = /* glsl */ `
 in vec3 vWorld; in vec3 vN; in vec3 vObj; uniform vec3 uWallA; uniform vec3 uWallB; uniform vec3 uGlowColor; uniform float uGlow; out vec4 frag;
+const vec3 FOE_GLOW = vec3(0.85, 0.06, 0.34);
 void main() {
   vec3 V = normalize(uCam - vWorld); vec3 q = vWorld * 0.05;
   vec4 a = textureLod(uNoise, q * 1.3, 0.0), b = textureLod(uNoise, q * 3.1 + 0.4, 0.0);
@@ -415,9 +477,15 @@ void main() {
   float net = smoothstep(0.42, 0.62, 1.0 - a.r) * 0.6 + smoothstep(0.55, 0.8, b.b) * 0.5;
   vec3 col = mix(uWallA, uWallB, 0.35 + 0.65 * (0.5 + 0.5 * dot(N, uKey))) * (0.5 + 0.6 * net);
   col += uWallB * pow(1.0 - ndv, 2.0) * 0.45;
-  col = mix(col, uGlowColor * (0.35 + net), uGlow * (0.55 + 0.25 * sin(uTime * 7.0 + vWorld.x)));
+  col = mix(col, (uGlow < 0.0 ? FOE_GLOW : uGlowColor) * (0.35 + net), abs(uGlow) * (0.55 + 0.25 * sin(uTime * 7.0 + vWorld.x)));
   frag = vec4(tone(foggy(col, vWorld)), 1.0);
 }`;
+
+/** A straight tube bent into a curve between three points, one instance each. `position` is the share of the way along and the place around. */
+export const RAIL_VERT = /* glsl */ `in vec3 aA; in vec3 aM; in vec3 aC; out vec3 vWorld; out vec3 vN; out vec3 vObj;
+void main(){ float t = position.x; vec3 p = mix(mix(aA, aM, t), mix(aM, aC, t), t); vec3 d = normalize(mix(aM - aA, aC - aM, t) + 1e-5);
+  vec3 u = normalize(cross(d, vec3(0.31, 0.9, 0.3))), v = cross(d, u); vec3 n = u * position.y + v * position.z;
+  vec4 w = modelMatrix * vec4(p + n * 0.045, 1.0); vWorld = w.xyz; vObj = p; vN = normalize(mat3(modelMatrix) * n); gl_Position = projectionMatrix * viewMatrix * w; }`;
 
 export const BODY_VERT = /* glsl */ `out vec3 vWorld; out vec3 vN; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vWorld = w.xyz; vN = normalize(mat3(modelMatrix) * normal); gl_Position = projectionMatrix * viewMatrix * w; }`;
 /** Germs are lit from inside and only half taken by the haze, so they never sink into the scenery. */

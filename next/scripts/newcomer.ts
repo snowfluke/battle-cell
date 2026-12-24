@@ -159,7 +159,10 @@ const kills: number[] = [];
 const infected: number[] = [];
 const fights: number[] = [];
 const killers = new Map<string, number>();
-const diedIn = new Map<string, number>();
+/** For those the fever got: where, and how many were still alive. */
+const burnt: string[] = [];
+/** For those who never infected anything: where they spent their time. */
+const never: string[] = [];
 let early = 0;
 let hits = 0;
 let attacks = 0;
@@ -169,6 +172,7 @@ for (let n = 0; n < count; n++) {
   const me = new Newcomer(makeRng(n * 13 + 5));
   let out = 0;
   let foughtFrom = -1;
+  const way: string[] = [];
   const got = { hit: false, hurt: false, infect: false, item: false };
   while (!m.over && f.life !== "dead" && m.tickNo < 420 * TICK_HZ) {
     m.receive(f, me.play(m, f, m.tickNo));
@@ -177,6 +181,10 @@ for (let n = 0; n < count; n++) {
     if (f.attacks !== before) attacks++;
     if (f.life !== "riding" && out === 0) out = m.tickNo;
     const t = (m.tickNo - out) / TICK_HZ;
+    if (m.tickNo % 30 === 0 && f.life === "alive") {
+      const here = `${f.where === TUBE ? "blood" : f.where === TISSUE ? "tissue" : "cell"} ${ORGANS[m.organOf(f.body)] ?? "trunk"}`;
+      if (!way[way.length - 1]?.endsWith(here)) way.push(`${Math.round(t)}s ${here}`);
+    }
     for (const e of m.drain() as GameEvent[]) {
       if (e.e === "hit" && e.by === f.id) {
         hits++;
@@ -199,7 +207,10 @@ for (let n = 0; n < count; n++) {
       if (e.e === "kill" && e.to === f.id) {
         const by = e.by !== null && e.w !== "fever" ? "germs" : e.w;
         killers.set(by, (killers.get(by) ?? 0) + 1);
-        diedIn.set(ORGANS[m.organOf(f.body)] ?? "trunk", (diedIn.get(ORGANS[m.organOf(f.body)] ?? "trunk") ?? 0) + 1);
+        if (e.w === "fever") {
+          const o = m.organOf(f.body);
+          burnt.push(`${o < 0 ? "great vessels" : o === m.fever.order[4] ? "last circle" : `closed ${ORGANS[o]}`} at ${Math.round((m.tickNo - m.emptyTick) / TICK_HZ)} s with ${m.fighters.filter((x) => x.inPlay).length} left (${f.where === TUBE ? "in blood" : f.where === TISSUE ? "in tissue" : "in a cell"})`);
+        }
         if (foughtFrom >= 0) fights.push((m.tickNo - foughtFrom) / TICK_HZ);
       }
     }
@@ -207,6 +218,7 @@ for (let n = 0; n < count; n++) {
   const lived = (m.tickNo - out) / TICK_HZ;
   life.push(lived);
   if (lived < 30) early++;
+  if (f.infected === 0) never.push(`${f.germ}: ${way.join(" > ")}`);
   places.push(f.place || m.fighters.filter((o) => o.inPlay).length + 1);
   kills.push(f.kills);
   infected.push(f.infected);
@@ -218,4 +230,6 @@ console.log(`  first item after ${mid(first.item)} s (${share(first.item.length)
 console.log(`  first hit landed after ${mid(first.hit)} s (${share(first.hit.length)}), ${(hits / Math.max(1, attacks)).toFixed(2)} hits per attack, ${mean(kills)} kills a match`);
 console.log(`  first hit taken after ${mid(first.hurt)} s; from first blow to death ${mid(fights)} s`);
 console.log(`  lived ${mid(life)} s (dead within 30 s: ${share(early)}); place ${mid(places)} of 24, won ${places.filter((p) => p === 1).length}`);
-console.log(`  killed by ${[...killers].sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join("  ")}; in ${[...diedIn].map(([k, v]) => `${k} ${v}`).join("  ")}`);
+console.log(`  killed by ${[...killers].sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join("  ")}`);
+if (burnt.length > 0) console.log(`  the fever got them in the ${burnt.join(", ")}`);
+if (never.length > 0) console.log(`  never infected anything:\n    ${never.join("\n    ")}`);

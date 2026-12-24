@@ -1,12 +1,12 @@
 import { newBody, stepBody, BTN, type Input, type Limits } from "../shared/body.ts";
-import { circleAt, closedCount, feverDps, inMedicine, shutOrgans } from "../shared/fever.ts";
+import { circleAt, closedCount, feverDps, medicineAt, shutOrgans } from "../shared/fever.ts";
 import { ITEM_WEIGHTS, MEMBRANE_PIECE, SUGAR_HEAL, TAKE_REACH, WEAPONS, isWeapon, type Item, type ItemKind } from "../shared/items.ts";
 import { clamp, gap, lookDir, makeRng, type Rng, type V3 } from "../shared/math.ts";
 import { NEEDLE_R, needleTip, riderAt } from "../shared/needle.ts";
 import { FLAG, type DeathCause, type FeverState, type FighterSnap, type GameEvent, type SelfSnap, type Snapshot, type Standing } from "../shared/protocol.ts";
 import {
-  BITE, BURST_DMG, BURST_RADIUS, DT, EXECUTE, FEVER, INFECT_HEAL, INFECT_SECONDS, MAX_LEVEL, MAX_MEMBRANE, MEDICINE, MODES, PATIENT_LINES, REGEN_AFTER, REGEN_PER_SEC,
-  REVIVED_HEALTH, REVIVE_REACH, REVIVE_SECONDS, SLOTS, SPORE_HEALTH, SPORE_SECONDS, TICK_HZ, TRAIT, type Germ, type Mode,
+  BITE, BURST_DMG, BURST_RADIUS, DT, EXECUTE, FEVER, INFECT_HEAL, INFECT_SECONDS, LEVEL, MAX_MEMBRANE, MEDICINE, MODES, PATIENT_LINES, REGEN_AFTER, REGEN_PER_SEC,
+  REVIVED_HEALTH, REVIVE_REACH, REVIVE_SECONDS, SLOTS, SPORE_HEALTH, SPORE_SECONDS, TICK_HZ, TRAIT, count, strain, type Germ, type Mode,
 } from "../shared/rules.ts";
 import { ORGANS, Space, TISSUE, TUBE, type Where, type World } from "../shared/world.ts";
 import { BOT_NAMES, BotMind } from "./bots.ts";
@@ -25,6 +25,10 @@ export interface Entrant {
   touch: boolean;
 }
 const MAX_QUEUE = 12;
+/** Inputs that may wait their turn, to even out a line that delivers in bursts. */
+const KEEP_QUEUED = 2;
+const TAPS = BTN.dash | BTN.trait | BTN.leave;
+const STILL: Input = { seq: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0, seenTick: 0 };
 const NO_INPUT_GRACE = 6;
 /** Bots hit softer than people. They never miss a beat, so this is what makes them fair. */
 const BOT_DAMAGE = 0.48;
@@ -192,8 +196,11 @@ export class Match {
           f.weapon = { id: item.kind, charges: item.charges };
         }
       } else if (item.kind === "sugar") {
-        if (f.health >= f.maxHealth) continue;
+        if (f.health >= f.maxHealth && f.membrane >= MAX_MEMBRANE) continue;
+        // What the wounds do not need goes into the membrane, so sugar is never useless.
+        const spare = Math.max(0, SUGAR_HEAL - (f.maxHealth - f.health));
         this.heal(f, SUGAR_HEAL);
+        f.membrane = Math.min(MAX_MEMBRANE, f.membrane + spare * 0.35);
       } else {
         if (f.membrane >= MAX_MEMBRANE) continue;
         f.membrane = Math.min(MAX_MEMBRANE, f.membrane + MEMBRANE_PIECE);
@@ -214,12 +221,14 @@ export class Match {
       if (f.life === "dead") continue;
       if (f.life === "spore") {
         if (this.tickNo - f.sporeTick > SPORE_SECONDS * TICK_HZ) this.finish(f);
+        // In a vessel it goes along with the blood, like the teammate who comes for it. Hanging still, nobody could reach it.
+        else if (f.where === TUBE) stepBody(f.body, STILL, this.space, { speed: 1, rooted: false });
         continue;
       }
       if (f.mind) this.play(f, f.mind.think(this, f));
       else this.playQueued(f);
       if (f.life !== "alive") continue;
-      f.cooldown = Math.max(0, f.cooldown - DT);
+      f.cooldown = count(f.cooldown);
       tickTrait(this, f);
       f.quietT += DT;
       f.calmT += DT;
@@ -243,8 +252,9 @@ export class Match {
   }
 
   receive(f: Fighter, input: Input): void {
-    if (f.mind || f.queue.length >= MAX_QUEUE) return;
+    if (f.mind || f.life === "spore" || f.life === "dead") return;
     f.queue.push(input);
+    if (f.queue.length > MAX_QUEUE) f.queue.shift();
   }
   private playQueued(f: Fighter): void {
     f.budget = Math.min(f.budget + 1, 5);
@@ -255,6 +265,12 @@ export class Match {
       f.ack = input.seq;
       this.play(f, input);
       played++;
+    }
+    // One input comes in per tick and one is played, so what a stalled line delivers late would stay late for the rest of the match.
+    if (f.queue.length > KEEP_QUEUED + 1) {
+      // A button tapped meanwhile still counts.
+      const late = f.queue.splice(0, f.queue.length - KEEP_QUEUED);
+      f.queue[0] = { ...f.queue[0], buttons: late.reduce((all, i) => all | (i.buttons & TAPS), f.queue[0].buttons) };
     }
     if (played > 0) {
       f.idleTicks = 0;
@@ -316,11 +332,12 @@ export class Match {
     }
     if (f.life !== "alive") return;
     const trait = (input.buttons & BTN.trait) !== 0;
-    if (trait && !f.traitPressed) useTrait(this, f);
+    // Hitting out ends the protection: it is for getting away, not for a free first shot.
+    const struck = f.attacks;
+    if (trait && !f.traitPressed && useTrait(this, f) && f.def.trait.hostile) f.safeUntil = Math.min(f.safeUntil, this.tickNo);
     f.traitPressed = trait;
     fight(this, f, (input.buttons & BTN.attack) !== 0);
-    // Hitting out ends the protection: it is for getting away, not for a free first shot.
-    if (f.firing || f.lunge || f.cooldown > 0) f.safeUntil = Math.min(f.safeUntil, this.tickNo);
+    if (f.firing || f.attacks !== struck) f.safeUntil = Math.min(f.safeUntil, this.tickNo);
     const before = f.where;
     stepBody(f.body, input, this.space, this.limits(f));
     if (before !== f.where) f.reviveT = 0;
@@ -348,9 +365,11 @@ export class Match {
     for (const [cell, list] of inside) {
       const s = this.sick.get(cell);
       const by = s && list.includes(s.by) ? s.by : list[0];
-      // Two sides in one cell have to settle it first.
-      const fought = list.some((f) => f.team !== by.team);
-      const progress = (s?.progress ?? 0) + (fought ? 0 : (DT / INFECT_SECONDS) * (1 + 0.5 * (list.length - 1)));
+      // Whoever was first goes on, with teammates helping. An intruder has to drive them out, or gets blown out with the cell.
+      const helpers = list.filter((f) => f.team === by.team).length;
+      // Under the hands of a killer T cell nothing grows any more. There is still time to get out.
+      const pace = this.immune.condemned(cell) ? 0 : 1 + 0.5 * (helpers - 1);
+      const progress = (s?.progress ?? 0) + (DT / INFECT_SECONDS) * pace;
       if (progress >= 1) this.lysis(cell, by, list);
       else this.sick.set(cell, { by, progress });
     }
@@ -375,18 +394,23 @@ export class Match {
         Object.assign(f.body, { x: spot.x, y: spot.y, z: spot.z });
       }
     }
-    for (const i of this.items.values()) if (i.where === cell) i.where = TISSUE;
+    const loose = [...this.items.values()].filter((i) => i.where === cell);
+    for (const i of loose) i.where = TISSUE;
+    if (loose.length > 0) this.emit({ e: "items", list: loose.map((i) => ({ ...i })) });
+    this.immune.release(cell);
+    for (const s of [...this.shots.list, ...this.shots.clouds]) if (s.where === cell) s.where = TISSUE;
     return { x: c.p[0], y: c.p[1], z: c.p[2] };
   }
   private lysis(cell: number, by: Fighter, inside: Fighter[]): void {
     const p = this.open(cell);
     for (const f of inside) if (f.team === by.team) this.heal(f, INFECT_HEAL);
     by.infected++;
-    if (by.level < MAX_LEVEL) {
-      by.level++;
-      this.heal(by, 8);
+    const level = Math.floor(strain(by.infected));
+    if (level > by.level) {
+      by.level = level;
+      this.heal(by, LEVEL.health);
     }
-    this.emit({ e: "burst", cell, by: by.id, level: by.level });
+    this.emit({ e: "burst", cell, by: by.id, count: by.infected });
     for (const t of this.foesNear(by, p, BURST_RADIUS + 3, TISSUE)) this.strike(t, BURST_DMG, by, "burst", this.away(p, t), 16);
     this.spill([{ kind: this.rollItem() }, { kind: this.rng() < 0.5 ? "sugar" : this.rollItem() }], p, TISSUE);
     this.notice(by, 20);
@@ -395,7 +419,7 @@ export class Match {
   execute(cell: number): void {
     const inside = this.fighters.filter((f) => f.life === "alive" && f.where === cell);
     const p = this.open(cell);
-    this.emit({ e: "burst", cell, by: null, level: 0 });
+    this.emit({ e: "burst", cell, by: null, count: 0 });
     for (const f of inside) this.strike(f, EXECUTE.dmg, null, "tcell", this.away(p, f), 12);
   }
 
@@ -426,15 +450,19 @@ export class Match {
       return;
     }
     const { x, y, z } = t.body;
+    const ambient = w === "fever" || w === "medicine";
+    // The fever hurts a little in every tick. It is told once a second, with what that second cost.
+    const tell = () => {
+      if (!ambient || this.tickNo % TICK_HZ === 0) this.emit({ e: "hit", by: by?.id ?? null, to: t.id, dmg: Math.max(1, Math.round(ambient ? amount * TICK_HZ : amount)), w, x, y, z });
+    };
     if (t.life === "spore") {
       t.sporeHealth -= amount;
-      this.emit({ e: "hit", by: by?.id ?? null, to: t.id, dmg: Math.round(amount), w, x, y, z });
+      tell();
       if (t.sporeHealth <= 0) this.finish(t);
       return;
     }
     if (t.life !== "alive") return;
     if (by?.mind) amount *= BOT_DAMAGE;
-    const ambient = w === "fever" || w === "medicine";
     if (!ambient && this.tickNo < t.safeUntil) return;
     if (t.engulfing && !ambient) {
       t.absorbed += amount;
@@ -450,7 +478,7 @@ export class Match {
       t.lastHit = { by: by.id, w, tick: this.tickNo };
       t.mind?.wasHit(this, by);
     }
-    if (!ambient || this.tickNo % TICK_HZ === 0) this.emit({ e: "hit", by: by?.id ?? null, to: t.id, dmg: Math.max(1, Math.round(ambient ? amount * TICK_HZ : amount)), w, x, y, z });
+    tell();
     if (t.health <= 0) this.fall(t, w);
   }
 
@@ -524,14 +552,16 @@ export class Match {
       if (f.life !== "alive" && f.life !== "spore") continue;
       const dps = feverDps(this.fever, this.world, f.body, this.tickNo);
       if (dps > 0) this.strike(f, dps * DT, null, "fever", null, 0);
-      if (f.life === "alive" && this.inMedicine(f)) this.strike(f, MEDICINE.dps * DT, null, "medicine", null, 0);
+      const wave = f.life === "alive" ? this.medicineOn(f) : -1;
+      if (wave >= 0) this.strike(f, (MEDICINE.dps + MEDICINE.more * wave) * DT, null, "medicine", null, 0);
     }
   }
-  inMedicine(f: Fighter): boolean {
-    if (f.where !== TUBE) return false;
+  /** The wave of medicine a fighter is in, or -1. */
+  private medicineOn(f: Fighter): number {
+    if (f.where !== TUBE) return -1;
     this.world.tube(f.body.x, f.body.y, f.body.z);
     const t = this.world.nearTube;
-    return t >= 0 && this.world.data.tubes[t].kind === "trunk" && inMedicine(this.medicine, this.tickNo, this.world.nearAlong, this.loop);
+    return t >= 0 && this.world.data.tubes[t].kind === "trunk" ? medicineAt(this.medicine, this.tickNo, this.world.nearAlong, this.loop) : -1;
   }
   get circle(): V3 & { r: number } {
     return circleAt(this.fever, this.tickNo);
@@ -566,6 +596,9 @@ export class Match {
     f.name = who.name;
     f.touch = who.touch;
     f.safeUntil = this.tickNo + BITE.safe * TICK_HZ;
+    // Whatever the bot was in the middle of is over.
+    f.lunge = null;
+    f.rayOn = null;
     this.giveBack(f);
     return f;
   }
@@ -593,6 +626,7 @@ export class Match {
       tick: this.tickNo,
       teams: new Set(alive.map((f) => f.team)).size,
       alive: alive.length,
+      eye: eyes.id,
       self: me && me.life !== "dead" ? this.self(me) : null,
       fighters: this.fighters.filter((f) => f.life !== "dead" && near(f.body)).map((f) => this.snap(f)),
       mates: this.fighters.filter((f) => f.team === team && f !== me && f.life !== "dead").map((f) => ({ id: f.id, life: f.life, x: f.body.x, y: f.body.y, z: f.body.z, health: f.health })),

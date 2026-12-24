@@ -32,14 +32,14 @@ export const COLOR = {
 
 export const FONT = "Rubik, system-ui, sans-serif";
 const MAX_MARKERS = 40;
-const FAINTEST: Record<Marker["kind"], number> = { foe: 0.85, mate: 0.95, immune: 0.85, item: 0.78, cell: 0.85, sick: 0.82, exit: 0.92, way: 0.98, spore: 0.95, ping: 0.92 };
+const FAINTEST: Record<Marker["kind"], number> = { foe: 0.85, mate: 0.95, immune: 0.85, item: 0.78, cell: 0.85, sick: 0.82, exit: 0.92, way: 0.98, spore: 0.95, ping: 0.92, you: 1 };
 /**
  * Where the game loop puts a germ's sign, in units above the germ, and half the germ's length (client/signs.ts and
  * client/camera.ts): together they say where on the screen the germ itself is.
  */
 const GERM_LIFT = 2.1;
 const GERM_HALF = 1.5;
-const CAMERA = { arm: 8, fovWide: 66, fovTall: 82 };
+const CAMERA = { arm: 11, fovWide: 66, fovTall: 82 };
 
 export interface Numbers {
   x: number;
@@ -99,6 +99,7 @@ function rankOf(m: Marker): number {
     case "cell": return 2;
     case "item": return 1;
     case "ping": return 3;
+    case "you": return 11;
   }
 }
 
@@ -137,7 +138,7 @@ export class MarkerLayer {
   }
 
   /** `next` is the fever's countdown, shown on the signs of a closing organ. `fleeing` makes the ways out stand out. */
-  draw(markers: readonly Marker[], o: { dt: number; next: number | null; fleeing: boolean; avoid: readonly Rect[]; numbers: readonly Numbers[]; blows: readonly Blow[] }): void {
+  draw(markers: readonly Marker[], o: { dt: number; next: number | null; fleeing: boolean; avoid: readonly Rect[]; body: { x: number; y: number; r: number } | null; numbers: readonly Numbers[]; blows: readonly Blow[] }): void {
     this.time += o.dt;
     this.clear();
     this.fit();
@@ -148,9 +149,15 @@ export class MarkerLayer {
     const placed: Placed[] = [];
     for (const m of markers) {
       // Off screen only the signs that ask for action are worth an arrow.
-      if (m.edge && (m.kind === "item" || m.kind === "cell" || m.kind === "sick" || (m.kind === "immune" && !m.onMe))) continue;
+      if (m.edge && (m.kind === "item" || m.kind === "sick" || (m.kind === "immune" && !m.onMe))) continue;
       if (m.kind === "mate" && m.life === "dead") continue;
-      const at = m.edge ? this.inset(m.x, m.y, o.avoid) : m;
+      // Signs with a word under them need more room than a bare one.
+      const room = m.kind === "cell" || m.kind === "sick" ? 30 : 12;
+      const under = !m.edge && o.avoid.some((r) => m.x > r.left - room && m.x < r.right + room && m.y > r.top - room && m.y < r.bottom + room);
+      // Behind a button nobody can read it. Things that matter step aside, the rest waits until it comes out.
+      if (under && (m.kind === "item" || m.kind === "cell" || m.kind === "sick")) continue;
+      const at = m.edge || under ? this.inset(m.x, m.y, o.avoid) : { x: m.x, y: m.y };
+      if (o.body && m.kind !== "foe" && m.kind !== "immune" && m.kind !== "you") this.offBody(at, o.body, m.kind === "way" || m.kind === "exit" ? 46 : 20);
       placed.push({
         m, x: at.x, y: at.y, rank: rankOf(m), named: true,
         k: clamp(1.1 - m.dist * 0.0035, 0.74, 1),
@@ -181,6 +188,15 @@ export class MarkerLayer {
     g.globalAlpha = 1;
     this.blows(o.blows);
     this.numbers(o.numbers);
+  }
+
+  /** Slides a sign off the player's own germ, the shortest way up or to a side. */
+  private offBody(at: { x: number; y: number }, body: { x: number; y: number; r: number }, half: number): void {
+    const [dx, dy] = [at.x - body.x, at.y - body.y];
+    const [w, h] = [body.r + half, body.r + 22];
+    if (Math.abs(dx) >= w || Math.abs(dy) >= h) return;
+    if (h + dy < w - Math.abs(dx)) at.y = body.y - h;
+    else at.x = body.x + (dx < 0 ? -w : w);
   }
 
   /** Pixels that one unit of the world takes at this distance from the player. */
@@ -219,6 +235,7 @@ export class MarkerLayer {
     const { m } = p;
     switch (m.kind) {
       case "foe": return this.foe(p, m);
+      case "you": return this.you(p);
       case "mate": return this.mate(p, m);
       case "immune": return this.immune(p, m);
       case "item": return this.item(p, m);
@@ -342,6 +359,14 @@ export class MarkerLayer {
       this.arrow(p, 17, COLOR.foe);
       return;
     }
+    if (m.walled) {
+      // Smelled rather than seen: no name to read, nothing to shoot at yet.
+      this.g.save();
+      this.g.globalAlpha *= 0.6;
+      this.wedge(p.x, p.y - 4, Math.PI / 2, 6 * p.k, COLOR.foe);
+      this.g.restore();
+      return;
+    }
     if (m.locked) {
       const unit = this.unit(m.dist);
       const r = clamp(GERM_HALF * unit, 16, 70);
@@ -361,9 +386,10 @@ export class MarkerLayer {
     }
     const top = p.y - 4;
     this.wedge(p.x, top, Math.PI / 2, 6.5 * p.k, COLOR.foe);
+    // In a crowd only the first keeps its bar and name, or they would pile up into a block nobody can read.
+    if (!p.named) return;
     const w = 46 * p.k;
     this.bar(p.x, top - 11, w, 6, m.health, COLOR.foe, 0);
-    if (!p.named) return;
     this.text(m.name, p.x, top - 23, Math.round(13 * Math.max(0.9, p.k)), COLOR.foeText);
     // Strain level: one square each, so a strong enemy is seen before the fight.
     for (let i = 0; i < m.level; i++) {
@@ -433,7 +459,7 @@ export class MarkerLayer {
     const y = p.y - Math.min(44, 1.7 * this.unit(m.dist));
     this.dot(p.x, y, r, "rgba(28,11,38,0.82)", COLOR.item, 2.5);
     this.icon(ITEM_ICON[m.item], p.x, y, r * 1.45, COLOR.item, 2.4, 0);
-    if (p.named && m.dist < 24) this.text(itemName(m.item), p.x, y - r - 10, 12, COLOR.item);
+    if (p.named && m.dist < 36) this.text(itemName(m.item), p.x, y - r - 10, 12, COLOR.item);
   }
 
   private cell(p: Placed): void {
@@ -450,9 +476,13 @@ export class MarkerLayer {
     if (p.named) this.text("Infect", p.x, p.y + r + 12, 13, COLOR.white, 800);
   }
 
+  private you(p: Placed): void {
+    this.wedge(p.x, p.y, Math.PI / 2, 7, COLOR.you);
+    this.text("You", p.x, p.y - 16, 15, COLOR.you, 800);
+  }
   private sick(p: Placed, m: Extract<Marker, { kind: "sick" }>): void {
     const g = this.g;
-    const r = 14 * p.k;
+    const r = 17 * p.k;
     const color = m.mine ? COLOR.you : COLOR.foe;
     this.dot(p.x, p.y, r, "rgba(28,11,38,0.6)", "rgba(255,255,255,0.35)", 4);
     g.strokeStyle = color;
@@ -464,13 +494,13 @@ export class MarkerLayer {
     g.lineCap = "round";
     // A germ inside, spiked so it reads as a germ and not as a clock.
     this.icon("M12 7a5 5 0 1 0 0 10a5 5 0 0 0 0-10zM12 7V3M12 17v4M7 12H3M17 12h4", p.x, p.y, r * 1.25, color, 2.4, 0);
-    if (p.named && m.dist < 30 && !m.mine) this.text("Enemy inside", p.x, p.y + r + 12, 12, COLOR.foeText);
+    if (p.named && !m.mine) this.text("Enemy inside", p.x, p.y + r + 12, 13, COLOR.foeText, 800);
   }
 
   private exit(p: Placed, m: Extract<Marker, { kind: "exit" }>, next: number | null, fleeing: boolean): void {
     const closing = m.closing && !m.closed;
     const name = ORGAN_TEXT[m.organ].name;
-    const label = m.closed ? `${name} closed` : closing && next !== null ? `${name} ${clock(next)}` : name;
+    const label = m.closed ? `${name} burns` : closing && next !== null ? `${name} ${clock(next)}` : name;
     this.plate(p, label, m.closed ? "closed" : closing ? "closing" : "open", fleeing && !m.closed);
   }
 

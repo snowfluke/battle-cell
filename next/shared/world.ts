@@ -137,6 +137,21 @@ export interface Contact {
   id: number;
 }
 
+/**
+ * Packed cells are neither balls nor boxes. Like the bubbles of a foam they take the shape of a cube with its corners cut off, a truncated
+ * octahedron, here with slightly rounded edges. 1 on its surface. The shaders draw the same shape (`packShape`).
+ */
+const PACK = 1.7;
+export function packNorm(x: number, y: number, z: number): number {
+  const s = (Math.abs(x) + Math.abs(y) + Math.abs(z)) / PACK;
+  const eighth = (v: number) => {
+    const v2 = v * v;
+    return v2 * v2 * v2 * v2;
+  };
+  return Math.sqrt(Math.sqrt(Math.sqrt(eighth(x) + eighth(y) + eighth(z) + eighth(s))));
+}
+
+
 export class World {
   private readonly seg: Float32Array;
   private readonly segTube: Int32Array;
@@ -280,13 +295,14 @@ export class World {
       const t = clamp((ax * bx + ay * by + az * bz) / bb, 0, 1);
       const r = s[o + 3] + (s[o + 7] - s[o + 3]) * t;
       const rho = len3(ax - bx * t, ay - by * t, az - bz * t) / r;
-      if (rho >= 1.05) continue;
+      // Where vessels meet, the space between them is part of neither, but there is a stream there too. Without it things would hang still.
+      if (rho >= 1.35) continue;
       const tube = this.data.tubes[this.segTube[list[n]]];
       // A side branch wins over the trunk it leaves, so steering into its mouth is enough to be taken along.
       // Where a vessel ends, its stream has arrived and the one that leads on takes over. Two streams that meet head-on would hold each other up.
-      const w = (1.06 - rho) ** 2 * (tube.kind === "trunk" ? 0.12 : 1) * (t === 1 ? 0.04 : 1);
+      const w = (1.36 - rho) ** 4 * (tube.kind === "trunk" ? 0.12 : 1) * (t === 1 ? 0.04 : 1);
       const back = tube.gate && shut?.[tube.organ] ? -1 : 1;
-      const v = (back * w * tube.speed * (1 - 0.7 * rho * rho)) / Math.sqrt(bb);
+      const v = (back * w * tube.speed * Math.max(0.3, 1 - 0.7 * rho * rho)) / Math.sqrt(bb);
       out.x += bx * v;
       out.y += by * v;
       out.z += bz * v;
@@ -317,20 +333,18 @@ export class World {
     const qx = (dx * c[o] + dy * c[o + 1] + dz * c[o + 2] - cx * rx) / (rx * share);
     const qy = (dx * c[o + 3] + dy * c[o + 4] + dz * c[o + 5] - cy * ry) / (ry * share);
     const qz = (dx * c[o + 6] + dy * c[o + 7] + dz * c[o + 8] - cz * rz) / (rz * share);
-    // Ellipsoid: |q| = 1. Box: |q|₄ = 1, a cube with very round edges.
+    // Ellipsoid: |q| = 1. Packed cell: `packNorm(q)` = 1.
     let f: number;
     let gx: number;
     let gy: number;
     let gz: number;
     if (box) {
-      const x2 = qx * qx;
-      const y2 = qy * qy;
-      const z2 = qz * qz;
-      f = Math.sqrt(Math.sqrt(x2 * x2 + y2 * y2 + z2 * z2));
-      const k = f > 1e-6 ? 1 / (f * f * f) : 0;
-      gx = (x2 * qx * k) / (rx * share);
-      gy = (y2 * qy * k) / (ry * share);
-      gz = (z2 * qz * k) / (rz * share);
+      f = packNorm(qx, qy, qz);
+      const k = f > 1e-6 ? 1 / f ** 7 : 0;
+      const corner = ((Math.abs(qx) + Math.abs(qy) + Math.abs(qz)) / PACK) ** 7 / PACK;
+      gx = ((qx ** 7 + Math.sign(qx) * corner) * k) / (rx * share);
+      gy = ((qy ** 7 + Math.sign(qy) * corner) * k) / (ry * share);
+      gz = ((qz ** 7 + Math.sign(qz) * corner) * k) / (rz * share);
     } else {
       f = len3(qx, qy, qz);
       const k = f > 1e-6 ? 1 / f : 0;
@@ -463,7 +477,28 @@ export class Space {
   }
 
   flow(p: V3, out: V3): V3 {
-    return this.world.flow(p.x, p.y, p.z, out, this.shut);
+    this.world.flow(p.x, p.y, p.z, out, this.shut);
+    let open = -1;
+    let count = 0;
+    this.shut.forEach((s, i) => {
+      if (s) return;
+      open = i;
+      count++;
+    });
+    if (count !== 1) return out;
+    // With a single organ left, all blood goes there. Nobody should burn for having missed the last exit.
+    const [x, y, z] = this.world.data.organs[open].mouth;
+    const d = len3(x - p.x, y - p.y, z - p.z);
+    if (d > 150 || this.world.organAt(p.x, p.y, p.z) >= 0) return out;
+    // In the branch its own stream leads on in. Pulling towards the opening there would hold things in it.
+    this.world.tube(p.x, p.y, p.z);
+    if (this.world.nearTube < 0 || this.world.data.tubes[this.world.nearTube].kind !== "trunk") return out;
+    const k = clamp((150 - d) / 90, 0, 1);
+    const v = 130 / d;
+    out.x += ((x - p.x) * v - out.x) * k;
+    out.y += ((y - p.y) * v - out.y) * k;
+    out.z += ((z - p.z) * v - out.z) * k;
+    return out;
   }
 
   /** Free distance around a point for something that is `where`. Negative in a wall. */
@@ -545,10 +580,14 @@ export class Space {
     return this.clearance(TISSUE, x, y, z) > r ? TISSUE : null;
   }
 
-  /** Whether a wall can be squeezed through, and how long that takes. Null for walls that hold. */
-  crossSeconds(c: Contact, at: V3): number | null {
+  /** Whether something that is `where` can squeeze through a wall, and how long it has to push. Null for walls that hold. */
+  crossSeconds(c: Contact, at: V3, where: Where): number | null {
     if (c.what === "edge" || c.what === "nucleus") return null;
-    if (c.what === "cell") return this.world.data.cells[c.id].enter ? 0.22 : null;
+    if (c.what === "cell") {
+      // Getting in is easy. Getting out takes a deliberate push, or whoever keeps swimming ahead would shoot out of the far side.
+      if (!this.world.data.cells[c.id].enter) return null;
+      return where === c.id ? 0.75 : 0.22;
+    }
     const t = this.world.data.tubes[c.id];
     if (!t || t.kind === "trunk" || t.kind === "artery") return null;
     const organ = this.world.organAt(at.x, at.y, at.z);

@@ -918,14 +918,14 @@ input[type="range"] {
   border-radius: 50%;
   box-shadow: 0 0 0 1.5px var(--ink), inset 0 0 0 1.5px var(--ink);
 }
-/* In reach: the ring becomes a diamond, so the change is seen without its colour. */
+/* In reach: the ring becomes a small diamond, so the change is seen without its colour. The frame round the target says the rest. */
 .locked #reticle {
-  width: 22px;
-  height: 22px;
-  margin: -11px;
-  border: 4px solid var(--foe);
-  border-radius: 3px;
-  box-shadow: 0 0 0 2px var(--white), 0 0 0 3.5px var(--ink);
+  width: 14px;
+  height: 14px;
+  margin: -7px;
+  border-width: 3px;
+  border-color: var(--foe);
+  border-radius: 2px;
   transform: rotate(45deg);
 }
 #progress {
@@ -986,6 +986,22 @@ input[type="range"] {
 .touch #look-hint {
   display: none;
 }
+#ride {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+#ride p {
+  max-width: min(520px, 92vw);
+  padding: 5px 14px;
+  border-radius: 8px;
+  background: rgba(28, 11, 38, 0.88);
+  font-size: 15px;
+  font-weight: 600;
+  text-align: center;
+  text-wrap: balance;
+}
 #needle {
   display: flex;
   align-items: center;
@@ -1041,10 +1057,8 @@ input[type="range"] {
   height: 13px;
   border: 1.5px solid rgba(255, 255, 255, 0.55);
   border-radius: 2px;
-}
-#pips i.on {
-  border-color: var(--you);
-  background: var(--you);
+  /* Fills from the bottom as cells add up to the next level. */
+  background: linear-gradient(to top, var(--you) calc(var(--full, 0) * 100%), transparent 0);
 }
 /* The immune system's three steps, with a line under them that fills as it takes notice. */
 #alert {
@@ -1258,10 +1272,10 @@ input[type="range"] {
 #watch-name:empty {
   display: none;
 }
-.watching :is(#reticle, #progress, #vitals, #actions, #stick, #needle) {
+.watching :is(#reticle, #progress, #vitals, #actions, #stick, #ride) {
   display: none !important;
 }
-.needle :is(#reticle, #actions, #progress, #vitals) {
+.needle :is(#reticle, #actions, #progress, #vitals, #stick) {
   display: none !important;
 }
 .watching #bottom {
@@ -1617,6 +1631,9 @@ input[type="range"] {
   #top:has(#warning:not([hidden]), #banner:not([hidden])) #say {
     display: none;
   }
+  .has-card #say {
+    display: none;
+  }
   .has-card #top {
     min-width: 0;
     max-width: none;
@@ -1640,7 +1657,7 @@ input[type="range"] {
   }
   #feed,
   #hud #card {
-    margin-top: 176px;
+    margin-top: 128px;
   }
   #feed li:nth-last-child(n + 2),
   .has-card #feed {

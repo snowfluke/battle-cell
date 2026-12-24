@@ -10,8 +10,9 @@ export const lungs: OrganLook = {
   cell: { a: "#2f6f80", b: "#0b1c30", density: 0.026, wall: ["#0f3a4c", "#5fb0b4"], nucleus: { cyto: "#a37ae0", deep: "#4a2a96", nuc: "#2c1470", org: "#d8c0ff", rim: 0.6, wobble: 0.14 }, mito: MITO },
   vessel: ["#86332f", "#ad574c"],
   wall: ["#6d8095", "#c2b8a1"],
-  // Air sacs are lined by very flat cells side by side.
+  // Air sacs are lined by very flat cells side by side, over a net of capillaries.
   paved: true,
+  net: "#a8483a",
   threads: {
     elastin: { color: "#a08f92", band: 1 },
     fibrin: { color: "#cac7b8", band: 0 },

@@ -2,6 +2,8 @@ import type { OrganId } from "./world.ts";
 
 export const TICK_HZ = 30;
 export const DT = 1 / TICK_HZ;
+/** One tick off a countdown. Without the threshold, rounding would leave a speck, and everything would come one tick late. */
+export const count = (left: number): number => (left - DT < 1e-6 ? 0 : left - DT);
 /** Ticks between snapshots: 15 a second. */
 export const SNAP_EVERY = 2;
 export const SLOTS = 24;
@@ -32,38 +34,39 @@ export interface GermDef {
   health: number;
   speed: number;
   attack: AttackDef;
-  trait: { name: string; cooldown: number };
+  /** `hostile`: it hurts others, so using it gives up the protection after landing. */
+  trait: { name: string; cooldown: number; hostile: boolean };
 }
 export const GERM: Record<Germ, GermDef> = {
   virus: {
     name: "Virus", health: 90, speed: 1.06,
     attack: { name: "Virions", kind: "shots", dmg: 7, every: 0.85, range: 36, count: 3, speed: 38, homing: 5 },
-    trait: { name: "Inject", cooldown: 8 },
+    trait: { name: "Inject", cooldown: 8, hostile: true },
   },
   bacterium: {
-    name: "Bacterium", health: 100, speed: 1.02,
+    name: "Bacterium", health: 108, speed: 1.03,
     attack: { name: "Toxin", kind: "shots", dmg: 7, every: 0.3, range: 40, count: 1, speed: 60, homing: 1.6 },
-    trait: { name: "Divide", cooldown: 16 },
+    trait: { name: "Divide", cooldown: 16, hostile: true },
   },
   fungus: {
-    name: "Fungus", health: 125, speed: 0.95,
-    attack: { name: "Spores", kind: "cloud", dmg: 13, every: 0.5, range: 14, arc: 0.6 },
-    trait: { name: "Sprout", cooldown: 12 },
+    name: "Fungus", health: 130, speed: 0.98,
+    attack: { name: "Spores", kind: "cloud", dmg: 14, every: 0.5, range: 15, arc: 0.65 },
+    trait: { name: "Sprout", cooldown: 11, hostile: true },
   },
   amoeba: {
-    name: "Amoeba", health: 125, speed: 0.96,
+    name: "Amoeba", health: 118, speed: 0.95,
     attack: { name: "Lash", kind: "lash", dmg: 21, every: 0.8, range: 13, pull: 9 },
-    trait: { name: "Engulf", cooldown: 13 },
+    trait: { name: "Engulf", cooldown: 13, hostile: false },
   },
   parasite: {
     name: "Malaria", health: 95, speed: 1.12,
     attack: { name: "Drill", kind: "lunge", dmg: 22, every: 0.95, range: 14, seconds: 0.2 },
-    trait: { name: "New Coat", cooldown: 13 },
+    trait: { name: "New Coat", cooldown: 13, hostile: false },
   },
   prion: {
     name: "Prion", health: 95, speed: 1,
-    attack: { name: "Misfold ray", kind: "beam", dmg: 13, every: 0.1, range: 24, top: 34, ramp: 2.6 },
-    trait: { name: "Convert", cooldown: 18 },
+    attack: { name: "Misfold ray", kind: "beam", dmg: 14, every: 0.1, range: 25, top: 37, ramp: 2.5 },
+    trait: { name: "Convert", cooldown: 18, hostile: true },
   },
 };
 /** Numbers behind the traits. The rules that use them are in server/traits.ts. */
@@ -91,6 +94,14 @@ export const ASSIST = { mouse: 0.4, touch: 0.62 } as const;
 export const INFECT_SECONDS = 3.6;
 export const INFECT_HEAL = 35;
 export const MAX_LEVEL = 5;
+/** Cells it takes to reach each strain level. The first one pays at once, the last takes most of a match. */
+export const CELLS_FOR = [0, 1, 2, 4, 6, 9] as const;
+/** Strain level as a number with a fraction: 2.5 is half way from 2 to 3. */
+export function strain(cells: number): number {
+  if (cells >= CELLS_FOR[MAX_LEVEL]) return MAX_LEVEL;
+  const level = CELLS_FOR.findIndex((_, i) => cells < CELLS_FOR[i + 1]);
+  return level + (cells - CELLS_FOR[level]) / (CELLS_FOR[level + 1] - CELLS_FOR[level]);
+}
 /** What each strain level adds. */
 export const LEVEL = { dmg: 0.07, health: 8 } as const;
 export const BURST_DMG = 14;
@@ -124,7 +135,7 @@ export const FEVER = {
   temps: [37, 38, 39, 40, 41, 41.6],
 } as const;
 /** Medicine runs through the large vessels, so nobody can sit out the match in the blood. */
-export const MEDICINE = { first: 40, every: 34, faster: 0.86, length: 260, speed: 330, dps: 16 } as const;
+export const MEDICINE = { first: 40, every: 34, faster: 0.86, length: 260, speed: 330, dps: 16, /** Added with every wave: the first ones are a warning, the last ones kill. */ more: 9 } as const;
 
 // ---------- The immune system ----------
 
@@ -157,7 +168,7 @@ export const ALERT_SENSE = 34;
 /** Below the first the immune system does not know you; above the second it hunts you. */
 export const ALERT_STEPS = { noticed: 25, hunted: 60 } as const;
 /** Killer T cells do not see germs in cells. They see sick cells, and kill those. Seconds it takes. */
-export const EXECUTE = { seconds: 3, dmg: 34 } as const;
+export const EXECUTE = { seconds: 2.4, dmg: 34 } as const;
 
 // ---------- Words ----------
 

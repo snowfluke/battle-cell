@@ -4,9 +4,13 @@ import { ORGANS } from "../shared/world.ts";
 import { Match } from "../server/match.ts";
 import { loadBody } from "../server/body-file.ts";
 
-/** Plays matches between bots without a network and prints how they went:  bun scripts/sim.ts 30 solo */
+/**
+ * Plays matches between bots without a network and prints how they went:  bun scripts/sim.ts 30 solo
+ * A third number picks other matches, so several runs side by side add up:  bun scripts/sim.ts 30 solo 1
+ */
 const count = Number(process.argv[2] ?? 20);
 const mode = (process.argv[3] ?? "solo") as Mode;
+const set = Number(process.argv[4] ?? 0);
 const { world, nav } = await loadBody();
 const deaths = new Map<DeathCause, number>();
 const wins = new Map<string, number>();
@@ -20,7 +24,7 @@ let ms = 0;
 let ticks = 0;
 let worst = 0;
 for (let n = 0; n < count; n++) {
-  const m = new Match(mode, [], 1000 + n * 77, world, nav);
+  const m = new Match(mode, [], 1000 + (n + set * 1000) * 77, world, nav);
   const seen = (e: GameEvent) => {
     if (e.e === "kill") {
       if (e.w === "fever") {

@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { canSee } from "../shared/aim.ts";
 import { organStatus } from "../shared/fever.ts";
 import { gap, type V3 } from "../shared/math.ts";
 import { FLAG, type FeverState, type MateSnap, type SickSnap } from "../shared/protocol.ts";
@@ -7,7 +8,7 @@ import { ORGANS, TISSUE, TUBE, type Space, type Where } from "../shared/world.ts
 import type { GermState, ImmuneState, ItemState, Marker } from "./state.ts";
 
 /** How far away each kind of sign still shows, in units. */
-const SHOW = { foe: 80, immune: 70, item: 46, cell: 75, sick: 95, exit: 620 } as const;
+const SHOW = { foe: 80, /** Germs smell each other this far, even out of view. */ smell: 62, immune: 70, item: 46, cell: 75, sick: 95, exit: 900 } as const;
 const MOST_ITEMS = 9;
 /** Distance of edge signs from the border of the screen, in CSS pixels. */
 const EDGE = { x: 34, top: 84, bottom: 104 };
@@ -29,6 +30,8 @@ export interface Seen {
   /** The vessel wall to swim to when this organ closes. */
   way: V3 | null;
   pings: { by: string; at: V3 }[];
+  /** Point out the player's own germ. */
+  tag: V3 | null;
   tick: number;
   fever: FeverState;
 }
@@ -53,7 +56,7 @@ export class Signs {
     const w = innerWidth;
     const h = innerHeight;
     const inside = !s.behind && s.x > 0 && s.x < w && s.y > 0 && s.y < h;
-    if (inside && (!stick || (s.x > EDGE.x && s.x < w - EDGE.x && s.y > EDGE.top * 0.6 && s.y < h - EDGE.bottom * 0.6))) return { x: s.x, y: s.y, dist, edge: false };
+    if (inside && (!stick || (s.x > EDGE.x && s.x < w - EDGE.x && s.y > EDGE.top * 0.8 && s.y < h - EDGE.bottom))) return { x: s.x, y: s.y, dist, edge: false };
     if (!stick) return null;
     let dx = s.x - w / 2;
     let dy = s.y - h / 2;
@@ -75,8 +78,11 @@ export class Signs {
     const trunk = s.where === TUBE && world.organAt(s.eye.x, s.eye.y, s.eye.z) < 0;
     const here = world.organAt(s.eye.x, s.eye.y, s.eye.z);
 
+    // The nearest few point the way even when they are out of view.
+    const smelled = new Set(s.germs.filter((g) => g.side === "foe" && g.life === "alive" && gap(g, s.eye) < SHOW.smell).sort((a, b) => gap(a, s.eye) - gap(b, s.eye)).slice(0, 3).map((g) => g.id));
     for (const g of s.germs) {
-      if (g.side === "me") continue;
+      // In the needle everybody sits together. Names there would only hide them.
+      if (g.side === "me" || g.life === "riding") continue;
       const d = gap(g, s.eye);
       if (g.life === "spore") {
         if (g.side !== "mate") continue;
@@ -84,11 +90,15 @@ export class Signs {
         if (p) out.push({ ...p, kind: "spore", name: g.name });
         continue;
       }
-      if (g.side === "mate" || g.where !== s.where || d > SHOW.foe) continue;
+      if (g.side === "mate" || d > SHOW.foe) continue;
       // A name over a germ that nobody can see would give away the coat.
       if (g.flags & FLAG.trait && g.germ === "parasite") continue;
-      const p = this.spot(camera, g, 2.1, d, false);
-      if (p) out.push({ ...p, kind: "foe", name: g.name, health: g.health / g.maxHealth, level: g.level, locked: g.id === s.locked.germ });
+      const near = smelled.has(g.id);
+      const p = this.spot(camera, g, 2.1, d, near);
+      if (!p) continue;
+      const locked = g.id === s.locked.germ;
+      const walled = !locked && (g.where !== s.where || (d > 9 && !canSee({ ...s.eye, where: s.where }, { x: g.x, y: g.y, z: g.z, where: g.where, r: 1 }, this.space)));
+      out.push({ ...p, kind: "foe", name: g.name, health: g.health / g.maxHealth, level: g.level, locked, walled });
     }
     for (const m of s.mates) {
       if (m.life === "spore" || m.life === "dead") continue;
@@ -99,8 +109,14 @@ export class Signs {
       if (p) out.push({ ...p, kind: "mate", name: s.nameOf(m.id), health: Math.min(1, m.health / 100), life: m.life, far: d > 150 });
     }
     for (const c of s.immune) {
-      if (c.kind === "twin" && c.side !== "foe") continue;
       const d = gap(c, s.eye);
+      if (c.kind === "twin") {
+        // A twin is a germ's, not the body's, so it gets a germ's sign.
+        if (c.side !== "foe" || c.where !== s.where || d > SHOW.immune) continue;
+        const p = this.spot(camera, c, 1.6, d, false);
+        if (p) out.push({ ...p, kind: "foe", name: "Twin", health: c.health, level: 0, locked: c.id === s.locked.immune, walled: false });
+        continue;
+      }
       const after = c.onMe && c.mood !== "calm";
       if ((c.where !== s.where && !after) || d > SHOW.immune) continue;
       const p = this.spot(camera, c, IMMUNE[c.kind].r * 1.05 + 0.8, d, after);
@@ -139,8 +155,10 @@ export class Signs {
       world.data.organs
         .map((o, i) => ({ i, at: { x: o.mouth[0], y: o.mouth[1], z: o.mouth[2] } }))
         .map((o) => ({ ...o, d: gap(o.at, s.eye), ahead: (o.at.x - s.eye.x) * f.x + (o.at.y - s.eye.y) * f.y + (o.at.z - s.eye.z) * f.z }))
-        .filter((o) => o.ahead > 0 && o.d < SHOW.exit)
-        .sort((a, b) => a.d - b.d)
+        .map((o) => ({ ...o, open: !["closing", "closed"].includes(organStatus(s.fever, o.i, s.tick)) }))
+        .filter((o) => o.ahead > 0 && o.d < (o.open ? SHOW.exit : 240))
+        // Somewhere worth going comes before somewhere that burns.
+        .sort((a, b) => Number(b.open) - Number(a.open) || a.d - b.d)
         .slice(0, 2)
         .forEach(({ i, at, d }) => {
           const p = this.spot(camera, at, 0, d, true);
@@ -151,6 +169,10 @@ export class Signs {
     if (s.way && s.where === TISSUE) {
       const p = this.spot(camera, s.way, 0, gap(s.way, s.eye), true);
       if (p) out.push({ ...p, kind: "way" });
+    }
+    if (s.tag) {
+      const p = this.spot(camera, s.tag, 2.3, 0, false);
+      if (p) out.push({ ...p, kind: "you" });
     }
     for (const g of s.pings) {
       const p = this.spot(camera, g.at, 0, gap(g.at, s.eye), true);

@@ -106,11 +106,11 @@ def clot():
     """An activated platelet throwing out its arms, caught in strands of fibrin."""
     m = Mesh()
     v, f = ico(2)
-    m.add([Vector((p.x * 0.62, p.y * 0.55, p.z * 0.36)) * (1 + 0.14 * math.sin(p.x * 7) * math.sin(p.y * 6)) for p in v], f, tuple(hexc("#c04a8c")))
+    m.add([Vector((p.x * 0.62, p.y * 0.55, p.z * 0.36)) * (1 + 0.14 * math.sin(p.x * 7) * math.sin(p.y * 6)) for p in v], f, tuple(hexc("#b39c80")))
     for i in range(7):
         a = i / 7 * TAU + 0.3
         d = Vector((math.cos(a), math.sin(a), 0.1 * math.sin(a * 3)))
-        add_tube(m, [d * 0.42, d * 0.8 + Vector((0, 0, 0.1)), d * (1.05 + 0.12 * (i % 2))], lambda t: 0.15 * (1 - t) + 0.035, "#d76aa4", 5)
+        add_tube(m, [d * 0.42, d * 0.8 + Vector((0, 0, 0.1)), d * (1.05 + 0.12 * (i % 2))], lambda t: 0.15 * (1 - t) + 0.035, "#e6d8c2", 5)
     rnd = random.Random(3)
     for a, b, lift in (((-1.1, -0.45), (1.05, 0.62), 0.42), ((-0.85, 0.8), (0.95, -0.7), 0.3), ((-0.25, -1.15), (0.2, 1.15), 0.24), ((-1.15, 0.2), (1.15, -0.05), 0.5)):
         mid = Vector(((a[0] + b[0]) / 2 + rnd.uniform(-0.2, 0.2), (a[1] + b[1]) / 2 + rnd.uniform(-0.2, 0.2), lift))

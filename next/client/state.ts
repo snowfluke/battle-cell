@@ -74,19 +74,24 @@ export type Burst =
 // ---------- HUD ----------
 
 export type Place =
-  | { in: "needle" }
+  /** `seconds` until it has reached the vein and lets everyone out. */
+  | { in: "needle"; seconds: number }
   | { in: "trunk"; name: string }
-  | { in: "blood"; organ: OrganId }
+  /** `thick`: the wall of an artery, which nobody gets through. */
+  | { in: "blood"; organ: OrganId; thick: boolean }
   | { in: "tissue"; organ: OrganId }
   | { in: "cell"; organ: OrganId; type: string };
 
 /** A sign in the world, already projected. x and y are CSS pixels; `edge` means it is out of view and x, y sit at the screen's border. */
 export type Marker = { x: number; y: number; dist: number; edge: boolean } & (
-  | { kind: "foe"; name: string; health: number; level: number; locked: boolean }
+  /** `walled`: it is there, but something is in between, so no attack reaches it. */
+  | { kind: "foe"; name: string; health: number; level: number; locked: boolean; walled: boolean }
   | { kind: "mate"; name: string; health: number; life: Life; far: boolean }
   | { kind: "immune"; name: string; mood: Mood; onMe: boolean; health: number; friendly: boolean }
   | { kind: "item"; item: ItemKind }
   | { kind: "cell" }
+  /** The player's own germ, named for the first moments. */
+  | { kind: "you" }
   | { kind: "sick"; progress: number; mine: boolean }
   | { kind: "exit"; organ: OrganId; closing: boolean; closed: boolean }
   /** The nearest vessel out of a closing organ. */
@@ -103,7 +108,8 @@ export interface HudState {
     health: number;
     maxHealth: number;
     membrane: number;
-    level: number;
+    /** Strain level with a fraction: 2.5 is half way from 2 to 3. */
+    strain: number;
     /** 0..100 */
     alert: number;
     /** Something immune is after this player right now. */
@@ -132,8 +138,10 @@ export interface HudState {
   burning: "fever" | "medicine" | null;
   organs: Record<OrganId, OrganStatus>;
   /** Everyone's place on the body map: 0..1 along the loop, or in an organ. */
-  map: { me: MapSpot | null; mates: { name: string; spot: MapSpot }[]; medicine: number[] };
+  map: { me: MapSpot | null; mates: { name: string; spot: MapSpot }[]; /** Spots the team has marked. */ pings: MapSpot[]; medicine: number[] };
   markers: Marker[];
+  /** The player's own germ on the screen, so no sign is put on top of it. */
+  body: { x: number; y: number; r: number } | null;
   /** One line of help, or null. */
   hint: string | null;
   spectating: string | null;

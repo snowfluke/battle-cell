@@ -43,9 +43,9 @@ export function medicineFront(leaves: number, tick: number, loop: number): numbe
   const s = ((tick - leaves) / TICK_HZ) * MEDICINE.speed;
   return s >= 0 && s - MEDICINE.length < loop ? s : null;
 }
-/** Whether something at `along` in the great vessels is in the medicine. */
-export function inMedicine(waves: readonly number[], tick: number, along: number, loop: number): boolean {
-  return waves.some((leaves) => {
+/** Which wave of medicine something at `along` in the great vessels is in, or -1. */
+export function medicineAt(waves: readonly number[], tick: number, along: number, loop: number): number {
+  return waves.findIndex((leaves) => {
     const front = medicineFront(leaves, tick, loop);
     return front !== null && along <= front && along > front - MEDICINE.length;
   });

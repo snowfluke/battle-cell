@@ -59,10 +59,11 @@ export const skin: Recipe = {
           const z = (k + (layer % 2) * 0.4) * step * 0.9 + b.range(-1.2, 1.2);
           if (Math.abs(x) > HALF[0] - 8 || Math.abs(z) > HALF[2] - 8) continue;
           const y = under(x, z) + 11.5 + layer * 18.5 - (layer === 2 ? 2 : 0);
-          if (y + flat > HALF[1] + 5) continue;
+          // They go on into the ceiling, as skin does: a gap above the last layer would be an attic to get lost in.
+          if (y - flat > HALF[1] - 1) continue;
           const p: P = [x, y, z];
           if (!clearOfNeedle(p, 11)) continue;
-          b.cell({ type: layer === 2 ? "flatcell" : "skincell", p, r: [10.4, flat, 9.6], q: quatTo([b.range(-0.12, 0.12), b.range(-0.1, 0.1), 1], b.range(-0.1, 0.1)), box: true });
+          b.cell({ type: layer === 2 ? "flatcell" : "skincell", p, r: [10.4, flat, 9.6], q: quatTo([b.range(-0.12, 0.12), b.range(-0.1, 0.1), 1], b.range(-0.1, 0.1)), box: true, enter: layer < 2 && y < HALF[1] - 4 });
         }
       }
     }
@@ -100,9 +101,11 @@ export const skin: Recipe = {
       const wave = b.range(2, 6);
       const l = b.range(50, 130);
       const thick = b.range(0.35, 1.5);
-      for (let s = 0; s <= 10; s++) {
-        const p = add(add(a, dir, (s / 10 - 0.5) * l), side1, Math.sin(s * 1.3 + i) * wave);
-        pts.push([p[0], p[1] + Math.cos(s * 1.1 + i) * wave * 0.4, p[2], s === 0 || s === 10 ? 0.02 : thick * Math.sin((Math.PI * s) / 10) ** 0.4]);
+      for (let s = 0; s <= 14; s++) {
+        const t = s / 14;
+        const p = add(add(a, dir, (t - 0.5) * l), side1, Math.sin(t * 9 + i) * wave);
+        // Thin out slowly towards both ends, or the last bit looks like a folded strip.
+        pts.push([p[0], p[1] + Math.cos(t * 8 + i) * wave * 0.4, p[2], 0.02 + thick * Math.sin(Math.PI * t) ** 0.65]);
       }
       if (pts.every((p) => Math.abs(p[0]) < HALF[0] && Math.abs(p[2]) < HALF[2] && p[1] > -HALF[1] && p[1] < under(p[0], p[2]) + 2)) {
         if (thick > 0.7) for (const s of rope(spline(pts, 3.4), 3, 18)) b.strands.push({ type: "collagen", pts: s });

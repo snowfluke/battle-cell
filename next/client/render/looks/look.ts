@@ -17,7 +17,9 @@ export interface OrganLook {
   wall: [string, string];
   /** The edge is a pavement of flat cells instead of felted fibres. */
   paved?: boolean;
-  threads: Record<string, { color: string; band: number }>;
+  /** Colour of the net of capillaries in that pavement, where there is one. */
+  net?: string;
+  threads: Record<string, { color: string; band: number; /** Colour of the signals that run along it, for nerves. */ pulse?: string }>;
   cells: Record<string, CellLook>;
 }
 
@@ -29,4 +31,4 @@ export const BLOOD: Record<"small" | "trunk", Air> = {
 export const LINING: [string, string] = ["#7d1f1c", "#d8674f"];
 
 /** Mitochondria look the same everywhere. */
-export const MITO: CellLook = { cyto: "#ff9a4a", deep: "#b3401c", nuc: "#7a2408", org: "#ffd9a0", rim: 0.6, wobble: 0.22, grain: 0.5 };
+export const MITO: CellLook = { cyto: "#cf8a5c", deep: "#87452c", nuc: "#5e2614", org: "#e3c39c", rim: 0.5, wobble: 0.22, grain: 0.5 };

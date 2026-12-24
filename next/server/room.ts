@@ -1,5 +1,5 @@
 import type { Input } from "../shared/body.ts";
-import { encodeSnapshot, type ClientMsg, type GameEvent, type JoinMsg, type RoomMsg, type ServerMsg } from "../shared/protocol.ts";
+import { encodeSnapshot, type ClientMsg, type GameEvent, type JoinMsg, type RoomMsg, type ServerMsg, type Standing } from "../shared/protocol.ts";
 import { MODES, SLOTS, SNAP_EVERY, TICK_HZ, type Germ, type Mode } from "../shared/rules.ts";
 import { gap, type V3 } from "../shared/math.ts";
 import type { World } from "../shared/world.ts";
@@ -25,20 +25,31 @@ interface Client {
   watch: number | null;
   /** Wants the opening to end. */
   skip: boolean;
+  /** Clock of the last spot it marked for its team. */
+  pingAt: number;
+  /** Clock at which the line was lost. */
+  leftAt: number;
 }
 
 const LOBBY_SECONDS = 14;
 const RESULT_SECONDS = 12;
 const EMPTY_SECONDS = 20;
+/** Someone who lost the line keeps their place this long, even when the room is full. */
+const AWAY_SECONDS = 20;
+/** A private room in which nobody starts a match closes after this. */
+const IDLE_MINUTES = 20;
 /** How long a dead player can keep watching bots before the rest is played out at once. */
 const WATCH_SECONDS = 5;
 const JOIN_MATCH_SECONDS = 75;
-const SKIP_BUDGET_MS = 6;
+const PING_SECONDS = 0.6;
+/** News of who is in the room goes out at most this often. */
+const ROOM_EVERY = 3;
 
 type Phase =
   | { name: "lobby"; endTick: number | null }
-  | { name: "match"; match: Match; nobodySince: number | null }
-  | { name: "results"; endTick: number }
+  /** `skipping`: only bots are left, and the rest is played at full speed. */
+  | { name: "match"; match: Match; nobodySince: number | null; skipping: boolean }
+  | { name: "results"; endTick: number; standings: Standing[] }
   | { name: "closed" };
 
 /** One link, one group of people, match after match. */
@@ -49,6 +60,10 @@ export class Room {
   private hostId = 0;
   private clock = 0;
   private emptySince = 0;
+  /** Clock at which the lobby opened. */
+  private gatheringSince = 0;
+  /** Someone came, went or changed, and the others do not know yet. */
+  private changed = false;
 
   constructor(
     readonly code: string,
@@ -66,12 +81,22 @@ export class Room {
   get size(): number {
     return this.people.length;
   }
+  get skipping(): boolean {
+    return this.phase.name === "match" && this.phase.skipping && this.size > 0;
+  }
 
   /** Whether quick play may send someone here. */
   accepts(mode: Mode): boolean {
-    if (this.isPrivate || this.mode !== mode || this.size >= SLOTS) return false;
+    if (this.isPrivate || this.mode !== mode || !this.hasPlace) return false;
     if (this.phase.name === "lobby") return true;
     return this.phase.name === "match" && this.phase.match.tickNo < this.phase.match.emptyTick + JOIN_MATCH_SECONDS * TICK_HZ && this.freeBots(this.phase.match) > 0;
+  }
+  /** Places are held for those who lost the line, but not for long once others want them. */
+  private get hasPlace(): boolean {
+    return this.clients.size < SLOTS || this.longGone !== undefined;
+  }
+  private get longGone(): Client | undefined {
+    return [...this.clients.values()].filter((c) => !c.socket && this.clock - c.leftAt > AWAY_SECONDS * TICK_HZ).sort((a, b) => a.leftAt - b.leftAt)[0];
   }
   private freeBots(match: Match): number {
     const kept = this.kept();
@@ -89,17 +114,22 @@ export class Room {
     const back = msg.key ? [...this.clients.values()].find((c) => c.key === msg.key) : undefined;
     if (back) {
       back.socket = socket;
-      if (this.phase.name === "match" && back.fighter && back.fighter.life !== "dead") this.phase.match.giveBack(back.fighter);
-      this.welcome(back);
+      this.keepHost(back);
+      if (this.phase.name === "match" && back.fighter && back.fighter.life !== "dead") {
+        this.phase.match.giveBack(back.fighter);
+        this.resume(back);
+      }
+      this.welcome(back, false);
       return back.id;
     }
-    if (this.size >= SLOTS) return null;
+    if (!this.hasPlace) return null;
+    if (this.clients.size >= SLOTS && this.longGone) this.clients.delete(this.longGone.id);
     const c: Client = {
-      id: this.nextId++, key: crypto.randomUUID(), name: this.freeName(msg.name), germ: msg.germ, tint: msg.tint, team: 0, touch: msg.touch, socket, fighter: null, watch: null, skip: false,
+      id: this.nextId++, key: crypto.randomUUID(), name: this.freeName(msg.name), germ: msg.germ, tint: msg.tint, team: 0, touch: msg.touch, socket, fighter: null, watch: null, skip: false, pingAt: -1e9, leftAt: 0,
     };
     c.team = this.freeTeam();
     this.clients.set(c.id, c);
-    if (!this.clients.get(this.hostId)?.socket) this.hostId = c.id;
+    this.keepHost(c);
     if (this.phase.name === "lobby" && !this.isPrivate) {
       const soonest = this.clock + (this.phase.endTick === null ? LOBBY_SECONDS : 6) * TICK_HZ;
       this.phase.endTick = Math.max(this.phase.endTick ?? 0, soonest);
@@ -109,15 +139,30 @@ export class Room {
       const friend = this.people.find((p) => p !== c && p.fighter?.inPlay);
       if (new Set(match.fighters.filter((f) => f.inPlay).map((f) => f.team)).size > 2) {
         c.fighter = match.takeOver(c, friend?.fighter?.team ?? null, this.kept());
+        if (c.fighter) this.resume(c);
       }
     }
-    this.welcome(c);
+    this.welcome(c, c.fighter !== null);
     return c.id;
   }
 
-  private welcome(c: Client): void {
-    this.sendRoom();
-    if (this.phase.name === "match") this.sendMatch(c, this.phase.match, c.fighter !== null && this.phase.match.tickNo > 0);
+  /** A room always has a host, or nobody could start the next match. */
+  private keepHost(c: Client): void {
+    if (!this.clients.get(this.hostId)?.socket) this.hostId = c.id;
+  }
+  /** Someone plays again, so the match goes on at its normal speed. The others missed what happened while it ran fast. */
+  private resume(by: Client): void {
+    if (this.phase.name !== "match" || !this.phase.skipping) return;
+    this.phase.skipping = false;
+    this.phase.nobodySince = null;
+    for (const p of this.people) if (p !== by) this.sendMatch(p, this.phase.match, false);
+  }
+  private welcome(c: Client, tookOver: boolean): void {
+    this.tellRoom(c);
+    this.changed = true;
+    if (this.phase.name === "match") this.sendMatch(c, this.phase.match, tookOver);
+    if (this.skipping) this.send(c, { t: "skipping" });
+    if (this.phase.name === "results") this.send(c, { t: "results", standings: this.phase.standings });
   }
 
   /** `socket` is the line that closed. A player who already came back on a new one stays. */
@@ -125,11 +170,17 @@ export class Room {
     const c = this.clients.get(id);
     if (!c || c.socket !== socket) return;
     c.socket = null;
+    c.leftAt = this.clock;
     if (this.phase.name === "match" && c.fighter && c.fighter.life !== "dead" && !c.fighter.mind) this.phase.match.leaveToBot(c.fighter);
     if (this.phase.name !== "match") this.clients.delete(id);
     if (this.hostId === id) this.hostId = this.people[0]?.id ?? 0;
     if (this.size === 0) this.emptySince = this.clock;
-    this.sendRoom();
+    this.countSkips();
+    this.changed = true;
+  }
+  /** The opening ends early once everyone who is there has seen enough. */
+  private countSkips(): void {
+    if (this.phase.name === "match" && this.size > 0 && this.people.every((p) => p.skip || !p.fighter)) this.phase.match.skipIntro();
   }
 
   private freeName(name: string): string {
@@ -144,7 +195,7 @@ export class Room {
   private freeTeam(): number {
     const size = MODES[this.mode];
     const counts = new Array<number>(SLOTS / size).fill(0);
-    for (const c of this.people) counts[c.team]++;
+    for (const c of this.clients.values()) counts[c.team]++;
     const started = counts.findIndex((n) => n > 0 && n < size);
     const team = started >= 0 ? started : counts.indexOf(0);
     if (team < 0) throw new Error("No free team in a room that is not full");
@@ -161,9 +212,9 @@ export class Room {
       case "team": {
         const size = MODES[this.mode];
         if (this.phase.name !== "lobby" || msg.team >= SLOTS / size) return;
-        if (this.people.filter((p) => p.team === msg.team).length >= size) return;
+        if (c.team === msg.team || this.people.filter((p) => p.team === msg.team).length >= size) return;
         c.team = msg.team;
-        this.sendRoom();
+        this.changed = true;
         return;
       }
       case "start":
@@ -171,30 +222,31 @@ export class Room {
         return;
       case "skip":
         c.skip = true;
-        if (this.phase.name === "match" && this.people.every((p) => p.skip || !p.fighter)) this.phase.match.skipIntro();
+        this.countSkips();
         return;
       case "setup":
-        if (this.phase.name !== "lobby" || id !== this.hostId || !this.isPrivate) return;
-        if (msg.mode !== this.mode) {
-          this.mode = msg.mode;
-          const everyone = this.people;
-          everyone.forEach((p, i) => {
-            p.team = Math.floor(i / MODES[this.mode]);
-          });
-        }
-        this.sendRoom();
+        if (this.phase.name !== "lobby" || id !== this.hostId || !this.isPrivate || msg.mode === this.mode) return;
+        this.mode = msg.mode;
+        this.people.forEach((p, i) => {
+          p.team = Math.floor(i / MODES[this.mode]);
+        });
+        this.changed = true;
         return;
       case "germ":
-        if (this.phase.name !== "lobby") return;
+        if (this.phase.name !== "lobby" || (c.germ === msg.germ && c.tint === msg.tint)) return;
         c.germ = msg.germ;
         c.tint = msg.tint;
-        this.sendRoom();
+        this.changed = true;
         return;
-      case "watch":
-        if (this.phase.name === "match" && msg.id < SLOTS) c.watch = msg.id;
+      case "watch": {
+        if (this.phase.name !== "match") return;
+        const all = this.watchable(c, this.phase.match);
+        if (all.length > 0) c.watch = all[(all.findIndex((f) => f.id === c.watch) + 1) % all.length].id;
         return;
+      }
       case "ping":
-        if (this.phase.name !== "match" || !c.fighter) return;
+        if (this.phase.name !== "match" || !c.fighter || this.clock - c.pingAt < PING_SECONDS * TICK_HZ) return;
+        c.pingAt = this.clock;
         for (const p of this.people) {
           if (p.fighter?.team === c.fighter.team) this.send(p, { t: "ev", list: [{ e: "ping", by: c.fighter.id, x: msg.x, y: msg.y, z: msg.z }] });
         }
@@ -213,11 +265,18 @@ export class Room {
     this.clock++;
     if (this.phase.name === "closed") return;
     if (this.size === 0) {
+      // With nobody there the match stands still. It costs nothing, and whoever only lost the signal missed nothing.
       if (this.clock - this.emptySince > EMPTY_SECONDS * TICK_HZ) this.phase = { name: "closed" };
-      if (this.phase.name !== "match") return;
+      return;
     }
+    if (this.changed && this.clock % ROOM_EVERY === 0) this.sendRoom();
     switch (this.phase.name) {
       case "lobby":
+        if (this.clock - this.gatheringSince > IDLE_MINUTES * 60 * TICK_HZ) {
+          this.broadcast({ t: "error", text: "The room closed because nobody started a match. Open a new one when everyone is there." });
+          this.phase = { name: "closed" };
+          return;
+        }
         if (this.phase.endTick !== null && this.clock >= this.phase.endTick) this.startMatch();
         return;
       case "match":
@@ -239,30 +298,42 @@ export class Room {
       c.watch = null;
       c.skip = false;
     });
-    this.phase = { name: "match", match, nobodySince: null };
+    this.phase = { name: "match", match, nobodySince: null, skipping: false };
     this.sendRoom();
     for (const c of people) this.sendMatch(c, match, false);
   }
 
   private runMatch(phase: Extract<Phase, { name: "match" }>): void {
     const { match } = phase;
+    if (phase.skipping) return;
     match.tick();
-    const playing = this.people.some((c) => c.fighter && c.fighter.life !== "dead");
-    if (playing) phase.nobodySince = null;
-    else phase.nobodySince ??= this.clock;
-    if (phase.nobodySince !== null && this.clock - phase.nobodySince > WATCH_SECONDS * TICK_HZ && !match.over) {
-      if (this.clock - phase.nobodySince === WATCH_SECONDS * TICK_HZ + 1) this.broadcast({ t: "skipping" });
-      const until = performance.now() + SKIP_BUDGET_MS;
-      while (!match.over && performance.now() < until) match.tick();
-      match.drain();
-      if (!match.over) return;
-    }
     if (match.tickNo % SNAP_EVERY === 0 || match.over) this.sendState(match);
     if (match.over) {
-      this.broadcast({ t: "results", standings: match.standings() });
-      this.phase = { name: "results", endTick: this.clock + RESULT_SECONDS * TICK_HZ };
-      this.sendRoom();
+      this.finish(match);
+      return;
     }
+    if (this.people.some((c) => c.fighter && c.fighter.life !== "dead")) phase.nobodySince = null;
+    else phase.nobodySince ??= this.clock;
+    if (phase.nobodySince === null || this.clock - phase.nobodySince <= WATCH_SECONDS * TICK_HZ) return;
+    phase.skipping = true;
+    this.broadcast({ t: "skipping" });
+  }
+  /** Plays on for this long at full speed. The lobby hands out the time, so that many such rooms do not slow down the others. */
+  fastForward(ms: number): void {
+    if (this.phase.name !== "match") return;
+    const { match } = this.phase;
+    const until = performance.now() + ms;
+    while (!match.over && performance.now() < until) match.tick();
+    match.drain();
+    if (!match.over) return;
+    this.sendState(match);
+    this.finish(match);
+  }
+  private finish(match: Match): void {
+    const standings = match.standings();
+    this.phase = { name: "results", endTick: this.clock + RESULT_SECONDS * TICK_HZ, standings };
+    this.broadcast({ t: "results", standings });
+    this.sendRoom();
   }
 
   private openLobby(): void {
@@ -271,6 +342,7 @@ export class Room {
       if (!c.socket) this.clients.delete(c.id);
     }
     this.phase = { name: "lobby", endTick: this.isPrivate ? null : this.clock + LOBBY_SECONDS * TICK_HZ };
+    this.gatheringSince = this.clock;
     this.sendRoom();
   }
 
@@ -284,17 +356,18 @@ export class Room {
     for (const c of this.people) c.socket?.sendText(text);
   }
   private sendRoom(): void {
+    this.changed = false;
+    for (const c of this.people) this.tellRoom(c);
+  }
+  private tellRoom(c: Client): void {
     const { phase } = this;
     if (phase.name === "closed") return;
     const endTick = phase.name === "match" ? null : phase.endTick;
-    const players = this.people.map(({ id, name, germ, tint, team }) => ({ id, name, germ, tint, team }));
-    for (const c of this.people) {
-      const msg: RoomMsg = {
-        t: "room", code: this.code, key: c.key, you: c.id, host: this.hostId, private: this.isPrivate, mode: this.mode,
-        phase: phase.name, endsIn: endTick === null ? null : Math.max(0, (endTick - this.clock) / TICK_HZ), players,
-      };
-      this.send(c, msg);
-    }
+    const msg: RoomMsg = {
+      t: "room", code: this.code, key: c.key, you: c.id, host: this.hostId, private: this.isPrivate, mode: this.mode, phase: phase.name,
+      endsIn: endTick === null ? null : Math.max(0, (endTick - this.clock) / TICK_HZ), players: this.people.map(({ id, name, germ, tint, team }) => ({ id, name, germ, tint, team })),
+    };
+    this.send(c, msg);
   }
   private sendMatch(c: Client, match: Match, tookOver: boolean): void {
     this.send(c, {
@@ -311,14 +384,18 @@ export class Room {
       c.socket?.sendBytes(encodeSnapshot(match.view(c.fighter, eyes), eyes.body));
     }
   }
-  /** Whoever this client looks through: its own germ, the one it picked, a teammate, or anyone still in play. */
+  /** Whoever this client looks through: its own germ, the one it picked, whoever got it, or anyone still in play. */
   private eyes(c: Client, match: Match): Fighter {
     if (c.fighter && c.fighter.life !== "dead") return c.fighter;
-    const picked = c.watch === null ? undefined : match.fighters[c.watch];
-    if (picked && picked.life !== "dead") return picked;
-    const next = match.fighters.find((f) => f.life !== "dead" && f.team === c.fighter?.team) ?? match.fighters.find((f) => f.id === c.fighter?.lastHit?.by && f.inPlay) ?? match.fighters.find((f) => f.inPlay && !f.mind) ?? match.fighters.find((f) => f.inPlay);
-    if (next) c.watch = next.id;
-    return next ?? match.fighters[0];
+    const all = this.watchable(c, match);
+    const eyes = all.find((f) => f.id === c.watch) ?? all.find((f) => f.id === c.fighter?.lastHit?.by) ?? all.find((f) => !f.mind) ?? all[0] ?? match.fighters[0];
+    c.watch = eyes.id;
+    return eyes;
+  }
+  /** While a teammate is left it is only teammates, so that nobody can spy for them. */
+  private watchable(c: Client, match: Match): Fighter[] {
+    const mates = match.fighters.filter((f) => f.life !== "dead" && f.team === c.fighter?.team);
+    return mates.length > 0 ? mates : match.fighters.filter((f) => f.inPlay);
   }
 }
 

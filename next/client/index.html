@@ -12,8 +12,8 @@
     <meta property="og:title" content="Battle Cell" />
     <meta property="og:description" content="24 diseases, one body. Join the match." />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="icon" href="/icon.png" />
-    <link rel="apple-touch-icon" href="/icon.png" />
+    <link rel="icon" href="/icon-small.png" />
+    <link rel="apple-touch-icon" href="/icon-small.png" />
     <link rel="stylesheet" href="./style.css" />
   </head>
   <body>
@@ -54,7 +54,10 @@
       <div id="bottom">
         <p id="look-hint" hidden>Click the picture to aim with the mouse.</p>
         <p id="hint" role="status" hidden></p>
-        <button id="needle" type="button" hidden>Leave the needle <kbd>Space</kbd></button>
+        <div id="ride" hidden>
+          <button id="needle" type="button">Leave the needle <kbd>Space</kbd></button>
+          <p id="ride-text"></p>
+        </div>
         <div id="dock">
           <div id="vitals">
             <div id="gauges">

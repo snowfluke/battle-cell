@@ -44,14 +44,14 @@ export interface ImmuneCell extends V3 {
   stuckT: number;
 }
 const START: Record<OrganId, Partial<Record<ImmuneKind, number>>> = {
-  skin: { neutrophil: 2, macrophage: 2 },
-  brain: { macrophage: 4 },
-  liver: { neutrophil: 2, macrophage: 4 },
-  spleen: { neutrophil: 5, macrophage: 4 },
-  lungs: { neutrophil: 2, macrophage: 4 },
+  skin: { neutrophil: 4, macrophage: 3 },
+  brain: { neutrophil: 1, macrophage: 5 },
+  liver: { neutrophil: 3, macrophage: 5 },
+  spleen: { neutrophil: 7, macrophage: 5 },
+  lungs: { neutrophil: 3, macrophage: 5 },
 };
 /** Most the body sends to one organ. */
-const CROWD = 11;
+const CROWD = 13;
 const SQUEEZE_SECONDS = 0.8;
 /** Noise in an organ that calls for one more neutrophil. */
 const CALL = 40;
@@ -209,10 +209,23 @@ export class Immune {
     this.move(c);
   }
 
+  /** A killer T cell is putting this tissue cell down. */
+  condemned(cell: number): boolean {
+    return this.cells.some((c) => c.patient === cell && c.windup > 0);
+  }
+  /** A tissue cell has burst: what was in it is now in the space around it. */
+  release(cell: number): void {
+    for (const c of this.cells) {
+      if (c.where === cell) c.where = TISSUE;
+      if (c.exit?.where === cell) c.exit.where = TISSUE;
+    }
+  }
+
   /** Whether a germ gives itself away to this cell. */
   private notices(c: ImmuneCell, f: Fighter): boolean {
     const { match } = this;
-    if (f.life !== "alive" || f.cloaked || f.where >= 0 || match.tickNo < f.safeUntil) return false;
+    // Germs in tissue cells are out of sight, except for a twin in the same one.
+    if (f.life !== "alive" || f.cloaked || (f.where >= 0 && f.where !== c.where) || match.tickNo < f.safeUntil) return false;
     if (match.quiet && !c.angry && c.team === null) return false;
     const d = gap(c, f.body) - c.rule.r;
     if (d > c.rule.sense + (ALERT_SENSE * f.alert) / 100) return false;
@@ -265,10 +278,11 @@ export class Immune {
       else c.path = [];
     } else if (c.path.length === 0 && c.organ >= 0) {
       const list = c.where === TUBE ? match.nav.vessels[c.organ] : match.nav.tissue[c.organ];
-      for (let i = 0; i < 6 && c.path.length === 0; i++) {
-        const goal = match.nav.random(list, match.rng);
-        if (gap(goal, c) < 70) this.route(c, goal, goal.where);
-      }
+      // White cells drift towards trouble long before they find it: of a few places to go, take the one nearest to a germ.
+      const near = Array.from({ length: 14 }, () => match.nav.random(list, match.rng)).filter((s) => gap(s, c) < 80);
+      const trouble = (s: V3) => Math.min(...match.fighters.map((f) => (f.life === "alive" && !f.cloaked ? gap(f.body, s) : 1e9)));
+      const goal = near.sort((a, b) => trouble(a) - trouble(b))[0];
+      if (goal) this.route(c, goal, goal.where);
     }
   }
 
@@ -302,6 +316,13 @@ export class Immune {
 
   private route(c: ImmuneCell, goal: V3, where: Where): void {
     const { nav } = this.match;
+    if (c.where >= 0 && where !== c.where) {
+      // A twin born in a tissue cell squeezes out after its owner.
+      const spot = nav.spots[nav.nearest(c, TISSUE)];
+      c.exit = { x: spot.x, y: spot.y, z: spot.z, where: TISSUE };
+      c.squeezeT = SQUEEZE_SECONDS;
+      return;
+    }
     if (where === c.where && gap(c, goal) < 60 && this.match.space.reach(c.where, c, goal, c.rule.core * 0.8) > 0.97) {
       c.path = [];
       c.trace = { x: goal.x, y: goal.y, z: goal.z };
@@ -439,7 +460,8 @@ export class Immune {
   snaps(): (ImmuneSnap & { organ: number })[] {
     return this.cells.map((c) => ({
       id: c.id, kind: c.kind, team: c.team, x: c.x, y: c.y, z: c.z, where: c.where, yaw: c.yaw, health: c.health / c.rule.health, mood: c.mood,
-      target: c.target && "germ" in c.target ? c.target.id : 255, organ: c.organ,
+      // One that puts a tissue cell down is after whoever is in it.
+      target: c.patient !== null && c.windup > 0 ? (this.match.sick.get(c.patient)?.by.id ?? 255) : c.target && "germ" in c.target ? c.target.id : 255, organ: c.organ,
     }));
   }
 }

@@ -47,7 +47,7 @@ test("random swimmers never end up in a wall, and see every kind of place", () =
   }
   console.log(`deepest pinch ${worst.toFixed(2)}, ticks spent`, seen);
   expect(Math.min(seen.tube, seen.tissue, seen.cell)).toBeGreaterThan(2000);
-  expect(seen.crossings).toBeGreaterThan(150);
+  expect(seen.crossings).toBeGreaterThan(80);
 });
 
 test("the blood carries whatever drifts into an organ back out of it", () => {

@@ -1,5 +1,5 @@
 import { beforeAll, expect, test } from "bun:test";
-import { BTN, newBody, type Input } from "../shared/body.ts";
+import { BTN, newBody, stepBody, type Input } from "../shared/body.ts";
 import { circleAt, organStatus } from "../shared/fever.ts";
 import { WEAPONS } from "../shared/items.ts";
 import { gap, yawOf, pitchOf, type V3 } from "../shared/math.ts";
@@ -108,6 +108,42 @@ test("stepping out of a cell for a moment does not start the infection over", ()
   expect(m.sick.get(cell)?.progress ?? 0).toBeGreaterThan(before * 0.75);
 });
 
+test("two enemies in one cell: the first one gets it, the other gets hurt", () => {
+  const m = quiet(["virus", "fungus"]);
+  const [first, second] = m.fighters;
+  const cell = world.data.cells.findIndex((c) => c.enter && c.organ === 0 && c.type !== "fatcell");
+  for (const f of [first, second]) {
+    put(f, nav.spots[nav.cellSpot.get(cell) as number]);
+    f.body.where = cell;
+  }
+  second.body.x += 1;
+  const t = run(m, 8, () => {
+    m.receive(first, still());
+    m.receive(second, still());
+  }, () => m.space.burst[cell] === 1);
+  expect(t).toBeCloseTo(INFECT_SECONDS, 0);
+  expect(first.infected).toBe(1);
+  expect(second.infected).toBe(0);
+  expect(second.health).toBeLessThan(second.maxHealth);
+});
+
+test("with one organ left, the blood takes everybody there", () => {
+  const m = quiet(["virus"]);
+  const [me] = m.fighters;
+  for (let last = 0; last < 5; last++) {
+    m.space.shut.fill(1);
+    m.space.shut[last] = 0;
+    for (const id of [nav.trunk[10], nav.trunk[60], nav.trunk[110]]) {
+      const s = nav.spots[id];
+      put(me, s);
+      me.body.where = TUBE;
+      let t = 0;
+      while (world.organAt(me.body.x, me.body.y, me.body.z) !== last && t++ < 60 * TICK_HZ) stepBody(me.body, still(), m.space, { speed: 1, rooted: false });
+      expect(t / TICK_HZ).toBeLessThan(40);
+    }
+  }
+});
+
 test("a cell shelters from every immune cell but the killer T cell", () => {
   const m = quiet(["virus", "virus"]);
   const [me, other] = m.fighters;
@@ -137,6 +173,178 @@ function make(m: Match, kind: "neutrophil" | "tcell", p: V3) {
   Object.assign(c, { ...p, where: TISSUE });
   return c;
 }
+
+test("whoever just drifts never hangs still in a vessel", () => {
+  const m = quiet(["virus"]);
+  const organ = (b: V3) => world.organAt(b.x, b.y, b.z);
+  for (const [i, id] of ORGANS.entries()) {
+    const list = nav.vessels[i];
+    for (let k = 0; k < 24; k++) {
+      const s = nav.spots[list[Math.floor((k * list.length) / 24)]];
+      const b = newBody(s.x, s.y, s.z, TUBE);
+      let t = 0;
+      while (organ(b) === i && t++ < 60 * TICK_HZ) stepBody(b, still(), m.space, { speed: 1, rooted: false });
+      expect(t / TICK_HZ, `${id}, spot ${k}`).toBeLessThan(60);
+    }
+  }
+});
+
+test("a twin born in a cell gets out, with its owner or when the cell bursts", () => {
+  for (const burst of [false, true]) {
+    const m = quiet(["bacterium", "virus"]);
+    m.tickNo = m.emptyTick;
+    const [me, other] = m.fighters;
+    put(other, nav.spots[nav.tissue[1][0]]);
+    const cell = world.data.cells.findIndex((c, i) => c.enter && c.organ === 0 && c.type !== "fatcell" && nav.cellSpot.has(i));
+    put(me, nav.spots[nav.cellSpot.get(cell) as number]);
+    me.body.where = cell;
+    m.receive(me, still({ buttons: BTN.trait }));
+    m.tick();
+    const [twin] = m.immune.cells;
+    expect(twin.where).toBe(cell);
+    if (!burst) put(me, nav.spots[nav.nearest(me.body, TISSUE)]);
+    run(m, burst ? INFECT_SECONDS + 0.5 : 3, () => m.receive(me, still()), () => false);
+    expect(twin.where).toBe(TISSUE);
+  }
+});
+
+test("what lies in a cell that bursts is announced where it is now", () => {
+  const m = quiet(["virus", "virus", "virus"]);
+  const [me, other, third] = m.fighters;
+  put(third, nav.spots[nav.tissue[1][0]]);
+  const cell = world.data.cells.findIndex((c, i) => c.enter && c.organ === 0 && c.type !== "fatcell" && nav.cellSpot.has(i));
+  const spot = nav.spots[nav.cellSpot.get(cell) as number];
+  for (const f of [me, other]) {
+    put(f, spot);
+    f.body.where = cell;
+  }
+  me.body.x += 4;
+  m.strike(other, 999, me, "attack", null, 0);
+  const inside = [...m.items.values()].map((i) => i.id);
+  expect(inside.length).toBeGreaterThan(0);
+  m.drain();
+  run(m, 5, () => m.receive(me, still()), () => m.space.burst[cell] === 1);
+  const told = m.drain().flatMap((e) => (e.e === "items" ? e.list : []));
+  for (const id of inside) if (m.items.has(id)) expect(told.find((i) => i.id === id)?.where).toBe(TISSUE);
+});
+
+test("attacks come as often as the rules say", () => {
+  const m = quiet(["bacterium", "amoeba"]);
+  const [me, foe] = m.fighters;
+  const [a, b] = pair(m, 12);
+  put(me, a);
+  put(foe, b);
+  foe.health = 1e6;
+  const before = me.attacks;
+  run(m, 6, () => m.receive(me, still({ ...look(me.body, foe.body), buttons: BTN.attack })), () => false);
+  expect((me.attacks - before) & 255).toBe(Math.round(6 / GERM.bacterium.attack.every));
+});
+
+test("a spore in the stream goes along with it, so a teammate who drifts there too can wake it", () => {
+  const m = quiet(["virus", "virus", "virus"], "duo", [0, 0, 1]);
+  const [me, mate, third] = m.fighters;
+  put(third, nav.spots[nav.tissue[1][0]]);
+  const s = nav.spots[nav.trunk[20]];
+  for (const f of [me, mate]) {
+    put(f, s);
+    f.body.where = TUBE;
+  }
+  me.body.x += 1.5;
+  m.strike(mate, 999, null, "burst", null, 0);
+  expect(mate.life).toBe("spore");
+  const from = { ...mate.body };
+  const t = run(m, 6, () => m.receive(me, still({ ...look(me.body, mate.body), mz: gap(me.body, mate.body) > 2 ? 1 : 0 })), () => mate.life === "alive");
+  expect(t).not.toBeNull();
+  expect(gap(from, mate.body)).toBeGreaterThan(60);
+});
+
+test("using a trait gives up the protection, and a coat hides from the aim help", () => {
+  const m = quiet(["fungus", "virus"]);
+  const [me, foe] = m.fighters;
+  const [a, b] = pair(m, 9);
+  put(me, a);
+  put(foe, b);
+  me.safeUntil = m.tickNo + 200;
+  m.receive(me, still());
+  m.tick();
+  expect(me.safeUntil).toBeGreaterThan(m.tickNo);
+  m.receive(me, still({ buttons: BTN.trait }));
+  m.tick();
+  expect(me.safeUntil).toBeLessThanOrEqual(m.tickNo);
+
+  const n = quiet(["virus", "parasite"]);
+  const [hunter, coated] = n.fighters;
+  put(hunter, a);
+  put(coated, b);
+  n.receive(coated, still({ buttons: BTN.trait }));
+  n.tick();
+  expect(coated.cloaked).toBe(true);
+  // A little off to the side: with the aim help the virions would find it.
+  const { yaw, pitch } = look(hunter.body, coated.body);
+  run(n, 1.5, () => n.receive(hunter, still({ yaw: yaw + 0.55, pitch, buttons: BTN.attack })), () => false);
+  expect(coated.health).toBe(coated.maxHealth);
+
+  // It is hard to see, not untouchable: whoever aims right at it hits, with every kind of attack.
+  for (const germ of ["amoeba", "prion", "fungus"] as const) {
+    const o = quiet([germ, "parasite"]);
+    const [me2, foe2] = o.fighters;
+    put(me2, a);
+    put(foe2, b);
+    o.receive(foe2, still({ buttons: BTN.trait }));
+    run(o, 1, () => o.receive(me2, still({ ...look(me2.body, foe2.body), buttons: BTN.attack })), () => false);
+    expect(foe2.health, germ).toBeLessThan(foe2.maxHealth);
+  }
+});
+
+test("a trait that only protects does not give up the protection after landing", () => {
+  const m = quiet(["parasite", "virus"]);
+  const [me, foe] = m.fighters;
+  const [a, b] = pair(m, 9);
+  put(me, a);
+  put(foe, b);
+  me.safeUntil = m.tickNo + 100;
+  m.receive(me, still({ buttons: BTN.trait }));
+  m.tick();
+  expect(me.cloaked).toBe(true);
+  m.strike(me, 30, foe, "attack", null, 0);
+  expect(me.health).toBe(me.maxHealth);
+});
+
+test("what is held cannot lunge away", () => {
+  const m = quiet(["parasite", "fungus"]);
+  const [me, foe] = m.fighters;
+  const [a, b] = pair(m, 9);
+  put(me, a);
+  put(foe, b);
+  m.hold(me, 2);
+  const from = { ...me.body };
+  run(m, 1.5, () => m.receive(me, still({ ...look(foe.body, me.body), buttons: BTN.attack })), () => false);
+  expect(gap(from, me.body)).toBeLessThan(0.5);
+});
+
+test("under a killer T cell the infection stops, and there is time to get out", () => {
+  const m = quiet(["virus", "virus"]);
+  m.tickNo = m.emptyTick;
+  const [me, other] = m.fighters;
+  put(other, nav.spots[nav.tissue[1][0]]);
+  const cell = world.data.cells.findIndex((c, i) => c.enter && c.organ === 0 && c.type !== "fatcell" && nav.cellSpot.has(i));
+  put(me, nav.spots[nav.cellSpot.get(cell) as number]);
+  me.body.where = cell;
+  run(m, 1, () => m.receive(me, still()), () => false);
+  const [x, y, z] = world.data.cells[cell].p;
+  const at = nav.spots[nav.nearest({ x, y, z }, TISSUE)];
+  const killer = make(m, "tcell", at);
+  expect(run(m, 12, () => m.receive(me, still()), () => killer.windup > 0)).not.toBeNull();
+  const before = m.sick.get(cell)?.progress ?? 0;
+  expect(m.view(me, me).immune[0].target).toBe(me.id);
+  run(m, 1.5, () => m.receive(me, still()), () => false);
+  expect(m.sick.get(cell)?.progress).toBeCloseTo(before, 1);
+  expect(m.space.burst[cell]).toBe(0);
+  run(m, 1.5, () => m.receive(me, still()), () => false);
+  expect(m.space.burst[cell]).toBe(1);
+  expect(me.infected).toBe(0);
+  expect(me.health).toBeLessThan(me.maxHealth);
+});
 
 test("nobody immune hunts during the quiet start", () => {
   const m = quiet(["virus", "virus"]);
@@ -285,7 +493,7 @@ test("only well-formed messages get through", () => {
   expect(parseClientMsg('{"t":"join","name":"x","germ":"virus","tint":1,"code":null,"mode":"solo","touch":true}')?.t).toBe("join");
   expect(parseClientMsg('{"t":"join","name":"x","germ":"dragon","tint":1,"code":null,"mode":"solo"}')).toBeNull();
   expect(parseClientMsg('{"t":"join","germ":"virus","mode":"__proto__"}')).toBeNull();
-  expect(parseClientMsg('{"t":"watch","id":99}')).toBeNull();
+  expect(parseClientMsg('{"t":"join","name":"x","germ":"virus","tint":1,"code":"ABC","mode":"solo"}')).toBeNull();
   expect(parseClientMsg('{"t":"ping","x":1,"y":null,"z":2}')).toBeNull();
   expect(parseClientMsg("[]")).toBeNull();
   expect(parseClientMsg("{")).toBeNull();

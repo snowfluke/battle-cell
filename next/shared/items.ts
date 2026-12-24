@@ -22,7 +22,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
   antibody: { name: "Antibody", does: "Flies out and comes back, cutting both ways.", kind: "boomerang", dmg: 24, every: 0.75, range: 36, charges: 14, worth: 2, speed: 46, radius: 1.6 },
   acid: { name: "Stomach acid", does: "Bursts and leaves a burning cloud.", kind: "blob", dmg: 27, every: 1, range: 40, charges: 8, worth: 3, speed: 36, radius: 6.5, cloud: { seconds: 3, dps: 9 } },
   phages: { name: "Phage swarm", does: "Five hunters that find their own way.", kind: "swarm", dmg: 9, every: 1.3, range: 46, charges: 7, worth: 4, count: 5, speed: 26, homing: 7 },
-  clot: { name: "Clot bomb", does: "Holds everyone it catches.", kind: "net", dmg: 14, every: 1.3, range: 34, charges: 5, worth: 2, speed: 38, radius: 7, hold: 1.5 },
+  clot: { name: "Clot bomb", does: "Holds everyone it catches.", kind: "net", dmg: 24, every: 1.2, range: 34, charges: 6, worth: 2, speed: 38, radius: 7, hold: 1.5 },
   nerve: { name: "Nerve shock", does: "Jumps from one target to the next.", kind: "arc", dmg: 25, every: 1, range: 24, charges: 8, worth: 4, jumps: 3, reach: 15, jumpDmg: 14 },
 };
 

@@ -11,7 +11,10 @@ Neutrophil 9, macrophage 16, killer T cell 6.6. The needle is 28 across.
 
 What is *not* to scale, and is said so in the game: the large vessels and the heart (really 25,000 and 100,000 units; here a fast ride
 through a tunnel), blood speed (about 30 times slower than life), and germs that are much smaller or larger than 3 um
-(`GERM_TEXT.size` tells each one's real size).
+(`GERM_TEXT.size` tells each one's real size). Items are molecules and phages, drawn a thousand times too large.
+
+Packed cells (skin, liver) have the shape packed cells have, a truncated octahedron with rounded edges: `packNorm` in `shared/world.ts`
+for the walls, `packShape` in `client/render/shaders.ts` for the picture.
 
 ## Three kinds of place
 
@@ -38,29 +41,37 @@ loop. Organs are built by `assets-src/world/<organ>.ts` and dressed by `client/r
 
 1. **The bite, 15 s.** One continuous zoom: a person (1.75 m), the inner forearm, the mosquito (6 mm), its needle (0.035 mm), the skin
    from inside. Can be skipped; the countdown goes on.
-2. **The needle, 11 s.** It goes down through epidermis and dermis with all germs in it. Leave it when you like (any swim key, attack,
-   or a tap). It ends in a vein, and who is still in it goes into the blood. Nobody can be hurt for 4 s after leaving.
-3. **Spread.** Ride the blood to other organs. Openings pass by on the loop with a sign on them; swim into one to get off.
-4. **Fever.** Organs close in pairs, with 32 s of warning: five are open, then three, then one. Staying burns. A closed organ's vessels
+2. **The needle, 11 s.** It goes down through epidermis and dermis with all germs in it. Leave it when you like, with the button or
+   Space; swimming does not count, or whoever tries the keys would fall out by accident. It ends in a vein, and who is still in it goes
+   into the blood. Nobody can be hurt for 4 s after leaving. Attacking, or a trait that hurts someone, ends that protection.
+3. **Spread.** Ride the blood to other organs. Openings pass by on the loop with a lit ring and a sign; swim into one to get off.
+4. **Fever.** Organs close in pairs, with 32 s of warning: five are open, then three, then one. Players are told that they "burn", which
+   says what happens to those who stay. A closed organ's vessels
    clamp shut, so the blood carries nobody into the fire.
+   With one organ left, all blood goes there. Waves of medicine run through the great vessels, each stronger than the last.
 5. **Last organ.** Its fever closes in on one spot. Last team alive wins. About four minutes in all.
 
 **Infecting.** Be inside a cell for 3.6 s. No button. It bursts: health, one strain level (up to five: more damage, more health), two
-items. A ring on the cell shows everyone outside that somebody is busy in it.
+items. A ring on the cell shows everyone outside that somebody is busy in it. With two sides in one cell the first one gets it, and the
+others are blown out with it. The strain levels take 1, 2, 4, 6 and 9 cells.
 
 **Items.** Touch to take. A better weapon replaces a worse one; weapons have a few charges and then your own attack is back. Sugar heals,
 membrane is armour.
 
 **Fighting.** Hold attack. The target nearest the crosshair is marked and shots go for it (`shared/aim.ts`). Out of a fight for 5 s,
-wounds close. The marker only lights when the attack will reach.
+wounds close. The marker only lights when the attack will reach. A germ in its coat gets no such help: it has
+to be hit straight on.
 
 **The quiet start.** Until 20 s after the needle is empty no bot attacks a person and no immune cell hunts anyone.
 
 **Immune system.** Attacking and infecting make you noticed (0-100). Noticed germs are searched for, hunted ones are chased through
-vessel walls. Nothing immune can get into a cell, but killer T cells spot sick cells and kill them with you inside. They come with the
-first organ that closes. The immune system is gentle until then. The spleen is its home: most guards, best loot.
+vessel walls. Nothing immune can get into a cell, but killer T cells spot sick cells and kill them with you inside. That takes them
+2.4 s, in which the infection stands still and you are told to get out, which takes about one. They come with the first organ that closes. The immune system is gentle until then. The spleen is its home: most guards, best loot.
 
-**Dying in a team** leaves a spore. A teammate next to it for 2.4 s wakes you.
+**Dying in a team** leaves a spore. A teammate next to it for 2.4 s wakes you. In a vessel it drifts with the blood, as the teammate does.
+
+**Watching.** The dead watch a teammate while one is left, otherwise anyone; a tap goes on to the next. When only bots are left the match is
+played out at full speed.
 
 ## Telling things apart
 
@@ -69,13 +80,13 @@ colour, shape and marker; markers are drawn on top of everything at a fixed size
 
 | Category | In the world | Marker |
 |---|---|---|
-| You | your germ, brightly lit, always in the middle | none |
+| You | your germ, brightly lit, always in the middle | "You" for the first moments; signs keep off it |
 | Enemy germ | hot magenta rim light, glowing eyes | name and magenta health bar |
 | Teammate | cool blue rim light | name and blue bar; an arrow when far away |
 | Immune cell | big, white, violet nucleus, no eyes | shield: grey calm, yellow searching, red hunting you |
 | Item | same-size golden bubble with the thing in it | gold ring with a flat icon |
 | Cell to infect | a pale rim on the nearest one | white ring "Infect" on the nearest one |
-| Sick cell | glows lime | ring that fills |
+| Sick cell | glows lime for your team, magenta for an enemy | ring that fills, "Enemy inside" |
 | Way out of the blood | a ring of light in the opening | sign with the organ's name |
 
 Colours: you and healthy choices `#c4f22a` lime; enemies `#ff2e93` magenta (red would drown in blood); teammates `#39b6ff`; items `#ffc21a`; immune white with
@@ -88,9 +99,10 @@ Never more than one line of instruction on screen. No text that only decorates.
 
 ## Controls
 
-Swim where you look. Desktop: WASD and mouse, left button attack, right button or E trait, Shift dash, Space and C up and down, M map.
-Phone: left thumb swims, right thumb looks, three buttons (attack, trait, dash); dragging from the attack button also looks. When you
-drift in a vessel and do not look around, the view turns with the stream.
+Swim where you look. Desktop: WASD and mouse, left button attack, right button or E trait, Shift dash, Space and C up and down, M map, Z
+marks a spot for the team. Phone: left thumb swims, right thumb looks, three buttons (attack, trait, dash); dragging from the attack button
+also looks; tapping an organ on the body map marks it for the team. In a vessel the view turns with the stream, but whoever has aimed at a
+wall or an opening and swims there keeps that aim.
 
 ## Life of a germ
 
@@ -110,6 +122,9 @@ Anything else is a bug and throws (`server/fighter.ts`).
 - `shared/` runs on both sides: the body and its walls (`world.ts`), swimming (`body.ts`), aiming, rules, items, protocol.
 - `server/` is authoritative: 30 ticks a second, 15 snapshots a second, each client only gets what is within 170 units.
 - `client/` predicts its own germ with the same `stepBody`, draws others a few ticks in the past.
+- A room nobody is connected to stands still and closes after 20 s. Matches with only bots left share one small time budget per tick
+  (`server/lobby.ts`). `MAX_MATCHES` limits how many run at once.
+- The page shows the menu first and then fetches in the order things are needed: skin, film, great vessels, the other organs, sounds.
 - `assets-src/world/bake.ts` writes `public/world`; Blender scripts in `assets-src/blender` write `public/models`; `assets-src/audio`
   writes `public/audio`.
 - `bun scripts/fly.ts` swims through the body without a server and takes pictures.

@@ -8,7 +8,6 @@ export const liver: OrganLook = {
   vessel: ["#4e2016", "#8c4a32"],
   wall: ["#32200f", "#6e5030"],
   threads: {
-    canaliculus: { color: "#4a4c1e", band: 0 },
     reticulin: { color: "#714630", band: 0 },
     collagen: { color: "#97795a", band: 1 },
   },

@@ -33,7 +33,6 @@ export class MenuScene {
     this.at.set(t.pts[i], t.pts[i + 1], t.pts[i + 2]);
     this.dir.set(t.pts[i + 4] - t.pts[i], t.pts[i + 5] - t.pts[i + 1], t.pts[i + 6] - t.pts[i + 2]).normalize();
     this.right.crossVectors(this.dir, this.up).normalize();
-    void world.load("skin");
   }
 
   setGuests(list: Guest[]): void {

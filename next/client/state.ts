@@ -1,0 +1,140 @@
+import type { ItemKind, WeaponId } from "../shared/items.ts";
+import type { V3 } from "../shared/math.ts";
+import type { Life, Mood, ShotKind } from "../shared/protocol.ts";
+import type { Germ, ImmuneKind, Mode } from "../shared/rules.ts";
+import type { OrganId, Where } from "../shared/world.ts";
+
+/** What the game loop hands to everything that draws, once per frame. Positions are already smoothed. */
+
+/** Whose side something is on, seen from this player. */
+export type Side = "me" | "mate" | "foe";
+
+export interface GermState extends V3 {
+  id: number;
+  germ: Germ;
+  /** 0..5: which of the germ's colour variants. */
+  tint: number;
+  name: string;
+  side: Side;
+  life: Life;
+  where: Where;
+  yaw: number;
+  pitch: number;
+  /** Units per second through the fluid around it. */
+  speed: number;
+  health: number;
+  maxHealth: number;
+  membrane: number;
+  level: number;
+  weapon: WeaponId | null;
+  /** FLAG bits from shared/protocol.ts. */
+  flags: number;
+  /** Goes up by one per attack. */
+  attacks: number;
+  /** Where a prion's ray ends while it fires, else null. */
+  ray: V3 | null;
+}
+export interface ImmuneState extends V3 {
+  id: number;
+  kind: ImmuneKind;
+  /** "foe" for the body and enemy twins. */
+  side: Side;
+  where: Where;
+  yaw: number;
+  /** Units per second. */
+  speed: number;
+  /** 0..1 */
+  health: number;
+  mood: Mood;
+  /** It is after this player. */
+  onMe: boolean;
+}
+export interface ItemState extends V3 {
+  id: number;
+  kind: ItemKind;
+  where: Where;
+}
+export interface ShotState extends V3 {
+  id: number;
+  kind: ShotKind;
+  side: Side;
+  /** Direction of flight, length 1. */
+  dir: V3;
+  where: Where;
+}
+
+/** Short-lived effects at a point. */
+export type Burst =
+  | { kind: "hit" | "crit" | "heal" | "take" | "death" | "revive" | "cross" | "squish"; at: V3; side: Side }
+  | { kind: "lysis"; at: V3; size: number }
+  | { kind: "acid" | "clot" | "sprout" | "engulf"; at: V3; radius: number }
+  | { kind: "cloud"; at: V3; dir: V3; range: number; arc: number; side: Side }
+  | { kind: "lash" | "arc"; pts: V3[]; side: Side };
+
+// ---------- HUD ----------
+
+export type Place =
+  | { in: "needle" }
+  | { in: "trunk"; name: string }
+  | { in: "blood"; organ: OrganId }
+  | { in: "tissue"; organ: OrganId }
+  | { in: "cell"; organ: OrganId; type: string };
+
+/** A sign in the world, already projected. x and y are CSS pixels; `edge` means it is out of view and x, y sit at the screen's border. */
+export type Marker = { x: number; y: number; dist: number; edge: boolean } & (
+  | { kind: "foe"; name: string; health: number; level: number; locked: boolean }
+  | { kind: "mate"; name: string; health: number; life: Life; far: boolean }
+  | { kind: "immune"; name: string; mood: Mood; onMe: boolean; health: number; friendly: boolean }
+  | { kind: "item"; item: ItemKind }
+  | { kind: "cell" }
+  | { kind: "sick"; progress: number; mine: boolean }
+  | { kind: "exit"; organ: OrganId; closing: boolean; closed: boolean }
+  | { kind: "spore"; name: string }
+  | { kind: "ping"; name: string }
+);
+
+export type OrganStatus = "open" | "closing" | "closed" | "last";
+export interface HudState {
+  /** Null while watching. */
+  self: {
+    germ: Germ;
+    health: number;
+    maxHealth: number;
+    membrane: number;
+    level: number;
+    /** 0..100 */
+    alert: number;
+    /** Something immune is after this player right now. */
+    hunted: boolean;
+    /** Seconds left, 0 when ready. */
+    traitIn: number;
+    dashIn: number;
+    weapon: { id: WeaponId; charges: number } | null;
+    /** 0..1 while infecting or reviving, else 0. */
+    progress: number;
+    progressText: string;
+    safe: boolean;
+  } | null;
+  place: Place;
+  /** Nearest target under the crosshair. */
+  locked: boolean;
+  alive: number;
+  teams: number;
+  kills: number;
+  mode: Mode;
+  /** Degrees Celsius. */
+  temperature: number;
+  /** The next thing the fever does. */
+  next: { text: string; seconds: number; urgent: boolean } | null;
+  /** Standing in a closed organ, outside the last circle, or in medicine. */
+  burning: "fever" | "medicine" | null;
+  organs: Record<OrganId, OrganStatus>;
+  /** Everyone's place on the body map: 0..1 along the loop, or in an organ. */
+  map: { me: MapSpot | null; mates: { name: string; spot: MapSpot }[]; medicine: number[] };
+  markers: Marker[];
+  /** One line of help, or null. */
+  hint: string | null;
+  spectating: string | null;
+}
+/** `loop` is 0..1 along the large vessels, starting at the heart. `u` and `v` (-1..1) are the place inside the organ. */
+export type MapSpot = { organ: OrganId; u: number; v: number } | { organ: null; loop: number };

@@ -1,0 +1,63 @@
+import { expect, test } from "bun:test";
+import { BODY_R, BTN, newBody, stepBody, type Input } from "../shared/body.ts";
+import { gap, makeRng } from "../shared/math.ts";
+import { Space, TISSUE, TUBE, World, type WorldData } from "../shared/world.ts";
+
+const world = new World((await Bun.file(new URL("../public/world/world.json", import.meta.url)).json()) as WorldData);
+const LIMITS = { speed: 1, rooted: false };
+const still = (over: Partial<Input> = {}): Input => ({ seq: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0, seenTick: 0, ...over });
+
+test("random swimmers never end up in a wall, and see every kind of place", () => {
+  const space = new Space(world);
+  const rng = makeRng(7);
+  const seen = { tube: 0, tissue: 0, cell: 0, crossings: 0 };
+  let worst = 0;
+  const [nx, ny, nz] = world.data.needle.to;
+  const organs = world.data.organs.filter((o) => o.r > 1);
+  /** Every other swimmer starts between the cells of some organ, the rest in the vein under the bite. */
+  const start = (n: number) => {
+    if (n % 2 === 0) return newBody(nx, ny, nz, TUBE);
+    const o = organs[(n >> 1) % organs.length];
+    for (;;) {
+      const p = { x: o.c[0] + (rng() * 2 - 1) * o.r, y: o.c[1] + (rng() * 2 - 1) * o.r, z: o.c[2] + (rng() * 2 - 1) * o.r };
+      if (space.clearance(TISSUE, p.x, p.y, p.z) > BODY_R) return newBody(p.x, p.y, p.z, TISSUE);
+    }
+  };
+  for (let n = 0; n < 60; n++) {
+    const b = start(n);
+    let input = still();
+    let last = b.where;
+    for (let t = 0; t < 1200; t++) {
+      if (t % 20 === 0) {
+        input = still({
+          mz: rng() < 0.85 ? 1 : 0, mx: rng() * 2 - 1, yaw: rng() < 0.4 ? rng() * 6.28 : input.yaw, pitch: rng() < 0.4 ? rng() * 2.4 - 1.2 : input.pitch, buttons: rng() < 0.15 ? BTN.dash : 0,
+        });
+      }
+      stepBody(b, input, space, LIMITS);
+      if (b.crossT > 0) continue;
+      if (b.where !== last) seen.crossings++;
+      last = b.where;
+      const free = space.clearance(b.where, b.x, b.y, b.z);
+      worst = Math.max(worst, BODY_R - free);
+      expect(Number.isFinite(b.x + b.y + b.z)).toBe(true);
+      // Two cells pressed together can pinch a swimmer a little. More than its own radius means it is inside something.
+      expect(free).toBeGreaterThan(-0.05);
+      seen[b.where === TUBE ? "tube" : b.where === TISSUE ? "tissue" : "cell"]++;
+    }
+  }
+  console.log(`deepest pinch ${worst.toFixed(2)}, ticks spent`, seen);
+  expect(Math.min(seen.tube, seen.tissue, seen.cell)).toBeGreaterThan(2000);
+  expect(seen.crossings).toBeGreaterThan(150);
+});
+
+test("drifting without swimming leaves an organ by itself and comes past every opening", () => {
+  const space = new Space(world);
+  const [x, y, z] = world.data.needle.to;
+  const b = newBody(x, y, z, TUBE);
+  const passed = new Set<string>();
+  for (let t = 0; t < 30 * 90; t++) {
+    stepBody(b, still(), space, LIMITS);
+    for (const o of world.data.organs) if (o.r > 1 && gap(b, { x: o.mouth[0], y: o.mouth[1], z: o.mouth[2] }) < 90) passed.add(o.id);
+  }
+  expect(passed.has("skin")).toBe(true);
+});

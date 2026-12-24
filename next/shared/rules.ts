@@ -1,0 +1,182 @@
+import type { OrganId } from "./world.ts";
+
+export const TICK_HZ = 30;
+export const DT = 1 / TICK_HZ;
+/** Ticks between snapshots: 15 a second. */
+export const SNAP_EVERY = 2;
+export const SLOTS = 24;
+
+export const MODES = { solo: 1, duo: 2, squad: 4 } as const;
+export type Mode = keyof typeof MODES;
+
+export const GERMS = ["virus", "bacterium", "fungus", "amoeba", "parasite", "prion"] as const;
+export type Germ = (typeof GERMS)[number];
+
+/** What the attack button does. Every germ can hurt from the first second, without finding anything first. */
+export type AttackDef = {
+  name: string;
+  dmg: number;
+  /** Seconds between attacks. */
+  every: number;
+  range: number;
+} & (
+  | { kind: "shots"; count: number; speed: number; /** How sharply a shot turns after its target, radians a second. */ homing: number }
+  | { kind: "cloud"; /** Half angle in radians. */ arc: number }
+  | { kind: "lash"; pull: number }
+  | { kind: "lunge"; seconds: number }
+  /** Hurts more the longer it stays on one target: `dmg` a second at first, `top` after `ramp` seconds. */
+  | { kind: "beam"; top: number; ramp: number }
+);
+export interface GermDef {
+  name: string;
+  health: number;
+  speed: number;
+  attack: AttackDef;
+  trait: { name: string; cooldown: number };
+}
+export const GERM: Record<Germ, GermDef> = {
+  virus: {
+    name: "Virus", health: 90, speed: 1.06,
+    attack: { name: "Virions", kind: "shots", dmg: 7, every: 0.85, range: 36, count: 3, speed: 38, homing: 5 },
+    trait: { name: "Inject", cooldown: 8 },
+  },
+  bacterium: {
+    name: "Bacterium", health: 100, speed: 1.02,
+    attack: { name: "Toxin", kind: "shots", dmg: 7, every: 0.3, range: 40, count: 1, speed: 60, homing: 1.6 },
+    trait: { name: "Divide", cooldown: 16 },
+  },
+  fungus: {
+    name: "Fungus", health: 125, speed: 0.95,
+    attack: { name: "Spores", kind: "cloud", dmg: 13, every: 0.5, range: 14, arc: 0.6 },
+    trait: { name: "Sprout", cooldown: 12 },
+  },
+  amoeba: {
+    name: "Amoeba", health: 125, speed: 0.96,
+    attack: { name: "Lash", kind: "lash", dmg: 21, every: 0.8, range: 13, pull: 9 },
+    trait: { name: "Engulf", cooldown: 13 },
+  },
+  parasite: {
+    name: "Malaria", health: 95, speed: 1.12,
+    attack: { name: "Drill", kind: "lunge", dmg: 22, every: 0.95, range: 14, seconds: 0.2 },
+    trait: { name: "New Coat", cooldown: 13 },
+  },
+  prion: {
+    name: "Prion", health: 95, speed: 1,
+    attack: { name: "Misfold ray", kind: "beam", dmg: 13, every: 0.1, range: 24, top: 34, ramp: 2.6 },
+    trait: { name: "Convert", cooldown: 18 },
+  },
+};
+/** Numbers behind the traits. The rules that use them are in server/traits.ts. */
+export const TRAIT = {
+  /** Lunges at a target and drinks its health. */
+  inject: { seconds: 0.4, reach: 22, dmg: 24 },
+  /** A twin fights beside you. */
+  divide: { seconds: 15, health: 45 },
+  /** Threads hold and hurt everyone near. */
+  sprout: { radius: 11, dmg: 16, hold: 1.3 },
+  /** Soaks up damage, then heals from it. */
+  engulf: { seconds: 2, heals: 0.5, radius: 7, shove: 26 },
+  /** Nearly invisible, and the immune system forgets you. */
+  coat: { seconds: 4.5, speed: 1.2 },
+  /** Turns the nearest immune cell to your side. */
+  convert: { seconds: 18, reach: 34 },
+} as const;
+
+/** How far off the crosshair a target may be and still be picked, in radians. Thumbs get more help than a mouse. */
+export const ASSIST = { mouse: 0.28, touch: 0.62 } as const;
+
+// ---------- Growing stronger ----------
+
+/** Seconds inside a cell until it bursts. Being inside is all it takes. */
+export const INFECT_SECONDS = 3.6;
+export const INFECT_HEAL = 35;
+export const MAX_LEVEL = 5;
+/** What each strain level adds. */
+export const LEVEL = { dmg: 0.07, health: 8 } as const;
+export const BURST_DMG = 14;
+export const BURST_RADIUS = 7;
+
+/** Out of danger for this long, wounds close by themselves. */
+export const REGEN_AFTER = 5;
+export const REGEN_PER_SEC = 7;
+export const MAX_MEMBRANE = 60;
+
+export const REVIVE_SECONDS = 2.4;
+export const REVIVE_REACH = 4;
+export const SPORE_SECONDS = 40;
+export const SPORE_HEALTH = 50;
+export const REVIVED_HEALTH = 50;
+
+// ---------- The match ----------
+
+/** The opening: seconds from the person to the skin, then seconds the needle takes from the skin to the vein. */
+export const BITE = { intro: 15, descend: 11, /** Nobody can be hurt this long after leaving the needle. */ safe: 4 } as const;
+
+/** Organs close one after another; the last one shrinks to nothing. Seconds after the needle is empty. */
+export const FEVER = {
+  /** When each of the first four organs starts to burn. The warning comes `warn` seconds before. */
+  close: [48, 82, 114, 144],
+  warn: 32,
+  /** Health lost a second in a closed organ, by how many are closed. */
+  dps: [4, 6, 8, 10],
+  /** The last organ: from its full size to `r` over `shrink` seconds, after `wait`. */
+  last: { wait: 26, shrink: 58, r: 9, dps: 12 },
+  temps: [37, 38, 39, 40, 41, 41.6],
+} as const;
+/** Medicine runs through the large vessels, so nobody can sit out the match in the blood. */
+export const MEDICINE = { first: 40, every: 34, faster: 0.86, length: 260, speed: 330, dps: 16 } as const;
+
+// ---------- The immune system ----------
+
+export type ImmuneKind = "neutrophil" | "macrophage" | "tcell" | "twin";
+export const IMMUNE_KINDS: readonly ImmuneKind[] = ["neutrophil", "macrophage", "tcell", "twin"];
+export interface ImmuneRule {
+  name: string;
+  health: number;
+  speed: number;
+  /** Real size, half across. It squeezes through gaps, so walls only stop its core. */
+  r: number;
+  core: number;
+  dmg: number;
+  /** From its surface. */
+  reach: number;
+  every: number;
+  /** Seconds between raising an arm and the hit. Long enough to see it coming. */
+  windup: number;
+  /** How far it notices a germ that keeps quiet. */
+  sense: number;
+}
+export const IMMUNE: Record<ImmuneKind, ImmuneRule> = {
+  neutrophil: { name: "Neutrophil", health: 48, speed: 10.4, r: 4.4, core: 1.3, dmg: 11, reach: 1.6, every: 1.2, windup: 0.3, sense: 13 },
+  macrophage: { name: "Macrophage", health: 190, speed: 5.2, r: 8, core: 1.9, dmg: 26, reach: 3.2, every: 2.4, windup: 0.75, sense: 14 },
+  tcell: { name: "Killer T cell", health: 85, speed: 12.6, r: 3.3, core: 1.2, dmg: 15, reach: 1.6, every: 1.1, windup: 0.3, sense: 26 },
+  twin: { name: "Twin", health: 45, speed: 14, r: 1.1, core: 0.95, dmg: 6, reach: 16, every: 0.7, windup: 0, sense: 34 },
+};
+/** Extra notice distance at full alert. */
+export const ALERT_SENSE = 34;
+/** Below the first the immune system does not know you; above the second it hunts you. */
+export const ALERT_STEPS = { noticed: 25, hunted: 60 } as const;
+/** Killer T cells do not see germs in cells. They see sick cells, and kill those. Seconds it takes. */
+export const EXECUTE = { seconds: 3, dmg: 34 } as const;
+
+// ---------- Words ----------
+
+export const GERM_TEXT: Record<Germ, { attack: string; trait: string; size: string }> = {
+  virus: { attack: "Sends out virions that chase their target.", trait: "Lunges at a target and drinks its health.", size: "One virus is 0.1 µm. You are a stolen bubble with dozens inside." },
+  bacterium: { attack: "Spits toxin, fast and far.", trait: "Splits off a twin that fights beside you.", size: "3 µm long, the true size." },
+  fungus: { attack: "Blows a cloud of spores at everything in front.", trait: "Threads shoot out and hold everyone near you.", size: "3 µm across, the true size of a mould spore." },
+  amoeba: { attack: "Lashes out with one long arm and pulls its target in.", trait: "Soaks up damage for two seconds, then heals from it.", size: "A real one is 15 µm. This one has not eaten in weeks." },
+  parasite: { attack: "Drills straight at its target.", trait: "Turns nearly invisible, and the immune system forgets you.", size: "Up to 14 µm long but only 1 µm thin. It really does arrive by mosquito." },
+  prion: { attack: "A ray that hurts more the longer it stays on one target.", trait: "Turns the nearest immune cell to your side.", size: "A single prion is far too small to see. You are a tangle of them." },
+};
+export const ORGAN_TEXT: Record<OrganId, { name: string; fact: string }> = {
+  skin: { name: "Skin", fact: "Loose ropes of collagen. Room to swim, few places to hide." },
+  brain: { name: "Brain", fact: "Its vessels are sealed. Getting in and out takes longer." },
+  liver: { name: "Liver", fact: "Walls of cells one row thick, with leaky vessels between them." },
+  spleen: { name: "Spleen", fact: "The immune system lives here. So does the best loot." },
+  lungs: { name: "Lungs", fact: "Air sacs a fifth of a millimetre wide, filling with fluid." },
+};
+export const PATIENT_LINES = [
+  "it's just a mosquito bite", "is it hot in here?", "I'll sleep it off", "I looked it up online", "my mum said drink water", "do I feel warm to you?",
+  "can't call in sick again", "it was fine yesterday", "why is it so itchy", "soup. I need soup",
+] as const;

@@ -1,0 +1,24 @@
+{
+  "name": "battle-cell",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun --watch server/index.ts --dev",
+    "build": "bun scripts/build.ts",
+    "start": "NODE_ENV=production bun server/index.ts",
+    "share": "bun scripts/share.ts",
+    "check": "tsc --noEmit && bun scripts/build.ts && bun test --parallel",
+    "assets:models": "/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup -P assets-src/blender/build_all.py",
+    "assets:audio": "uv run --with numpy --with scipy python assets-src/audio/synth.py"
+  },
+  "dependencies": {
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0",
+    "@types/three": "^0.188.0",
+    "playwright-core": "^1.66.1",
+    "typescript": "^7.1.2"
+  }
+}

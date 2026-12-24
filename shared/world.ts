@@ -469,6 +469,8 @@ export class World {
 
 /** How much faster blood runs through an organ that burns or soon will. Fever widens vessels, and whoever leaves in time has to get out in time. */
 const RUSH = 1.7;
+/** From how far away an opening of the great vessels draws in whoever wants to get off there. The next one is 300 units on. */
+const PULL = 150;
 
 /** One match's copy of the body: the shared world, minus the cells that have burst and the organs that have closed. */
 export class Space {
@@ -481,30 +483,36 @@ export class Space {
     this.burst = new Uint8Array(world.data.cells.length);
   }
 
-  flow(p: V3, out: V3): V3 {
+  /** `off`: for a germ that wants to get off at the opening it comes to. At this speed nobody would manage by swimming alone. */
+  flow(p: V3, out: V3, off = false): V3 {
     this.world.flow(p.x, p.y, p.z, out, this.shut);
     const organ = this.world.organAt(p.x, p.y, p.z);
-    if (organ >= 0 && this.leaving[organ]) {
+    if (organ >= 0) {
+      if (!this.leaving[organ]) return out;
       out.x *= RUSH;
       out.y *= RUSH;
       out.z *= RUSH;
+      return out;
     }
-    let open = -1;
-    let count = 0;
-    this.shut.forEach((s, i) => {
-      if (s) return;
-      open = i;
-      count++;
-    });
-    if (count !== 1) return out;
     // With a single organ left, all blood goes there. Nobody should burn for having missed the last exit.
-    const [x, y, z] = this.world.data.organs[open].mouth;
-    const d = len3(x - p.x, y - p.y, z - p.z);
-    if (d > 150 || this.world.organAt(p.x, p.y, p.z) >= 0) return out;
+    let open = 0;
+    for (const s of this.shut) if (!s) open++;
+    if (open !== 1 && !off) return out;
+    const { organs } = this.world.data;
+    let near = -1;
+    let d: number = PULL;
+    for (let i = 0; i < organs.length; i++) {
+      const far = len3(organs[i].mouth[0] - p.x, organs[i].mouth[1] - p.y, organs[i].mouth[2] - p.z);
+      if (this.shut[i] || far >= d) continue;
+      d = far;
+      near = i;
+    }
+    if (near < 0) return out;
+    const [x, y, z] = organs[near].mouth;
     // In the branch its own stream leads on in. Pulling towards the opening there would hold things in it.
     this.world.tube(p.x, p.y, p.z);
     if (this.world.nearTube < 0 || this.world.data.tubes[this.world.nearTube].kind !== "trunk") return out;
-    const k = clamp((150 - d) / 90, 0, 1);
+    const k = clamp((PULL - d) / 90, 0, 1);
     const v = 130 / d;
     out.x += ((x - p.x) * v - out.x) * k;
     out.y += ((y - p.y) * v - out.y) * k;
@@ -601,7 +609,7 @@ export class Space {
       return where === c.id ? 0.75 : 0.22;
     }
     const t = this.world.data.tubes[c.id];
-    if (!t || t.kind === "trunk" || t.kind === "artery") return null;
+    if (!t || t.kind === "trunk") return null;
     const organ = this.world.organAt(at.x, at.y, at.z);
     if (organ < 0) return null;
     // Whoever has made it into the blood stays in it: someone who just keeps swimming ahead would be out again through the far wall.

@@ -1,5 +1,5 @@
 import { canSee } from "../shared/aim.ts";
-import { BTN, type Input } from "../shared/body.ts";
+import { BTN, swimKeys, type Input } from "../shared/body.ts";
 import { feverDps, organStatus } from "../shared/fever.ts";
 import { WEAPONS, isWeapon, takes, type Item } from "../shared/items.ts";
 import { angleDelta, clamp, gap, len3, pitchOf, yawOf, type Rng, type V3 } from "../shared/math.ts";
@@ -7,7 +7,6 @@ import { DT, MAX_MEMBRANE, TICK_HZ, TRAIT } from "../shared/rules.ts";
 import { ORGANS, TISSUE, TUBE, type Where } from "../shared/world.ts";
 import type { Fighter } from "./fighter.ts";
 import type { Match } from "./match.ts";
-import { swimKeys } from "./nav.ts";
 
 export const BOT_NAMES = [
   "Sneezy Rider", "Typhoid Barry", "Flu Fighter", "Mumps Daisy", "Bad Cough Bob", "Achoo Norris", "Cough Medley", "Sir Sniffles", "Germy Clarkson", "Colin Fever",

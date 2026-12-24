@@ -1,3 +1,4 @@
+import { cell as cellAhead, type Way } from "../shared/act.ts";
 import { newBody, stepBody, BTN, type Input, type Limits } from "../shared/body.ts";
 import { circleAt, closedCount, feverDps, medicineAt, organStatus, shutOrgans } from "../shared/fever.ts";
 import { ITEM_WEIGHTS, MEMBRANE_PIECE, SUGAR_HEAL, TAKE_REACH, WEAPONS, isWeapon, takes, type Item, type ItemKind } from "../shared/items.ts";
@@ -26,6 +27,7 @@ export interface Entrant {
 }
 /** Ticks between two looks for the way out. */
 const GUIDE_EVERY = 8;
+const NOBODY: ReadonlySet<number> = new Set();
 const MAX_QUEUE = 12;
 /** Inputs that may wait their turn, to even out a line that delivers in bursts. */
 const KEEP_QUEUED = 2;
@@ -237,16 +239,19 @@ export class Match {
     this.checkEnd();
   }
 
-  /** Where someone has to swim next who must get out of a burning organ, or into the last circle. */
-  private wayFor(f: Fighter): V3 | null {
+  /** Where someone has to swim next who must get out of a burning organ or into the last circle, or who has no cell in plain sight. */
+  private wayFor(f: Fighter): Way | null {
     const organ = this.organOf(f.body);
     if (f.life !== "alive" || organ < 0) return null;
+    const along = (to: Way["to"], p: V3 | null): Way | null => p && { x: p.x, y: p.y, z: p.z, to };
     const status = organStatus(this.fever, organ, this.tickNo);
-    if (status === "closing" || status === "closed") return f.where === TUBE ? null : this.nav.guide(this.space, f.body, f.where, (s) => s.where === TUBE);
-    if (status !== "last" || this.tickNo < this.fever.at[4]) return null;
+    if (status === "closing" || status === "closed") return f.where === TUBE ? null : along("blood", this.nav.guide(this.space, f.body, f.where, (s) => s.where === TUBE));
     const c = this.circle;
-    if (gap(f.body, c) < c.r * 0.8) return null;
-    return this.nav.guide(this.space, f.body, f.where, (s) => s.where === TISSUE && gap(s, c) < Math.max(8, c.r * 0.6), c) ?? c;
+    if (status === "last" && this.tickNo >= this.fever.at[4] && gap(f.body, c) >= c.r * 0.8) {
+      return along("zone", this.nav.guide(this.space, f.body, f.where, (s) => s.where === TISSUE && gap(s, c) < Math.max(8, c.r * 0.6), c) ?? c);
+    }
+    if (f.where !== TISSUE || cellAhead({ space: this.space, p: f.body, yaw: f.yaw, pitch: f.pitch, taken: NOBODY }, null, organ)) return null;
+    return along("cell", this.nav.guide(this.space, f.body, TISSUE, (s) => s.where >= 0 && this.space.burst[s.where] === 0));
   }
 
   /** The immune system notices noise. */

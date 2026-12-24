@@ -1,3 +1,4 @@
+import type { Way } from "./act.ts";
 import type { Body, Input } from "./body.ts";
 import { WEAPON_IDS, type Carried, type Item, type WeaponId } from "./items.ts";
 import { TAU, clamp } from "./math.ts";
@@ -255,8 +256,8 @@ export interface SelfSnap {
   traitIn: number;
   /** 0..1: the infection of the cell you are in, or the revival of a teammate. */
   progress: number;
-  /** Where to swim next to get out of a burning organ, or into the last circle. */
-  way: { x: number; y: number; z: number } | null;
+  /** Where to swim next, for whoever needs to be told. */
+  way: Way | null;
 }
 /** Cells near the player that are being infected: the cell, who does it, how far 0..1. */
 export interface SickSnap {
@@ -279,6 +280,7 @@ export interface Snapshot {
   sick: SickSnap[];
 }
 
+const WAYS: readonly Way["to"][] = ["blood", "zone", "cell"];
 /** Positions of things near the player go out relative to a corner, in 1/128 units: enough for 250 units either way. */
 const FINE = 128;
 /** Mates can be anywhere in the body. */
@@ -340,7 +342,7 @@ export function encodeSnapshot(s: Snapshot, eye: { x: number; y: number; z: numb
     for (const n of [b.x, b.y, b.z, b.vx, b.vy, b.vz, b.kx, b.ky, b.kz, b.push, b.crossT, b.tx, b.ty, b.tz, b.dashT, b.dashX, b.dashY, b.dashZ]) f32(n);
     i16(b.where);
     i16(b.to);
-    u8((b.dashHeld ? 1 : 0) | (s.self.rooted ? 2 : 0) | (s.self.weapon ? 4 + (WEAPON_IDS.indexOf(s.self.weapon.id) << 3) : 0) | (s.self.way ? 64 : 0));
+    u8((b.dashHeld ? 1 : 0) | (s.self.rooted ? 2 : 0) | (s.self.weapon ? 4 + (WEAPON_IDS.indexOf(s.self.weapon.id) << 3) : 0) | (s.self.way ? (WAYS.indexOf(s.self.way.to) + 1) << 6 : 0));
     u8(s.self.weapon?.charges ?? 0);
     u8(Math.round(s.self.speed * 100));
     u8(Math.round(b.dashCd * 100));
@@ -440,7 +442,7 @@ export function decodeSnapshot(buf: ArrayBuffer): Snapshot {
     const progress = u8() / 255;
     const way = near();
     self = {
-      ack, speed, alert, traitIn, progress, way: bits & 64 ? way : null, rooted: (bits & 2) !== 0,
+      ack, speed, alert, traitIn, progress, way: bits >> 6 ? { ...way, to: WAYS[(bits >> 6) - 1] } : null, rooted: (bits & 2) !== 0,
       weapon: bits & 4 ? { id: WEAPON_IDS[(bits >> 3) & 7], charges } : null,
       body: { x, y, z, vx, vy, vz, kx, ky, kz, push, crossT, tx, ty, tz, dashT, dashX, dashY, dashZ, dashCd, where, to, dashHeld: (bits & 1) !== 0 },
     };

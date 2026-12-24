@@ -16,7 +16,9 @@ export const CROSS_SECONDS = 0.34;
 /** After getting into a vessel its walls hold this long. It is only a few germs wide, and most people keep pressing ahead. */
 const VESSEL_HOLDS = 1.1;
 
-export const BTN = { up: 1, down: 2, dash: 4, attack: 8, trait: 16, leave: 32 } as const;
+export const BTN = { up: 1, down: 2, dash: 4, attack: 8, trait: 16, leave: 32, /** On purpose: through the wall it touches, without pushing for long, and out of the great vessels at the next opening. */ act: 64 } as const;
+/** How much faster a wall gives way to a dash, and to the action button. */
+const HARD = { dash: 3, act: 8 } as const;
 
 export interface Input {
   seq: number;
@@ -116,10 +118,11 @@ export function stepBody(b: Body, input: Input, space: Space, lim: Limits): void
     b.dashCd = DASH_COOLDOWN;
   }
 
+  const act = (input.buttons & BTN.act) !== 0;
   const inTube = b.where === TUBE;
   let trunk = false;
   if (inTube) {
-    space.flow(b, stream);
+    space.flow(b, stream, act);
     space.world.tube(b.x, b.y, b.z);
     const t = space.world.nearTube;
     trunk = t >= 0 && space.world.data.tubes[t].kind === "trunk";
@@ -192,7 +195,7 @@ export function stepBody(b: Body, input: Input, space: Space, lim: Limits): void
   }
 
   if (b.push < 0) {
-    b.push = Math.min(0, b.push + DT);
+    b.push = act ? 0 : Math.min(0, b.push + DT);
     return;
   }
   if (wall === null || lim.rooted) {
@@ -200,7 +203,7 @@ export function stepBody(b: Body, input: Input, space: Space, lim: Limits): void
     b.push = Math.max(0, b.push - DT * 2);
     return;
   }
-  b.push += DT * (b.dashT > 0 ? 3 : 1);
+  b.push += DT * (act ? HARD.act : b.dashT > 0 ? HARD.dash : 1);
   if (b.push < wall) return;
   const far2 = space.beyond(b.where, b, nx, ny, nz, BODY_R);
   b.push = 0;
@@ -211,4 +214,15 @@ export function stepBody(b: Body, input: Input, space: Space, lim: Limits): void
   b.tz = far2.p.z;
   b.to = far2.where;
   b.dashT = 0;
+}
+
+/** Turns a direction in the world into the swim keys of someone who looks along yaw and pitch. */
+export function swimKeys(dx: number, dy: number, dz: number, yaw: number, pitch: number): { mx: number; mz: number; up: number } {
+  const c = Math.cos(pitch);
+  const s = Math.sin(pitch);
+  const mx = clamp(dx * Math.cos(yaw) - dz * Math.sin(yaw), -1, 1);
+  const flat = -dx * Math.sin(yaw) - dz * Math.cos(yaw);
+  // Forward carries the pitch with it. What it cannot reach is left to the up and down keys.
+  const mz = Math.abs(c) > 0.25 ? clamp(flat * c + dy * s, -1, 1) : clamp(dy * s, -1, 1);
+  return { mx, mz, up: dy - s * mz };
 }

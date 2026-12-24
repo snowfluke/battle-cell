@@ -1,5 +1,5 @@
 import { BODY_R } from "../shared/body.ts";
-import { clamp, gap, len3, makeRng, type Rng, type V3 } from "../shared/math.ts";
+import { gap, len3, makeRng, type Rng, type V3 } from "../shared/math.ts";
 import { ORGANS, Space, TISSUE, TUBE, type Where, type World } from "../shared/world.ts";
 
 /** Units a swimmer covers in a second, for turning distances into travel times. */
@@ -505,15 +505,4 @@ class Heap {
     at[i] = p;
     return top;
   }
-}
-
-/** Turns a direction in the world into the swim keys of someone who looks along yaw and pitch. */
-export function swimKeys(dx: number, dy: number, dz: number, yaw: number, pitch: number): { mx: number; mz: number; up: number } {
-  const c = Math.cos(pitch);
-  const s = Math.sin(pitch);
-  const mx = clamp(dx * Math.cos(yaw) - dz * Math.sin(yaw), -1, 1);
-  const flat = -dx * Math.sin(yaw) - dz * Math.cos(yaw);
-  // Forward carries the pitch with it. What it cannot reach is left to the up and down keys.
-  const mz = Math.abs(c) > 0.25 ? clamp(flat * c + dy * s, -1, 1) : clamp(dy * s, -1, 1);
-  return { mx, mz, up: dy - s * mz };
 }

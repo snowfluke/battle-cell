@@ -1,3 +1,4 @@
+import type { Way } from "../shared/act.ts";
 import { newBody, type Body, type Input } from "../shared/body.ts";
 import type { Carried } from "../shared/items.ts";
 import type { V3 } from "../shared/math.ts";
@@ -41,8 +42,8 @@ export class Fighter {
   firing = false;
   /** A prion's ray: who it is on, and for how long. */
   rayOn: Fighter | null = null;
-  /** People only: where to swim next to get out of a burning organ, or into the last circle. */
-  way: V3 | null = null;
+  /** People only: where to swim next to get out of a burning organ, into the last circle, or to a cell that is behind something. */
+  way: Way | null = null;
   rayT = 0;
   /** A drill or an injection under way: seconds left and who it is for. */
   lungeT = 0;

@@ -171,7 +171,7 @@ void main() {
 // finds the nucleus, and picks up organelles from the noise volume on the way.
 export const CELL_FRAG = /* glsl */ `
 in vec3 vObj; in vec3 vCamObj; in vec3 vWorld; in vec3 vN; flat in vec4 vLook; flat in vec3 vTint; flat in vec4 vNuc;
-uniform vec3 uCyto; uniform vec3 uDeep; uniform vec3 uNuc; uniform vec3 uOrg; uniform float uLobes; uniform float uRim; uniform float uGrain; uniform vec3 uGlowColor;
+uniform vec3 uCyto; uniform vec3 uDeep; uniform vec3 uNuc; uniform vec3 uOrg; uniform float uLobes; uniform float uRim; uniform float uGrain; uniform float uGloss; uniform vec3 uGlowColor;
 out vec4 frag;
 float ball(vec3 ro, vec3 rd, vec3 c, float r) { vec3 o = ro - c; float b = dot(o, rd); float h = b * b - dot(o, o) + r * r; return h < 0.0 ? -1.0 : -b - sqrt(h); }
 void main() {
@@ -199,9 +199,12 @@ void main() {
   }
   float path = min(hit, L);
   float org = 0.0, seen = 1.0;
+  float close = 1.0 - smoothstep(6.0, 30.0, distance(uCam, vWorld));
   for (int i = 0; i < 3; i++) {
     vec3 p = ro + rd * path * (0.08 + float(i) * 0.3);
-    float o = smoothstep(0.60, 0.80, textureLod(uNoise, p * uGrain + seed * 3.0, 0.0).b);
+    float nz = textureLod(uNoise, p * uGrain + seed * 3.0, 0.0).b;
+    if (close > 0.0) nz = mix(nz, max(nz * 0.82, textureLod(uNoise, p * uGrain * 2.7 + seed * 5.0, 0.0).b), close);
+    float o = smoothstep(0.60, mix(0.80, 0.70, close), nz);
     org += o * seen; seen *= (1.0 - 0.38 * o) * 0.76;
   }
   vec3 thin = uCyto * vTint;
@@ -219,7 +222,7 @@ void main() {
   col += thin * pow(1.0 - ndv, 2.6) * uRim;
   vec3 H = normalize(uKey + V);
   float s = max(dot(N, H), 0.0);
-  col += vec3(1.0, 0.96, 0.9) * (pow(s, 70.0) * 0.4 + pow(s, 14.0) * 0.05);
+  col += vec3(1.0, 0.96, 0.9) * (pow(s, 70.0) * 0.4 + pow(s, 14.0) * 0.05) * uGloss;
   col = mix(col, uGlowColor * (0.45 + 0.9 * pow(1.0 - ndv, 1.4) + 0.5 * org), vLook.z);
   frag = vec4(tone(foggy(col, vWorld)), 1.0);
 }`;
@@ -263,16 +266,43 @@ void main() {
   frag = vec4(tone(foggy(col, vWorld)), alpha);
 }`;
 
-/** The edge of an organ: a sheet of felted fibres. */
+/** The edge of an organ: felted fibres, or a pavement of flat cells where that is what lines it, as in the air sacs. */
 export const SHEET_FRAG = /* glsl */ `
-in vec3 vWorld; in vec3 vN; in float vExtra; uniform vec3 uWallA; uniform vec3 uWallB; out vec4 frag;
+in vec3 vWorld; in vec3 vN; in float vExtra; uniform vec3 uWallA; uniform vec3 uWallB; uniform sampler2D uTile; uniform float uPaved; out vec4 frag;
+// Fibres running one way: long streaks at two sizes. Returns height and its slope across them.
+vec2 fibres(vec2 p, float seed) {
+  float a = textureLod(uNoise, vec3(p.x * 0.010, p.y * 0.21, seed), 0.0).a;
+  float b = textureLod(uNoise, vec3(p.x * 0.028 + 0.3, p.y * 0.62, seed + 0.4), 0.0).a;
+  float a2 = textureLod(uNoise, vec3(p.x * 0.010, (p.y + 0.25) * 0.21, seed), 0.0).a;
+  return vec2(a * 0.65 + b * 0.35, (a2 - a) * 4.0);
+}
 void main() {
   vec3 V = normalize(uCam - vWorld); vec3 N0 = normalize(vN); if (dot(N0, V) < 0.0) N0 = -N0;
-  vec3 q = vWorld * vec3(0.012, 0.05, 0.02);
-  vec4 a = textureLod(uNoise, q, 0.0), b = textureLod(uNoise, q.zyx * 2.3 + 0.3, 0.0);
-  vec3 N = normalize(N0 + (vec3(a.g, b.g, a.a) - 0.5) * 0.9);
-  float fibre = smoothstep(0.35, 0.65, a.r) * 0.6 + smoothstep(0.4, 0.7, b.r) * 0.4;
-  vec3 col = mix(uWallA, uWallB, fibre) * (0.4 + 0.7 * (0.5 + 0.5 * dot(N, uKey)));
+  vec3 w = pow(abs(N0), vec3(4.0)); w /= w.x + w.y + w.z;
+  // The plane the surface mostly lies in.
+  vec2 p = w.x > w.y && w.x > w.z ? vWorld.zy : w.y > w.z ? vWorld.xz : vWorld.xy;
+  float d = distance(uCam, vWorld);
+  float big = textureLod(uNoise, vWorld * 0.012, 0.0).g;
+  vec3 col; vec3 N = N0;
+  if (uPaved > 0.5) {
+    vec3 q = vWorld * 0.021;
+    vec4 t = texture(uTile, q.zy) * w.x + texture(uTile, q.xz) * w.y + texture(uTile, q.xy) * w.z;
+    N = normalize(N0 + (vec3(t.r, t.g, t.r) - 0.5) * 0.8);
+    float grain = textureLod(uNoise, vWorld * 0.22, 0.0).b;
+    col = mix(uWallA, uWallB, 0.25 + 0.55 * big + 0.2 * grain);
+    col = mix(col * 0.62, col, smoothstep(0.0, 0.42, t.b));
+    col = mix(col, uWallA * 0.8, t.a * 0.55);
+  } else {
+    vec2 f1 = fibres(p, 0.1), f2 = fibres(vec2(p.x * 0.5 + p.y * 0.87, p.y * 0.5 - p.x * 0.87), 0.55), f3 = fibres(vec2(p.x * 0.5 - p.y * 0.87, p.y * 0.5 + p.x * 0.87), 0.8);
+    float h = max(f1.x, max(f2.x, f3.x));
+    float slope = h == f1.x ? f1.y : h == f2.x ? f2.y : f3.y;
+    N = normalize(N0 + vec3(slope, slope * 0.6, -slope) * mix(0.9, 0.2, hazeAt(d)));
+    col = mix(uWallA * 0.6, uWallB, smoothstep(0.42, 0.82, h) * 0.8 + 0.2 * big);
+  }
+  float key = 0.5 + 0.5 * dot(N, uKey);
+  float head = 1.0 / (1.0 + d * d * 0.0012);
+  col *= 0.3 + 0.62 * key + 0.35 * head * max(dot(N, V), 0.0);
+  col += uWallB * pow(1.0 - max(dot(N, V), 0.0), 2.5) * 0.18;
   frag = vec4(tone(foggy(col, vWorld)), 1.0);
 }`;
 
@@ -291,10 +321,10 @@ void main() {
   partForPlayer(vWorld, 1.6);
   vec3 V = normalize(uCam - vWorld); vec3 N = normalize(vN);
   float ndv = max(dot(N, V), 0.0); float key = 0.5 + 0.5 * dot(N, uKey);
-  // Collagen has fine cross bands, 67 nanometres apart in life.
-  float band = 1.0 - uBand * 0.18 * step(0.5, fract((vWorld.x + vWorld.y + vWorld.z) * 0.9 + vExtra * 9.0));
-  vec3 col = uColor * (0.75 + vExtra * 0.4) * band * (0.35 + 0.75 * key) + uColor * pow(1.0 - ndv, 2.0) * 0.35;
-  col += vec3(1.0) * pow(max(dot(N, normalize(uKey + V)), 0.0), 40.0) * 0.16;
+  // Each thread is a bundle of finer ones: soft streaks and a dark crease at the edge, no pattern.
+  float streak = mix(1.0, 0.72 + 0.56 * textureLod(uNoise, vWorld * vec3(0.045, 0.16, 0.045) + vExtra * 5.0, 0.0).g, uBand);
+  vec3 col = uColor * (0.7 + vExtra * 0.4) * streak * (0.28 + 0.72 * key) * mix(0.55, 1.0, smoothstep(0.0, 0.55, ndv));
+  col += vec3(1.0) * pow(max(dot(N, normalize(uKey + V)), 0.0), 24.0) * 0.05;
   frag = vec4(tone(foggy(col, vWorld)), 1.0);
 }`;
 
@@ -346,7 +376,7 @@ void main() {
   gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
 }`;
 export const RED_FRAG = /* glsl */ `
-in vec3 vWorld; in vec3 vN; in float vR; in float vShade; out vec4 frag;
+in vec3 vWorld; in vec3 vN; in float vR; in float vShade; uniform vec3 uVeil; uniform float uVeiled; out vec4 frag;
 void main() {
   partForPlayer(vWorld, 2.2);
   float near = distance(uCam, vWorld);
@@ -365,6 +395,8 @@ void main() {
   col += vec3(0.62, 0.09, 0.05) * pow(1.0 - ndv, 3.0) * 0.45;
   vec3 H = normalize(uKey + V);
   col += vec3(1.0, 0.85, 0.75) * (pow(max(dot(N, H), 0.0), 38.0) * 0.26 + pow(ndv, 40.0) * 0.08 * head);
+  // From outside, blood is seen through the vessel wall: duller, and never as bright as something that matters.
+  col = mix(col, uVeil * (0.35 + dot(col, vec3(0.6, 0.3, 0.1))), uVeiled);
   frag = vec4(tone(foggy(col, vWorld)), 1.0);
 }`;
 

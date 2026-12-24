@@ -1,17 +1,24 @@
 import { MITO, type OrganLook } from "./look.ts";
 
+/** Dark plum and maroon with pale fibres. Cooler and darker than blood, so the cords are never mistaken for a vessel. */
 export const spleen: OrganLook = {
   name: "Spleen",
-  tissue: { a: "#93695f", b: "#2c1622", density: 0.0108 },
+  tissue: { a: "#4c2449", b: "#130615", density: 0.0102 },
   cell: { a: "#2f6f80", b: "#0b1c30", density: 0.026, wall: ["#0f3a4c", "#5fb0b4"], nucleus: { cyto: "#a37ae0", deep: "#4a2a96", nuc: "#2c1470", org: "#d8c0ff", rim: 0.6, wobble: 0.14 }, mito: MITO },
-  vessel: ["#7d1f1c", "#c9493d"],
-  wall: ["#5a3038", "#b88474"],
-  threads: { collagen: { color: "#d9b7a2", band: 1 }, elastin: { color: "#a9767e", band: 0 } },
+  vessel: ["#3e1030", "#702c50"],
+  wall: ["#24081f", "#643a5a"],
+  threads: {
+    reticular: { color: "#58405a", band: 0 },
+    stave: { color: "#6c3a60", band: 1 },
+    hoop: { color: "#765c74", band: 0 },
+    capsule: { color: "#73496a", band: 1 },
+  },
   cells: {
-    skincell: { cyto: "#c98f92", deep: "#7d4358", nuc: "#4d2f6e", org: "#dba08c", rim: 0.4 },
-    flatcell: { cyto: "#c7a08a", deep: "#85584f", nuc: "#5a3a5e", org: "#e0bd9a", rim: 0.4, grain: 0.9 },
-    fibroblast: { cyto: "#cf9d9c", deep: "#7c4560", nuc: "#53357a", org: "#e2b3a0" },
-    fatcell: { cyto: "#e2c08a", deep: "#c79a55", nuc: "#5d3b62", org: "#f0dbae", grain: 0.2, rim: 0.7, wobble: 0.12 },
-    mastcell: { cyto: "#b98fae", deep: "#6d3f74", nuc: "#43285f", org: "#dcc0dd", grain: 1.3 },
+    // Big eaters of the cords: rusty lumps inside are half-digested red cells.
+    macrophage: { cyto: "#6e3660", deep: "#34112f", nuc: "#1e0a24", org: "#80363a", rim: 0.3, grain: 0.42, wobble: 0.44 },
+    reticular: { cyto: "#7c5878", deep: "#442848", nuc: "#2a1430", org: "#9a7890", rim: 0.3, wobble: 0.34 },
+    lymphocyte: { cyto: "#5a4872", deep: "#35264e", nuc: "#1c1034", org: "#5c4c74", rim: 0.1, wobble: 0.22 },
+    germinal: { cyto: "#604668", deep: "#3c2448", nuc: "#24103a", org: "#80647e", rim: 0.3, wobble: 0.14 },
+    oldred: { cyto: "#69202c", deep: "#3a0a18", nuc: "#3a0a18", org: "#7a2a34", rim: 0.22, grain: 0.5, wobble: 0.3 },
   },
 };

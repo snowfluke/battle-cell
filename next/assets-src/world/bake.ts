@@ -20,6 +20,8 @@ import type { PR } from "./vec.ts";
 const RECIPES: Record<OrganId, Recipe> = { skin, brain, liver, spleen, lungs };
 const OUT = process.env.WORLD_DIR ?? join(import.meta.dir, "../../public/world");
 const only = process.argv.slice(2);
+/** All small vessels run this much faster than the recipes say: a germ caught in a closing organ has to be able to ride out in time. */
+const PACE = Number(process.env.PACE ?? 1.7);
 
 const t0 = performance.now();
 const say = (s: string) => console.log(`${((performance.now() - t0) / 1000).toFixed(1)}s  ${s}`);
@@ -35,7 +37,7 @@ for (const id of ORGANS) {
   const way = branches(recipe);
   const organ = ORGANS.indexOf(id);
   data.organs.push({ id, c, r: recipe.radius, mouth: way.mouth, back: way.back, wall: recipe.wall });
-  data.tubes.push({ kind: "artery", organ, speed: 60, pts: way.into.flat() }, { kind: "vein", organ, speed: 60, pts: way.out.flat() }, ...part.tubes);
+  data.tubes.push({ kind: "artery", organ, speed: 60, pts: way.into.flat(), gate: true }, { kind: "vein", organ, speed: 60, pts: way.out.flat() }, ...part.tubes.map((t) => ({ ...t, speed: Math.min(60, t.speed * PACE) })));
   data.cells.push(...part.cells);
   data.rooms.push(...part.rooms);
   data.doors.push(...part.doors);
@@ -67,7 +69,7 @@ for (const id of ORGANS) {
     ...roomWalls(world, organ),
   ];
   const mine = strands.get(id) ?? [];
-  for (const type of new Set(mine.map((s) => s.type))) surfaces.push(threads(type, mine.filter((s) => s.type === type), 4));
+  for (const type of new Set(mine.map((s) => s.type))) surfaces.push(threads(type, mine.filter((s) => s.type === type), 5));
   const file = pack(surfaces);
   await Bun.write(join(OUT, `${id}.bin`), file);
   say(`${id}.bin: ${surfaces.map((s) => `${s.name} ${Math.round(s.idx.length / 3000)}k`).join(", ")}; ${Math.round(file.length / 1024)} KB, ${Math.round(Bun.gzipSync(file).length / 1024)} KB zipped`);

@@ -10,6 +10,7 @@ import { QUALITY, WorldView } from "../render/world-view.ts";
 /**
  * A swimmer without a server, for building organs.
  *   ?organ=skin&in=tissue|tube|cell|trunk&seed=1&yaw=&pitch=&go=seconds   (go: swim ahead for that long, then hold still)
+ *   &at=x,y,z starts near that spot, relative to the organ's centre; &kind=vein picks the vessel, &type=skincell the cell
  * Click to look around. WASD, Space, C, Shift.
  */
 const q = new URLSearchParams(location.search);
@@ -30,7 +31,7 @@ const rng = makeRng(Number(q.get("seed") ?? 1) * 977);
 const start = () => {
   const place = q.get("in") ?? "tissue";
   if (place === "trunk") return newBody(...o.mouth, TUBE);
-  if (place === "tube") {
+  if (place === "tube" && !q.has("at")) {
     const own = world.data.tubes.filter((t) => t.organ === ORGANS.indexOf(organ) && t.kind === (q.get("kind") ?? "capillary"));
     const t = own[Math.floor(rng() * own.length)];
     const i = Math.floor(t.pts.length / 8) * 4;
@@ -42,6 +43,12 @@ const start = () => {
     const c = world.data.cells[id];
     const b = newBody(c.p[0] + c.r[0] * 0.55, c.p[1] + c.r[1] * 0.3, c.p[2] + c.r[2] * 0.4, id);
     space.settle(id, b, 1);
+    return b;
+  }
+  if (q.has("at")) {
+    const [x, y, z] = (q.get("at") as string).split(",").map(Number);
+    const b = newBody(o.c[0] + x, o.c[1] + y, o.c[2] + z, place === "tube" ? TUBE : TISSUE);
+    if (!space.settle(b.where, b, 1, 40)) console.warn(`No room at ${q.get("at")}`);
     return b;
   }
   for (;;) {
@@ -106,7 +113,7 @@ function frame(now: number): void {
     stepBody(body, input, space, { speed: 1, rooted: hold });
   }
   at.lerp(new THREE.Vector3(body.x, body.y, body.z), 1 - Math.exp(-dt * 30));
-  chase.update(at, body, yaw, pitch, space, dt, now);
+  chase.update(at, body.where, yaw, pitch, space, dt, now);
   env.uTime.value = now / 1000;
   env.uMe.value.copy(at);
   me.position.copy(at);

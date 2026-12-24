@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { BODY_R, BTN, newBody, stepBody, type Input } from "../shared/body.ts";
-import { gap, makeRng } from "../shared/math.ts";
+import { makeRng } from "../shared/math.ts";
 import { Space, TISSUE, TUBE, World, type WorldData } from "../shared/world.ts";
 
-const world = new World((await Bun.file(new URL("../public/world/world.json", import.meta.url)).json()) as WorldData);
+const world = new World((await Bun.file(process.env.WORLD_DIR ? `${process.env.WORLD_DIR}/world.json` : new URL("../public/world/world.json", import.meta.url)).json()) as WorldData);
 const LIMITS = { speed: 1, rooted: false };
 const still = (over: Partial<Input> = {}): Input => ({ seq: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0, seenTick: 0, ...over });
 
@@ -50,14 +50,19 @@ test("random swimmers never end up in a wall, and see every kind of place", () =
   expect(seen.crossings).toBeGreaterThan(150);
 });
 
-test("drifting without swimming leaves an organ by itself and comes past every opening", () => {
+test("the blood carries whatever drifts into an organ back out of it", () => {
   const space = new Space(world);
-  const [x, y, z] = world.data.needle.to;
-  const b = newBody(x, y, z, TUBE);
-  const passed = new Set<string>();
-  for (let t = 0; t < 30 * 90; t++) {
-    stepBody(b, still(), space, LIMITS);
-    for (const o of world.data.organs) if (o.r > 1 && gap(b, { x: o.mouth[0], y: o.mouth[1], z: o.mouth[2] }) < 90) passed.add(o.id);
+  for (const o of world.data.organs) {
+    const b = newBody(...o.mouth, TUBE);
+    let been = false;
+    let t = 0;
+    for (; t < 30 * 75; t++) {
+      stepBody(b, still(), space, LIMITS);
+      const inside = world.organAt(b.x, b.y, b.z) >= 0;
+      been ||= inside;
+      if (been && !inside) break;
+    }
+    console.log(`${o.id}: ${(t / 30).toFixed(0)} s`);
+    expect(been && t < 30 * 75).toBe(true);
   }
-  expect(passed.has("skin")).toBe(true);
 });

@@ -96,10 +96,42 @@ export function* blocksAround(balls: Iterable<PR>, h: number, margin: number): G
   }
 }
 
+/** Living fibres bend, they do not fold: every sharp corner becomes a short curve. */
+function rounded(pts: PR[]): PR[] {
+  const out: PR[] = [];
+  pts.forEach((p, i) => {
+    const a = pts[i - 1];
+    const b = pts[i + 1];
+    if (!a || !b) {
+      out.push(p);
+      return;
+    }
+    const u = sub(xyz(p), xyz(a));
+    const v = sub(xyz(b), xyz(p));
+    const lu = Math.hypot(...u) || 1;
+    const lv = Math.hypot(...v) || 1;
+    const turn = Math.acos(Math.max(-1, Math.min(1, (u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) / (lu * lv))));
+    if (turn < 0.3) {
+      out.push(p);
+      return;
+    }
+    const cut = Math.min(lu, lv, 9) * 0.42;
+    const from = p.map((c, k) => (k < 3 ? c - (u[k] / lu) * cut : c)) as PR;
+    const to = p.map((c, k) => (k < 3 ? c + (v[k] / lv) * cut : c)) as PR;
+    // Hair-thin ones get by with a cut corner.
+    const steps = p[3] < 0.55 ? 1 : turn > 0.8 ? 3 : 2;
+    for (let s = 0; s <= steps; s++) {
+      const t = s / steps;
+      out.push([0, 1, 2, 3].map((k) => (1 - t) ** 2 * from[k] + 2 * t * (1 - t) * p[k] + t * t * to[k]) as PR);
+    }
+  });
+  return out;
+}
+
 /** Threads as thin tubes. `extra` carries the thread's own number, so each can sway in its own time. */
 export function threads(name: string, strands: { pts: PR[] }[], sides: number): Surface {
   const out: Surface = { name, pos: [], extra: [], idx: [] };
-  strands.forEach((s, n) => {
+  strands.map((s) => ({ pts: rounded(s.pts) })).forEach((s, n) => {
     const base = out.extra.length;
     let u: P = [0, 1, 0];
     s.pts.forEach((p, i) => {

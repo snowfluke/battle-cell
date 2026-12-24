@@ -11,6 +11,8 @@ export interface CellLook {
   /** Size of the grains inside: higher is finer. */
   grain?: number;
   wobble?: number;
+  /** Strength of the wet highlight, 1 by default. Tightly packed cells look like beads with much of it. */
+  gloss?: number;
 }
 
 /** Rings of detail: triangles per edge, and up to which distance. */
@@ -37,7 +39,7 @@ class CellKindView {
   constructor(private readonly entries: Entry[], look: CellLook, glow: string, private readonly wobble: number) {
     const material = shader(CELL_VERT, CELL_FRAG, {
       uCyto: { value: lin(look.cyto) }, uDeep: { value: lin(look.deep) }, uNuc: { value: lin(look.nuc) }, uOrg: { value: lin(look.org) },
-      uLobes: { value: 1 }, uRim: { value: look.rim ?? 0.5 }, uGrain: { value: look.grain ?? 0.62 }, uGlowColor: { value: lin(glow) },
+      uLobes: { value: 1 }, uRim: { value: look.rim ?? 0.5 }, uGrain: { value: look.grain ?? 0.62 }, uGloss: { value: look.gloss ?? 1 }, uGlowColor: { value: lin(glow) },
     });
     this.levels = LEVELS.map(({ detail }) => {
       const g = new THREE.IcosahedronGeometry(1, detail);
@@ -65,7 +67,8 @@ class CellKindView {
       if (burst[e.id]) continue;
       const d = e.centre.distanceTo(cam) - e.radius;
       if (d > range || !view.intersectsSphere(sphere.set(e.centre, e.radius))) continue;
-      const k = d < LEVELS[0].to ? 0 : d < LEVELS[1].to ? 1 : 2;
+      // Small cells never fill the screen, so they never need the finest shape.
+      const k = d < LEVELS[0].to && e.radius > 5.5 ? 0 : d < LEVELS[1].to * (e.radius > 5.5 ? 1 : 0.6) ? 1 : 2;
       const l = this.levels[k];
       const i = n[k]++;
       l.mesh.setMatrixAt(i, e.matrix);

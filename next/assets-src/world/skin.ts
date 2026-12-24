@@ -102,10 +102,10 @@ export const skin: Recipe = {
       const thick = b.range(0.35, 1.5);
       for (let s = 0; s <= 10; s++) {
         const p = add(add(a, dir, (s / 10 - 0.5) * l), side1, Math.sin(s * 1.3 + i) * wave);
-        pts.push([p[0], p[1] + Math.cos(s * 1.1 + i) * wave * 0.4, p[2], thick * Math.sin(Math.PI * (0.06 + (0.88 * s) / 10)) ** 0.4]);
+        pts.push([p[0], p[1] + Math.cos(s * 1.1 + i) * wave * 0.4, p[2], s === 0 || s === 10 ? 0.02 : thick * Math.sin((Math.PI * s) / 10) ** 0.4]);
       }
       if (pts.every((p) => Math.abs(p[0]) < HALF[0] && Math.abs(p[2]) < HALF[2] && p[1] > -HALF[1] && p[1] < under(p[0], p[2]) + 2)) {
-        if (thick > 0.7) for (const s of rope(spline(pts, 4.5), 3, 16)) b.strands.push({ type: "collagen", pts: s });
+        if (thick > 0.7) for (const s of rope(spline(pts, 3.4), 3, 18)) b.strands.push({ type: "collagen", pts: s });
         else b.strands.push({ type: "elastin", pts: spline(pts, 5) });
       }
     }

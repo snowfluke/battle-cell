@@ -1,7 +1,6 @@
 import * as THREE from "three";
-import type { Body } from "../shared/body.ts";
-import { lookDir } from "../shared/math.ts";
-import { TISSUE, TUBE, type Space } from "../shared/world.ts";
+import { lookDir, type V3 } from "../shared/math.ts";
+import { TISSUE, TUBE, type Space, type Where } from "../shared/world.ts";
 
 /** Units between lens and player. */
 const ARM = { trunk: 10, tube: 6.6, tissue: 8.2, cell: 5.4 };
@@ -23,19 +22,19 @@ export class ChaseCamera {
     this.shake = Math.min(1, this.shake + amount);
   }
 
-  /** `at` is the drawn position of the player, which can differ a little from the body. */
-  update(at: THREE.Vector3, body: Body, yaw: number, pitch: number, space: Space, dt: number, now: number): void {
+  /** Looks at a point from behind. `far` sets the distance by hand, for the ride in the needle. */
+  update(at: V3, where: Where, yaw: number, pitch: number, space: Space, dt: number, now: number, far?: number): void {
     const f = lookDir(yaw, pitch);
     const { world } = space;
-    let want = body.where >= 0 ? ARM.cell : ARM.tissue;
-    if (body.where === TUBE) {
+    let want = far ?? (where >= 0 ? ARM.cell : ARM.tissue);
+    if (where === TUBE && far === undefined) {
       world.tube(at.x, at.y, at.z);
       want = world.nearTube >= 0 && world.data.tubes[world.nearTube].kind === "trunk" ? ARM.trunk : ARM.tube;
     }
     const right = { x: Math.cos(yaw), z: -Math.sin(yaw) };
     // Straight behind, a little above, and off to one side so the player does not cover the target.
     const lift = want * 0.2;
-    const side = body.where === TISSUE || want === ARM.trunk ? want * 0.1 : 0;
+    const side = where === TISSUE || want === ARM.trunk ? want * 0.1 : 0;
     const dx = -f.x * want + right.x * side;
     const dy = -f.y * want + lift;
     const dz = -f.z * want + right.z * side;
@@ -44,7 +43,7 @@ export class ChaseCamera {
       const y = at.y + dy * k;
       const z = at.z + dz * k;
       // Cells and vessels in the way dissolve. Only the edge of the organ stops the camera there.
-      return body.where === TISSUE ? world.room(x, y, z) > 0.5 : space.clearance(body.where, x, y, z) > 0.45;
+      return where === TISSUE ? world.room(x, y, z) > 0.5 : space.clearance(where, x, y, z) > 0.45;
     };
     let k = 0.25;
     while (k < 1 && free(k + 0.05)) k += 0.05;

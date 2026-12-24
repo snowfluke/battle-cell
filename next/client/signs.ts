@@ -1,0 +1,190 @@
+import * as THREE from "three";
+import { organStatus } from "../shared/fever.ts";
+import { gap, type V3 } from "../shared/math.ts";
+import { FLAG, type FeverState, type MateSnap, type SickSnap } from "../shared/protocol.ts";
+import { IMMUNE } from "../shared/rules.ts";
+import { ORGANS, TISSUE, TUBE, type Space, type Where } from "../shared/world.ts";
+import type { GermState, ImmuneState, ItemState, Marker } from "./state.ts";
+
+/** How far away each kind of sign still shows, in units. */
+const SHOW = { foe: 80, immune: 70, item: 46, cell: 75, sick: 95, exit: 620 } as const;
+const MOST_ITEMS = 9;
+/** Distance of edge signs from the border of the screen, in CSS pixels. */
+const EDGE = { x: 34, top: 84, bottom: 104 };
+
+export interface Seen {
+  eye: V3;
+  where: Where;
+  germs: GermState[];
+  immune: ImmuneState[];
+  items: ItemState[];
+  sick: SickSnap[];
+  mates: MateSnap[];
+  nameOf(id: number): string;
+  meId: number | null;
+  /** Id of the marked target, germ or immune cell. */
+  locked: { germ: number | null; immune: number | null };
+  /** Whether the player still gets something out of infecting. */
+  hungry: boolean;
+  /** The vessel wall to swim to when this organ closes. */
+  way: V3 | null;
+  pings: { by: string; at: V3 }[];
+  tick: number;
+  fever: FeverState;
+}
+
+/** Turns what is around the player into signs on the screen. */
+export class Signs {
+  private readonly v = new THREE.Vector3();
+  /** The one cell that carries the sign, kept until it is gone, so the sign does not jump about. */
+  private cell = -1;
+  constructor(private readonly space: Space) {}
+
+  project(camera: THREE.PerspectiveCamera, p: V3, lift = 0): { x: number; y: number; behind: boolean } {
+    const v = this.v.set(p.x, p.y + lift, p.z).applyMatrix4(camera.matrixWorldInverse);
+    const behind = v.z > -0.1;
+    if (behind) v.z = -0.1;
+    v.applyMatrix4(camera.projectionMatrix);
+    return { x: (v.x * 0.5 + 0.5) * innerWidth, y: (0.5 - v.y * 0.5) * innerHeight, behind };
+  }
+  /** On screen, or pushed to its edge in the right direction. */
+  private spot(camera: THREE.PerspectiveCamera, p: V3, lift: number, dist: number, stick: boolean): { x: number; y: number; dist: number; edge: boolean } | null {
+    const s = this.project(camera, p, lift);
+    const w = innerWidth;
+    const h = innerHeight;
+    const inside = !s.behind && s.x > 0 && s.x < w && s.y > 0 && s.y < h;
+    if (inside && (!stick || (s.x > EDGE.x && s.x < w - EDGE.x && s.y > EDGE.top * 0.6 && s.y < h - EDGE.bottom * 0.6))) return { x: s.x, y: s.y, dist, edge: false };
+    if (!stick) return null;
+    let dx = s.x - w / 2;
+    let dy = s.y - h / 2;
+    if (s.behind) {
+      // Behind the camera left stays left, but there is no height to go by: send it to the lower edge.
+      dy = Math.max(Math.abs(dy), h * 0.3);
+    }
+    const kx = (w / 2 - EDGE.x) / Math.max(1, Math.abs(dx));
+    const ky = (dy < 0 ? h / 2 - EDGE.top : h / 2 - EDGE.bottom) / Math.max(1, Math.abs(dy));
+    const k = Math.min(kx, ky);
+    dx *= k;
+    dy *= k;
+    return { x: w / 2 + dx, y: h / 2 + dy, dist, edge: true };
+  }
+
+  build(camera: THREE.PerspectiveCamera, s: Seen): Marker[] {
+    const out: Marker[] = [];
+    const { world } = this.space;
+    const trunk = s.where === TUBE && world.organAt(s.eye.x, s.eye.y, s.eye.z) < 0;
+    const here = world.organAt(s.eye.x, s.eye.y, s.eye.z);
+
+    for (const g of s.germs) {
+      if (g.side === "me") continue;
+      const d = gap(g, s.eye);
+      if (g.life === "spore") {
+        if (g.side !== "mate") continue;
+        const p = this.spot(camera, g, 1.8, d, true);
+        if (p) out.push({ ...p, kind: "spore", name: g.name });
+        continue;
+      }
+      if (g.side === "mate" || g.where !== s.where || d > SHOW.foe) continue;
+      // A name over a germ that nobody can see would give away the coat.
+      if (g.flags & FLAG.trait && g.germ === "parasite") continue;
+      const p = this.spot(camera, g, 2.1, d, false);
+      if (p) out.push({ ...p, kind: "foe", name: g.name, health: g.health / g.maxHealth, level: g.level, locked: g.id === s.locked.germ });
+    }
+    for (const m of s.mates) {
+      if (m.life === "spore" || m.life === "dead") continue;
+      const near = s.germs.find((g) => g.id === m.id);
+      const at = near ?? m;
+      const d = gap(at, s.eye);
+      const p = this.spot(camera, at, 2.1, d, true);
+      if (p) out.push({ ...p, kind: "mate", name: s.nameOf(m.id), health: Math.min(1, m.health / 100), life: m.life, far: d > 150 });
+    }
+    for (const c of s.immune) {
+      if (c.kind === "twin" && c.side !== "foe") continue;
+      const d = gap(c, s.eye);
+      const after = c.onMe && c.mood !== "calm";
+      if ((c.where !== s.where && !after) || d > SHOW.immune) continue;
+      const p = this.spot(camera, c, IMMUNE[c.kind].r * 1.05 + 0.8, d, after);
+      if (p) out.push({ ...p, kind: "immune", name: IMMUNE[c.kind].name, mood: c.mood, onMe: c.onMe, health: c.health, friendly: c.side !== "foe" });
+    }
+    s.items
+      .filter((i) => i.where === s.where)
+      .map((i) => ({ i, d: gap(i, s.eye) }))
+      .filter((x) => x.d < SHOW.item)
+      .sort((a, b) => a.d - b.d)
+      .slice(0, MOST_ITEMS)
+      .forEach(({ i, d }) => {
+        const p = this.spot(camera, i, 0, d, false);
+        if (p) out.push({ ...p, kind: "item", item: i.kind });
+      });
+    for (const c of s.sick) {
+      const [x, y, z] = world.data.cells[c.cell].p;
+      const at = { x, y, z };
+      if (s.where === c.cell) continue;
+      const d = gap(at, s.eye);
+      if (d > SHOW.sick || s.where !== TISSUE) continue;
+      const p = this.spot(camera, at, 0, d, false);
+      if (p) out.push({ ...p, kind: "sick", progress: c.progress, mine: c.by === s.meId });
+    }
+    if (s.where === TISSUE && s.hungry) {
+      const cell = this.nearestCell(s, here);
+      if (cell >= 0) {
+        const [x, y, z] = world.data.cells[cell].p;
+        const d = Math.max(0, world.cellDistance(cell, s.eye.x, s.eye.y, s.eye.z));
+        const p = this.spot(camera, { x, y, z }, 0, d, true);
+        if (p) out.push({ ...p, kind: "cell" });
+      }
+    } else this.cell = -1;
+    if (trunk) {
+      const f = world.flow(s.eye.x, s.eye.y, s.eye.z, { x: 0, y: 0, z: 0 });
+      world.data.organs
+        .map((o, i) => ({ i, at: { x: o.mouth[0], y: o.mouth[1], z: o.mouth[2] } }))
+        .map((o) => ({ ...o, d: gap(o.at, s.eye), ahead: (o.at.x - s.eye.x) * f.x + (o.at.y - s.eye.y) * f.y + (o.at.z - s.eye.z) * f.z }))
+        .filter((o) => o.ahead > 0 && o.d < SHOW.exit)
+        .sort((a, b) => a.d - b.d)
+        .slice(0, 2)
+        .forEach(({ i, at, d }) => {
+          const p = this.spot(camera, at, 0, d, true);
+          const st = organStatus(s.fever, i, s.tick);
+          if (p) out.push({ ...p, kind: "exit", organ: ORGANS[i], closing: st === "closing", closed: st === "closed" });
+        });
+    }
+    if (s.way && s.where === TISSUE) {
+      const p = this.spot(camera, s.way, 0, gap(s.way, s.eye), true);
+      if (p) out.push({ ...p, kind: "way" });
+    }
+    for (const g of s.pings) {
+      const p = this.spot(camera, g.at, 0, gap(g.at, s.eye), true);
+      if (p) out.push({ ...p, kind: "ping", name: g.by });
+    }
+    return out;
+  }
+
+  /** The nearest cell worth entering, by a mix of distance and being in sight. Sticks with the last one unless another is clearly better. */
+  private nearestCell(s: Seen, organ: number): number {
+    const { world, burst } = this.space;
+    const busy = new Set(s.sick.filter((c) => c.by !== s.meId).map((c) => c.cell));
+    const score = (i: number): number => {
+      const c = world.data.cells[i];
+      if (c.organ !== organ || !c.enter || burst[i] || busy.has(i)) return Infinity;
+      return Math.max(0, gap({ x: c.p[0], y: c.p[1], z: c.p[2] }, s.eye) - (c.r[0] + c.r[1] + c.r[2]) / 3);
+    };
+    let best = this.cell >= 0 ? this.cell : -1;
+    let bestD = best >= 0 ? score(best) * 0.7 : SHOW.cell;
+    if (bestD === Infinity || bestD > SHOW.cell) {
+      best = -1;
+      bestD = SHOW.cell;
+    }
+    // Looking at every cell once in a while is plenty.
+    if (best < 0 || s.tick % 10 === 0) {
+      for (let i = 0; i < world.data.cells.length; i++) {
+        const d = score(i);
+        if (d < bestD) {
+          bestD = d;
+          best = i;
+        }
+      }
+    }
+    this.cell = best;
+    return best;
+  }
+}

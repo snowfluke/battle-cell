@@ -12,7 +12,11 @@ export interface OrganLook {
   /** Inside this organ's cells. */
   cell: Air & { wall: [string, string]; nucleus: CellLook; mito: CellLook };
   vessel: [string, string];
+  /** The lining seen from inside this organ's vessels, when it differs from the usual red. */
+  lining?: [string, string];
   wall: [string, string];
+  /** The edge is a pavement of flat cells instead of felted fibres. */
+  paved?: boolean;
   threads: Record<string, { color: string; band: number }>;
   cells: Record<string, CellLook>;
 }

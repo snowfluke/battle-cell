@@ -41,7 +41,8 @@ loop. Organs are built by `assets-src/world/<organ>.ts` and dressed by `client/r
 2. **The needle, 11 s.** It goes down through epidermis and dermis with all germs in it. Leave it when you like (any swim key, attack,
    or a tap). It ends in a vein, and who is still in it goes into the blood. Nobody can be hurt for 4 s after leaving.
 3. **Spread.** Ride the blood to other organs. Openings pass by on the loop with a sign on them; swim into one to get off.
-4. **Fever.** Four organs close one after another, each with 32 s of warning. Staying burns.
+4. **Fever.** Organs close in pairs, with 32 s of warning: five are open, then three, then one. Staying burns. A closed organ's vessels
+   clamp shut, so the blood carries nobody into the fire.
 5. **Last organ.** Its fever closes in on one spot. Last team alive wins. About four minutes in all.
 
 **Infecting.** Be inside a cell for 3.6 s. No button. It bursts: health, one strain level (up to five: more damage, more health), two
@@ -51,7 +52,9 @@ items. A ring on the cell shows everyone outside that somebody is busy in it.
 membrane is armour.
 
 **Fighting.** Hold attack. The target nearest the crosshair is marked and shots go for it (`shared/aim.ts`). Out of a fight for 5 s,
-wounds close.
+wounds close. The marker only lights when the attack will reach.
+
+**The quiet start.** Until 20 s after the needle is empty no bot attacks a person and no immune cell hunts anyone.
 
 **Immune system.** Attacking and infecting make you noticed (0-100). Noticed germs are searched for, hunted ones are chased through
 vessel walls. Nothing immune can get into a cell, but killer T cells spot sick cells and kill them with you inside. They come with the
@@ -67,7 +70,7 @@ colour, shape and marker; markers are drawn on top of everything at a fixed size
 | Category | In the world | Marker |
 |---|---|---|
 | You | your germ, brightly lit, always in the middle | none |
-| Enemy germ | hot orange-red rim light, glowing eyes | name and red health bar, orange-red |
+| Enemy germ | hot magenta rim light, glowing eyes | name and magenta health bar |
 | Teammate | cool blue rim light | name and blue bar; an arrow when far away |
 | Immune cell | big, white, violet nucleus, no eyes | shield: grey calm, yellow searching, red hunting you |
 | Item | same-size golden bubble with the thing in it | gold ring with a flat icon |
@@ -75,8 +78,11 @@ colour, shape and marker; markers are drawn on top of everything at a fixed size
 | Sick cell | glows lime | ring that fills |
 | Way out of the blood | a ring of light in the opening | sign with the organ's name |
 
-Colours: you and healthy choices `#c4f22a` lime; enemies `#ff4b1f`; teammates `#39b6ff`; items `#ffc21a`; immune white with
+Colours: you and healthy choices `#c4f22a` lime; enemies `#ff2e93` magenta (red would drown in blood); teammates `#39b6ff`; items `#ffc21a`; immune white with
 `#6b3cff`; danger `#ff2146`. Nothing in the scenery may come near these.
+
+A hit or a status effect never repaints a body: hits flash the outline, effects add something to it. No scenery may look like
+something to pick up: no loose little balls or capsules at item size.
 
 Never more than one line of instruction on screen. No text that only decorates.
 

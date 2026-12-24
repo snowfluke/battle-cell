@@ -89,6 +89,8 @@ export type Marker = { x: number; y: number; dist: number; edge: boolean } & (
   | { kind: "cell" }
   | { kind: "sick"; progress: number; mine: boolean }
   | { kind: "exit"; organ: OrganId; closing: boolean; closed: boolean }
+  /** The nearest vessel out of a closing organ. */
+  | { kind: "way" }
   | { kind: "spore"; name: string }
   | { kind: "ping"; name: string }
 );

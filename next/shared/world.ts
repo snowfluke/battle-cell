@@ -23,6 +23,8 @@ export interface TubeData {
   speed: number;
   /** x, y, z, radius, repeated. */
   pts: number[];
+  /** The branch that leads from the trunk into an organ. It pushes back once the organ has closed. */
+  gate?: boolean;
 }
 export interface CellData {
   organ: number;
@@ -171,6 +173,7 @@ export class World {
       this.tubeLength[id] = along;
     });
     for (const c of data.cells) grow(...c.p, Math.max(...c.r) + CELL_MARGIN);
+    this.roomsOf = data.organs.map((_, organ) => ({ rooms: data.rooms.filter((r) => r.organ === organ), doors: data.doors.filter((d) => d.organ === organ) }));
     this.seg = new Float32Array(seg);
     this.segTube = new Int32Array(segTube);
     this.segAt = new Float32Array(segAt);
@@ -258,8 +261,8 @@ export class World {
     return out;
   }
 
-  /** The stream at a point in a tube. Fast in the middle, slow at the wall, as in a real vessel. */
-  flow(x: number, y: number, z: number, out: V3): V3 {
+  /** The stream at a point in a tube. Fast in the middle, slow at the wall, as in a real vessel. `shut` marks closed organs. */
+  flow(x: number, y: number, z: number, out: V3, shut?: Uint8Array): V3 {
     const list = this.tubeGrid.find(x, y, z);
     const { from, to } = this.tubeGrid;
     const s = this.seg;
@@ -280,8 +283,10 @@ export class World {
       if (rho >= 1.05) continue;
       const tube = this.data.tubes[this.segTube[list[n]]];
       // A side branch wins over the trunk it leaves, so steering into its mouth is enough to be taken along.
-      const w = (1.06 - rho) ** 2 * (tube.kind === "trunk" ? 0.12 : 1);
-      const v = (w * tube.speed * (1 - 0.7 * rho * rho)) / Math.sqrt(bb);
+      // Where a vessel ends, its stream has arrived and the one that leads on takes over. Two streams that meet head-on would hold each other up.
+      const w = (1.06 - rho) ** 2 * (tube.kind === "trunk" ? 0.12 : 1) * (t === 1 ? 0.04 : 1);
+      const back = tube.gate && shut?.[tube.organ] ? -1 : 1;
+      const v = (back * w * tube.speed * (1 - 0.7 * rho * rho)) / Math.sqrt(bb);
       out.x += bx * v;
       out.y += by * v;
       out.z += bz * v;
@@ -367,11 +372,24 @@ export class World {
   // ---------- Rooms ----------
 
   readonly roomN: V3 = { x: 0, y: 1, z: 0 };
+  private readonly roomsOf: { rooms: RoomData[]; doors: DoorData[] }[];
   /** How far a point is from the outer edge of the space between cells. Negative outside. Sets roomN, which points inward. */
   room(x: number, y: number, z: number): number {
     let best = -1e9;
     const n = this.roomN;
-    for (const r of this.data.rooms) {
+    // Organs are far apart, so at most one of them matters.
+    let near = 0;
+    let nearD = Infinity;
+    this.data.organs.forEach((o, i) => {
+      const d = len3(x - o.c[0], y - o.c[1], z - o.c[2]) - o.r;
+      if (d < nearD) {
+        nearD = d;
+        near = i;
+      }
+    });
+    const own = this.roomsOf[near];
+    if (!own) return best;
+    for (const r of own.rooms) {
       const dx = x - r.c[0];
       const dy = y - r.c[1];
       const dz = z - r.c[2];
@@ -398,7 +416,7 @@ export class World {
         n.z = nz;
       }
     }
-    for (const r of this.data.doors) {
+    for (const r of own.doors) {
       const bx = r.b[0] - r.a[0];
       const by = r.b[1] - r.a[1];
       const bz = r.b[2] - r.a[2];
@@ -435,11 +453,17 @@ export class World {
   }
 }
 
-/** One match's copy of the body: the shared world, minus the cells that have burst. */
+/** One match's copy of the body: the shared world, minus the cells that have burst and the organs that have closed. */
 export class Space {
   readonly burst: Uint8Array;
+  /** 1 for every organ the fever has closed. Vessels into it clamp shut, so nobody is swept into the fire. */
+  readonly shut = new Uint8Array(ORGANS.length);
   constructor(readonly world: World) {
     this.burst = new Uint8Array(world.data.cells.length);
+  }
+
+  flow(p: V3, out: V3): V3 {
+    return this.world.flow(p.x, p.y, p.z, out, this.shut);
   }
 
   /** Free distance around a point for something that is `where`. Negative in a wall. */

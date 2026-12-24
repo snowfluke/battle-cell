@@ -83,7 +83,7 @@ export const TRAIT = {
 } as const;
 
 /** How far off the crosshair a target may be and still be picked, in radians. Thumbs get more help than a mouse. */
-export const ASSIST = { mouse: 0.28, touch: 0.62 } as const;
+export const ASSIST = { mouse: 0.4, touch: 0.62 } as const;
 
 // ---------- Growing stronger ----------
 
@@ -112,15 +112,15 @@ export const REVIVED_HEALTH = 50;
 /** The opening: seconds from the person to the skin, then seconds the needle takes from the skin to the vein. */
 export const BITE = { intro: 15, descend: 11, /** Nobody can be hurt this long after leaving the needle. */ safe: 4 } as const;
 
-/** Organs close one after another; the last one shrinks to nothing. Seconds after the needle is empty. */
+/** Organs close in pairs: five are open, then three, then one, and that one shrinks to nothing. Seconds after the needle is empty. */
 export const FEVER = {
   /** When each of the first four organs starts to burn. The warning comes `warn` seconds before. */
-  close: [48, 82, 114, 144],
+  close: [52, 52, 108, 108],
   warn: 32,
   /** Health lost a second in a closed organ, by how many are closed. */
-  dps: [4, 6, 8, 10],
+  dps: [5, 5, 9, 9],
   /** The last organ: from its full size to `r` over `shrink` seconds, after `wait`. */
-  last: { wait: 26, shrink: 58, r: 9, dps: 12 },
+  last: { wait: 28, shrink: 62, r: 9, dps: 12, /** Until the great vessels burn too. */ grace: 24 },
   temps: [37, 38, 39, 40, 41, 41.6],
 } as const;
 /** Medicine runs through the large vessels, so nobody can sit out the match in the blood. */
@@ -147,9 +147,9 @@ export interface ImmuneRule {
   sense: number;
 }
 export const IMMUNE: Record<ImmuneKind, ImmuneRule> = {
-  neutrophil: { name: "Neutrophil", health: 48, speed: 10.4, r: 4.4, core: 1.3, dmg: 11, reach: 1.6, every: 1.2, windup: 0.3, sense: 13 },
-  macrophage: { name: "Macrophage", health: 190, speed: 5.2, r: 8, core: 1.9, dmg: 26, reach: 3.2, every: 2.4, windup: 0.75, sense: 14 },
-  tcell: { name: "Killer T cell", health: 85, speed: 12.6, r: 3.3, core: 1.2, dmg: 15, reach: 1.6, every: 1.1, windup: 0.3, sense: 26 },
+  neutrophil: { name: "Neutrophil", health: 60, speed: 10.8, r: 4.4, core: 1.3, dmg: 14, reach: 1.6, every: 1.2, windup: 0.3, sense: 13 },
+  macrophage: { name: "Macrophage", health: 190, speed: 5.6, r: 8, core: 1.9, dmg: 32, reach: 3.2, every: 2.4, windup: 0.75, sense: 14 },
+  tcell: { name: "Killer T cell", health: 85, speed: 12.8, r: 3.3, core: 1.2, dmg: 19, reach: 1.6, every: 1.1, windup: 0.3, sense: 26 },
   twin: { name: "Twin", health: 45, speed: 14, r: 1.1, core: 0.95, dmg: 6, reach: 16, every: 0.7, windup: 0, sense: 34 },
 };
 /** Extra notice distance at full alert. */

@@ -15,8 +15,8 @@ export interface Quality {
   redDetail: [number, number];
 }
 export const QUALITY: Record<"high" | "low", Quality> = {
-  high: { range: 210, redCells: 1500, redDetail: [22, 7] },
-  low: { range: 130, redCells: 620, redDetail: [13, 4] },
+  high: { range: 200, redCells: 1300, redDetail: [16, 5] },
+  low: { range: 130, redCells: 560, redDetail: [12, 4] },
 };
 /** What infected tissue glows like. */
 export const GLOW = "#a6ff3d";
@@ -103,13 +103,13 @@ export class WorldView {
         this.scene.add(mesh);
       }
     };
-    use("vessels", this.lining(LINING, 0.052, false), "in");
+    use("vessels", this.lining(look.lining ?? LINING, 0.052, false), "in");
     use("vessels", this.lining(look.vessel, 0.052, true), "out", 5);
-    use("walls", shader(LINING_VERT, SHEET_FRAG, { uWallA: { value: lin(look.wall[0]) }, uWallB: { value: lin(look.wall[1]) } }, { side: THREE.DoubleSide }), "out");
+    use("walls", shader(LINING_VERT, SHEET_FRAG, { uWallA: { value: lin(look.wall[0]) }, uWallB: { value: lin(look.wall[1]) }, uTile: { value: this.tile }, uPaved: { value: look.paved ? 1 : 0 } }, { side: THREE.DoubleSide }), "out");
     for (const [name, t] of Object.entries(look.threads)) use(name, shader(THREAD_VERT, THREAD_FRAG, { uColor: { value: lin(t.color) }, uBand: { value: t.band } }), "out");
     const cells = new CellsView(data.cells.flatMap((c, i) => (c.organ === organ ? [{ id: i, data: c }] : [])), look.cells, GLOW);
     tissue.add(cells.group);
-    const blood = new BloodView(data.tubes.filter((t) => t.organ === organ), 0.1, this.quality.redCells, this.quality.redDetail);
+    const blood = new BloodView(data.tubes.filter((t) => t.organ === organ), 0.1, this.quality.redCells, this.quality.redDetail, look.vessel[1]);
     this.scene.add(tissue, blood.mesh);
     this.organs.set(id, { tissue, parts, cells, blood });
   }
@@ -184,7 +184,7 @@ export class WorldView {
       for (const p of v.parts) {
         p.mesh.visible = near && (p.when === "in") === (where === TUBE) && p.part.centre.distanceTo(cam) - p.part.radius < range && this.frustum.intersectsSphere(p.part.geometry.boundingSphere as THREE.Sphere);
       }
-      if (near) v.blood.update(range);
+      if (near) v.blood.update(range, where === TISSUE);
       if (v.tissue.visible) v.cells.update(this.frustum, range, this.space.burst, glow);
     }
   }

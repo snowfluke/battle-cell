@@ -66,7 +66,7 @@ export class CellRoom {
     const g = new THREE.IcosahedronGeometry(1, detail);
     const mesh = new THREE.InstancedMesh(g, shader(CELL_VERT, CELL_FRAG, {
       uCyto: { value: lin(look.cyto) }, uDeep: { value: lin(look.deep) }, uNuc: { value: lin(look.nuc) }, uOrg: { value: lin(look.org) },
-      uLobes: { value: 1 }, uRim: { value: look.rim ?? 0.5 }, uGrain: { value: look.grain ?? 0.62 }, uGlowColor: { value: lin("#000") },
+      uLobes: { value: 1 }, uRim: { value: look.rim ?? 0.5 }, uGrain: { value: look.grain ?? 0.62 }, uGloss: { value: look.gloss ?? 1 }, uGlowColor: { value: lin("#000") },
     }), list.length);
     const lookA = new Float32Array(list.length * 4);
     const nucA = new Float32Array(list.length * 4);

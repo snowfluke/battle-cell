@@ -24,8 +24,12 @@ export type ClientMsg =
   | JoinMsg
   | { t: "team"; team: number }
   | { t: "start" }
+  /** Has seen enough of the opening. When everyone has, it ends early. */
+  | { t: "skip" }
   | { t: "setup"; mode: Mode }
   | { t: "germ"; germ: Germ; tint: number }
+  /** While dead: whose eyes to look through. */
+  | { t: "watch"; id: number }
   | { t: "ping"; x: number; y: number; z: number }
   | { t: "sync"; at: number };
 

@@ -116,7 +116,7 @@ export function stepBody(b: Body, input: Input, space: Space, lim: Limits): void
   const inTube = b.where === TUBE;
   let trunk = false;
   if (inTube) {
-    space.world.flow(b.x, b.y, b.z, stream);
+    space.flow(b, stream);
     space.world.tube(b.x, b.y, b.z);
     const t = space.world.nearTube;
     trunk = t >= 0 && space.world.data.tubes[t].kind === "trunk";
@@ -130,7 +130,7 @@ export function stepBody(b: Body, input: Input, space: Space, lim: Limits): void
     b.vz = b.dashZ * s;
   } else {
     // The great vessels are wide and quick, so steering across them has to be quick too.
-    const s = SWIM * lim.speed * (trunk ? 2.6 : b.where >= 0 ? 0.85 : 1);
+    const s = SWIM * lim.speed * (trunk ? 3.2 : b.where >= 0 ? 0.85 : 1);
     const dx = wx * s - b.vx;
     const dy = wy * s - b.vy;
     const dz = wz * s - b.vz;

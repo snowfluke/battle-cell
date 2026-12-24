@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { TubeData } from "../../shared/world.ts";
-import { RED_FRAG, RED_VERT, env, shader } from "./shaders.ts";
+import { RED_FRAG, RED_VERT, env, lin, shader } from "./shaders.ts";
 
 const COLS = 64;
 
@@ -37,8 +37,9 @@ export class BloodView {
   private readonly spin: THREE.InstancedBufferAttribute;
   private readonly geometry = new THREE.InstancedBufferGeometry();
   private readonly at = new THREE.Vector3(1e9, 0, 0);
+  private readonly veiled = { value: 0 };
 
-  constructor(tubes: TubeData[], share: number, private readonly most: number, detail: [number, number]) {
+  constructor(tubes: TubeData[], share: number, private readonly most: number, detail: [number, number], wall: string) {
     const data = new Float32Array((COLS + 1) * tubes.length * 4);
     let seed = 5;
     const rnd = () => (seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) / 0x7fffffff;
@@ -74,13 +75,14 @@ export class BloodView {
     this.spin.setUsage(THREE.DynamicDrawUsage);
     this.geometry.setAttribute("flow", this.flow);
     this.geometry.setAttribute("spin", this.spin);
-    const material = shader(RED_VERT, RED_FRAG, { uCurves: { value: curves }, uBeat: { value: 0 } }, { side: THREE.DoubleSide, defines: { COLS } });
+    const material = shader(RED_VERT, RED_FRAG, { uCurves: { value: curves }, uVeil: { value: lin(wall) }, uVeiled: this.veiled }, { side: THREE.DoubleSide, defines: { COLS } });
     this.mesh = new THREE.Mesh(this.geometry, material);
     this.mesh.frustumCulled = false;
   }
 
-  /** Keeps only the vessels near the camera in the draw, nearest first. */
-  update(range: number): void {
+  /** Keeps only the vessels near the camera in the draw, nearest first. `outside`: seen through the vessel wall. */
+  update(range: number, outside: boolean): void {
+    this.veiled.value = outside ? 0.62 : 0;
     const cam = env.uCam.value;
     if (this.at.distanceToSquared(cam) < 64) return;
     this.at.copy(cam);
@@ -127,7 +129,7 @@ export class TorrentView {
     g.setAttribute("flow", new THREE.InstancedBufferAttribute(flow, 4));
     g.setAttribute("spin", new THREE.InstancedBufferAttribute(spin, 4));
     g.instanceCount = count;
-    this.mesh = new THREE.Mesh(g, shader(RED_VERT, RED_FRAG, { uCurves: { value: curves }, uBeat: { value: 0 }, ...this.u }, { side: THREE.DoubleSide, defines: { COLS: LOOP_COLS, TRUNK: 1, WINDOW: `${WINDOW}.0` } }));
+    this.mesh = new THREE.Mesh(g, shader(RED_VERT, RED_FRAG, { uCurves: { value: curves }, uVeil: { value: lin("#000") }, uVeiled: { value: 0 }, ...this.u }, { side: THREE.DoubleSide, defines: { COLS: LOOP_COLS, TRUNK: 1, WINDOW: `${WINDOW}.0` } }));
     this.mesh.frustumCulled = false;
   }
   /** `along` is the player's place on the loop, `travel` how far the middle of the stream has come. */

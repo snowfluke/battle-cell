@@ -3,6 +3,10 @@ import { ORGANS, World, type CellData, type DoorData, type OrganId, type RoomDat
 import { add, cross, dist, dot, len, mix, norm, sub, xyz, type P, type PR, type Quat } from "./vec.ts";
 
 /** Threads and sheets that are only looked at. Swimmers push them aside. */
+/** How far behind the edge of an organ's free space something lies that follows its bumpy wall. Always above zero for a base of 2.2 or more. */
+export const behindEdge = (base: number, x: number, y: number, z: number): number =>
+  base + 1.4 * Math.sin(x * 0.11 + Math.sin(z * 0.07) * 2) * Math.sin(z * 0.13 + y * 0.09) + 0.8 * Math.sin(y * 0.21 + x * 0.05);
+
 export interface Strand {
   type: string;
   pts: PR[];

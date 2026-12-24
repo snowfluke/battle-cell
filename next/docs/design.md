@@ -47,9 +47,9 @@ loop. Organs are built by `assets-src/world/<organ>.ts` and dressed by `client/r
 3. **Spread.** Ride the blood to other organs. Openings pass by on the loop with a lit ring and a sign; swim into one to get off.
 4. **Fever.** Organs close in pairs, with 32 s of warning: five are open, then three, then one. Players are told that they "burn", which
    says what happens to those who stay. A closed organ's vessels
-   clamp shut, so the blood carries nobody into the fire. From the warning on, its vessel walls let germs in but not back out, and the view
-   turns with the stream: whoever follows the "Way out" sign and just keeps swimming ahead gets out. The sign goes to the next spot in plain
-   sight on a way that exists (`Nav.guide`), and it also leads into the last circle.
+   clamp shut, so the blood carries nobody into the fire. From the warning on, its vessel walls let germs in but not back out, blood
+   runs 1.7 times faster there (fever widens vessels), and the view turns with the stream: whoever follows the "Way out" sign and just keeps swimming ahead gets out. The sign goes to the next spot in plain
+   sight on a way that exists (`Nav.guide`), and it also leads into the last circle. In the blood the fever does half its damage.
    With one organ left, all blood goes there. Waves of medicine run through the great vessels, each stronger than the last.
 5. **Last organ.** Its fever closes in on one spot. Last team alive wins. About four minutes in all.
 

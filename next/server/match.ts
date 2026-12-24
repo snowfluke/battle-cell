@@ -563,7 +563,9 @@ export class Match {
     for (const f of this.fighters) {
       if (f.life !== "alive" && f.life !== "spore") continue;
       const dps = feverDps(this.fever, this.world, f.body, this.tickNo);
-      if (dps > 0) this.strike(f, dps * DT, null, "fever", null, 0);
+      // In the vessels of an organ that has closed one is already on the way out, and the stream takes its time.
+      const leaving = f.where === TUBE && this.space.shut[this.organOf(f.body)] === 1;
+      if (dps > 0) this.strike(f, dps * (leaving ? FEVER.inBlood : 1) * DT, null, "fever", null, 0);
       const wave = f.life === "alive" ? this.medicineOn(f) : -1;
       if (wave >= 0) this.strike(f, (MEDICINE.dps + MEDICINE.more * wave) * DT, null, "medicine", null, 0);
     }

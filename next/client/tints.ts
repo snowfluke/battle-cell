@@ -1,9 +1,8 @@
-import type { Germ } from "../../shared/rules.ts";
+import type { Germ } from "../shared/rules.ts";
 
 /**
  * The six colour variants of each germ (body, accent), in the order of the `tint` number on the wire, so a swatch
  * shows the colour the germ will really be.
- * ponytail: a copy of TINTS in client/render/germs-view.ts, which does not export it; import it once it does.
  */
 export const TINTS: Record<Germ, readonly (readonly [string, string])[]> = {
   virus: [["#d9b98a", "#f2e0b8"], ["#c99c5e", "#efd391"], ["#96b092", "#d3e4c6"], ["#94a3c4", "#d0d9ee"], ["#c4958f", "#efd0c8"], ["#a993ba", "#dfd0e8"]],

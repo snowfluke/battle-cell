@@ -1,4 +1,4 @@
-import { mesh, prune, solveFlow, wind, type Net, type Recipe, type Builder } from "./builder.ts";
+import { behindEdge, mesh, prune, solveFlow, wind, type Net, type Recipe, type Builder } from "./builder.ts";
 import { add, cross, dist, dot, len, mix, norm, quatTo, sub, xyz, type P, type PR } from "./vec.ts";
 
 /**
@@ -179,14 +179,10 @@ function openings(all: Sac[], b: Builder): Door[] {
 }
 
 /**
- * How far behind the collision wall bake.ts draws the wall (its `bump`). The capillaries follow it, so they stand out of
- * the wall by the same amount everywhere instead of sinking into it and coming up again.
+ * Where the capillaries lie. They follow the wall bake.ts draws, so they stand out of it by the same amount everywhere instead of sinking
+ * into it and coming up again, and a little nearer than the wall, so that a germ can press against them.
  */
-// ponytail: a copy of roomWalls' bump in bake.ts; if that changes, export it from there and import it here.
-function bump(p: P): number {
-  const [x, y, z] = add(p, CENTRE);
-  return 1.6 + 1.4 * Math.sin(x * 0.11 + Math.sin(z * 0.07) * 2) * Math.sin(z * 0.13 + y * 0.09) + 0.8 * Math.sin(y * 0.21 + x * 0.05);
-}
+const bump = (p: P): number => behindEdge(1.6, ...add(p, CENTRE));
 
 /** Lays a point onto the wall of one sac, `deep` units behind the collision wall. */
 function press(s: Sac, p: P, deep: number): P {

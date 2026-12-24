@@ -603,3 +603,26 @@ test("a teammate's health is told as a share of what that germ can have", () => 
   mate.health = mate.maxHealth / 2;
   expect(m.view(me, me).mates[0].health).toBeCloseTo(50, 5);
 });
+
+test("the fever does half its damage to whoever is already in the blood", () => {
+  const m = quiet(["virus", "virus"]);
+  const [me, other] = m.fighters;
+  const organ = m.fever.order[0];
+  m.tickNo = m.fever.at[0] + 5 * TICK_HZ;
+  // In the middle of the organ, or the stream would have it outside within these two seconds.
+  const inside = nav.vessels[organ].map((id) => nav.spots[id]).filter((p) => {
+    world.tube(p.x, p.y, p.z);
+    return world.organAt(p.x, p.y, p.z) === organ && world.data.tubes[world.nearTube].kind === "capillary";
+  });
+  put(me, inside[Math.floor(inside.length / 2)]);
+  me.body.where = TUBE;
+  put(other, nav.spots[nav.tissue[organ][5]]);
+  me.health = other.health = 1e6;
+  run(m, 2, () => {
+    m.receive(me, still());
+    m.receive(other, still());
+  }, () => false);
+  const [inBlood, outside] = [1e6 - me.health, 1e6 - other.health];
+  expect(outside).toBeCloseTo(2 * FEVER.dps[1], 0);
+  expect(inBlood / outside).toBeCloseTo(FEVER.inBlood, 1);
+});

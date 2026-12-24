@@ -130,6 +130,8 @@ export const FEVER = {
   warn: 32,
   /** Health lost a second in a closed organ, by how many are closed. */
   dps: [5, 5, 9, 9],
+  /** Share of that for whoever has made it into the blood there. */
+  inBlood: 0.5,
   /** The last organ: from its full size to `r` over `shrink` seconds, after `wait`. */
   last: { wait: 28, shrink: 62, r: 9, dps: 12, /** Until the great vessels burn too. */ grace: 24 },
   temps: [37, 38, 39, 40, 41, 41.6],

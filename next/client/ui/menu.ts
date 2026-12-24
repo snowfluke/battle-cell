@@ -3,7 +3,7 @@ import { GERM, GERM_TEXT, GERMS, MODES, SLOTS, type Germ, type Mode } from "../.
 import type { Settings } from "../settings.ts";
 import { button, byId, choice, el, ordinal, setText, show } from "./dom.ts";
 import { GERM_ICON, icon } from "./icons.ts";
-import { TINTS } from "./tints.ts";
+import { TINTS } from "../tints.ts";
 
 const MODE_OPTIONS: { value: Mode; text: string }[] = [
   { value: "solo", text: "Solo" }, { value: "duo", text: "Duo" }, { value: "squad", text: "Squad of 4" },

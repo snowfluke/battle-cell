@@ -467,6 +467,9 @@ export class World {
   }
 }
 
+/** How much faster blood runs through an organ that burns or soon will. Fever widens vessels, and whoever leaves in time has to get out in time. */
+const RUSH = 1.7;
+
 /** One match's copy of the body: the shared world, minus the cells that have burst and the organs that have closed. */
 export class Space {
   readonly burst: Uint8Array;
@@ -480,6 +483,12 @@ export class Space {
 
   flow(p: V3, out: V3): V3 {
     this.world.flow(p.x, p.y, p.z, out, this.shut);
+    const organ = this.world.organAt(p.x, p.y, p.z);
+    if (organ >= 0 && this.leaving[organ]) {
+      out.x *= RUSH;
+      out.y *= RUSH;
+      out.z *= RUSH;
+    }
     let open = -1;
     let count = 0;
     this.shut.forEach((s, i) => {

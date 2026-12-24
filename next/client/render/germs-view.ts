@@ -4,6 +4,7 @@ import { angleDelta, clamp, lookDir, smoothstep, TAU } from "../../shared/math.t
 import type { Germ } from "../../shared/rules.ts";
 import { GERMS, IMMUNE, MAX_MEMBRANE } from "../../shared/rules.ts";
 import type { GermState, ImmuneState, Side } from "../state.ts";
+import { TINTS } from "../tints.ts";
 import type { Models } from "./models.ts";
 import { ball } from "./ball.ts";
 import { env, lin, makeNoise, shader } from "./shaders.ts";
@@ -17,15 +18,7 @@ import { env, lin, makeNoise, shader } from "./shaders.ts";
 /** The rim and the eyes. Nothing in the scenery comes near these. */
 export const SIDE_COLOR: Record<Side, THREE.Color> = { me: lin("#c4f22a"), mate: lin("#39b6ff"), foe: lin("#ff2e93") };
 
-/** Six quiet colour variants each: body and accent. The last pair is the pale twin. */
-const TINTS: Record<Germ, [string, string][]> = {
-  virus: [["#d9b98a", "#f2e0b8"], ["#c99c5e", "#efd391"], ["#96b092", "#d3e4c6"], ["#94a3c4", "#d0d9ee"], ["#c4958f", "#efd0c8"], ["#a993ba", "#dfd0e8"]],
-  bacterium: [["#8fab72", "#cfc885"], ["#b39c5c", "#dcc48a"], ["#6fa192", "#aecdb0"], ["#a3a498", "#d3ceb6"], ["#b58862", "#dcb388"], ["#8592ae", "#b9c2d2"]],
-  fungus: [["#6f9486", "#c4d8b6"], ["#8b8d55", "#cec88a"], ["#b08e56", "#e6ca90"], ["#858992", "#c8c8cc"], ["#a37560", "#dcb298"], ["#9492ae", "#d2cde0"]],
-  amoeba: [["#c6bd9c", "#8a7d58"], ["#afc2a8", "#62805f"], ["#cfb298", "#93694f"], ["#aeb8cc", "#616c8c"], ["#c4aac2", "#7d5f82"], ["#9fc2c0", "#52807e"]],
-  parasite: [["#a89cd4", "#543088"], ["#8eaed2", "#33488c"], ["#c296c0", "#722a72"], ["#8ec2b8", "#2c6c66"], ["#bfa8c4", "#6c3c6a"], ["#a4aecc", "#3c4070"]],
-  prion: [["#aab0c2", "#e6e8f0"], ["#c2b494", "#f1e8cc"], ["#a37e72", "#e0c0ae"], ["#849294", "#d0dada"], ["#9c8ab2", "#ded0ee"], ["#8fa078", "#d6dec0"]],
-};
+/** Body and accent of a twin: paler than any germ. */
 const PALE: [string, string] = ["#cfd9c8", "#eceee0"];
 
 /** Which germ a shader is for. 0 is the spore capsule, 7 the threads. */
@@ -569,7 +562,7 @@ export class GermsView {
   constructor(models: Models, quality: "high" | "low") {
     env.uNoise.value ??= makeNoise();
     this.detail = quality === "high" ? 34 : 19;
-    const pair = ([base, accent]: [string, string]) => ({ base: lin(base), accent: lin(accent) });
+    const pair = ([base, accent]: readonly [string, string]) => ({ base: lin(base), accent: lin(accent) });
     this.colours = Object.fromEntries(GERMS.map((g) => [g, [...TINTS[g], PALE].map(pair)])) as GermsView["colours"];
 
     const material = (germ: number, defines: Record<string, number> = {}, options: Partial<THREE.ShaderMaterialParameters> = {}) =>

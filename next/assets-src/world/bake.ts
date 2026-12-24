@@ -1,7 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { ORGANS, Space, TISSUE, World, type OrganId, type WorldData } from "../../shared/world.ts";
-import { Builder, emptyWorld, type Recipe, type Strand } from "./builder.ts";
+import { Builder, behindEdge, emptyWorld, type Recipe, type Strand } from "./builder.ts";
 import { blocksAround, pack, skinOf, threads, type Surface } from "./mesher.ts";
 import { brain } from "./brain.ts";
 import { liver } from "./liver.ts";
@@ -97,8 +97,7 @@ function roomWalls(w: World, organ: number): Surface[] {
   const o = w.data.organs[organ];
   const h = 5;
   const size = 4 * h;
-  const bump = (x: number, y: number, z: number) => 2.4 + 1.4 * Math.sin(x * 0.11 + Math.sin(z * 0.07) * 2) * Math.sin(z * 0.13 + y * 0.09) + 0.8 * Math.sin(y * 0.21 + x * 0.05);
-  const f = (x: number, y: number, z: number) => w.room(x, y, z) + bump(x, y, z);
+  const f = (x: number, y: number, z: number) => w.room(x, y, z) + behindEdge(2.4, x, y, z);
   /** The search areas of neighbouring organs overlap; each may only draw its own edge. */
   const mine = (x: number, y: number, z: number) => w.data.organs.every((q, i) => i === organ || Math.hypot(x - q.c[0], y - q.c[1], z - q.c[2]) - q.r > Math.hypot(x - o.c[0], y - o.c[1], z - o.c[2]) - o.r);
   function* blocks(): Generator<[number, number, number]> {

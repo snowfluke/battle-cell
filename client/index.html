@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Battle Cell</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, interactive-widget=overlays-content" />
+    <meta name="theme-color" content="#1c0b26" />
+    <meta name="description" content="24 diseases fight inside one human body, and its immune system fights them all. Plays in the browser, alone or in teams." />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta property="og:title" content="Battle Cell" />
+    <meta property="og:description" content="24 diseases, one body. Join the match." />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icon.png" />
+    <link rel="apple-touch-icon" href="/icon.png" />
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <canvas id="view" aria-label="Game view"></canvas>
+
+    <div id="boot"><p id="boot-text" role="status">Loading</p></div>
+
+    <main id="menu" hidden>
+      <h1><span>Battle</span> <span>Cell</span></h1>
+      <form id="strip"></form>
+    </main>
+
+    <section id="lobby" aria-label="Lobby" hidden></section>
+
+    <div id="hud" hidden>
+      <div id="hurt"></div>
+      <div id="numbers" aria-hidden="true"></div>
+      <div id="topbar">
+        <span id="temperature" role="img" aria-label="Body temperature"></span>
+        <span id="fever"></span>
+        <span id="left"></span>
+        <span id="kills"></span>
+        <span id="scale" hidden><i></i><span id="scale-text"></span></span>
+      </div>
+      <canvas id="map" aria-label="Map"></canvas>
+      <p id="map-hint" hidden>Tap the map to mark a spot for your team</p>
+      <ul id="mates"></ul>
+      <ul id="feed" aria-live="polite"></ul>
+      <p id="say" hidden></p>
+      <p id="banner" role="status" hidden></p>
+      <p id="danger" role="alert" hidden><b></b><span></span></p>
+      <p id="look-hint" hidden>Click to aim</p>
+      <div id="cross" aria-hidden="true"></div>
+      <div id="progress" hidden></div>
+      <button id="prompt" type="button" hidden><kbd>E</kbd><span id="prompt-text"></span></button>
+      <div id="watch" hidden>
+        <p id="watch-note"></p>
+        <p id="watch-name"></p>
+        <button id="watch-leave" type="button">Play again</button>
+      </div>
+      <div id="alert"><i></i><span id="alert-text"></span></div>
+      <div id="health" role="img" aria-label="Health">
+        <i id="health-fill"></i><i id="membrane-fill"></i><span id="health-text"></span>
+      </div>
+      <button id="btn-trait" type="button"><kbd>R</kbd><span id="trait-name"></span><b id="trait-time"></b></button>
+      <div id="slots"></div>
+      <div id="stick"><i id="knob"></i></div>
+      <div id="pad">
+        <button id="btn-attack" type="button"><span id="attack-count"></span></button>
+        <button id="btn-jump" type="button">Jump</button>
+        <button id="btn-dash" type="button">Dash</button>
+        <button id="btn-heal" type="button" aria-label="Eat sugar"><span id="heal-count"></span></button>
+        <button id="btn-throw" type="button" hidden><span id="throw-count"></span></button>
+        <button id="btn-swap" type="button" hidden>Swap</button>
+      </div>
+      <button id="btn-menu" type="button">Menu</button>
+    </div>
+
+    <section id="results" aria-label="Results" hidden></section>
+    <dialog id="settings" aria-label="Settings"></dialog>
+    <p id="notice" role="alert" hidden></p>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,9 @@
+{
+  "name": "Battle Cell",
+  "short_name": "Battle Cell",
+  "start_url": "/",
+  "display": "fullscreen",
+  "background_color": "#1c0b26",
+  "theme_color": "#1c0b26",
+  "icons": [{ "src": "/icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }]
+}

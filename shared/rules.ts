@@ -174,13 +174,14 @@ export const EXECUTE = { seconds: 2.4, dmg: 34 } as const;
 
 // ---------- Words ----------
 
+/** Short enough for one line each on the start screen. */
 export const GERM_TEXT: Record<Germ, { attack: string; trait: string; size: string }> = {
-  virus: { attack: "Sends out virions that chase their target.", trait: "Lunges at a target and drinks its health.", size: "One virus is 0.1 µm. You are a stolen bubble with dozens inside." },
-  bacterium: { attack: "Spits toxin, fast and far.", trait: "Splits off a twin that fights beside you.", size: "3 µm long, the true size." },
-  fungus: { attack: "Blows a cloud of spores at everything in front.", trait: "Threads shoot out and hold everyone near you.", size: "3 µm across, the true size of a mould spore." },
-  amoeba: { attack: "Lashes out with one long arm and pulls its target in.", trait: "Soaks up damage for two seconds, then heals from it.", size: "A real one is 15 µm. This one has not eaten in weeks." },
-  parasite: { attack: "Drills straight at its target.", trait: "Turns nearly invisible, and the immune system forgets you.", size: "Up to 14 µm long but only 1 µm thin. It really does arrive by mosquito." },
-  prion: { attack: "A ray that hurts more the longer it stays on one target.", trait: "Turns the nearest immune cell to your side.", size: "A single prion is far too small to see. You are a tangle of them." },
+  virus: { attack: "They chase their target.", trait: "Lunges and drinks health.", size: "0.1 µm. You are a bubble of dozens." },
+  bacterium: { attack: "Fast, and reaches far.", trait: "A twin fights beside you.", size: "3 µm long, as you see it." },
+  fungus: { attack: "A cloud over everything ahead.", trait: "Threads hold everyone near.", size: "3 µm across, as you see it." },
+  amoeba: { attack: "One long arm pulls its target in.", trait: "Soaks up damage, then heals.", size: "15 µm. This one has not eaten in weeks." },
+  parasite: { attack: "Dashes straight at its target.", trait: "Hides you from everyone.", size: "14 µm long, but only 1 µm thin." },
+  prion: { attack: "Hurts more while it holds.", trait: "An immune cell changes sides.", size: "Far below 0.1 µm. You are a tangle." },
 };
 export const ORGAN_TEXT: Record<OrganId, { name: string; fact: string }> = {
   skin: { name: "Skin", fact: "Loose ropes of collagen. Room to swim, few places to hide." },

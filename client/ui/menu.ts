@@ -10,28 +10,13 @@ const MODE_OPTIONS: { value: Mode; text: string }[] = [
 ];
 
 /** Germ, colour, and in plain words what that germ does. Used by the start screen and by the lobby. */
-function germPicker(germ: Germ, tint: number, onPick: (germ: Germ, tint: number) => void): HTMLElement {
+function germPicker(germ: Germ, tint: number, onPick: (germ: Germ, tint: number) => void): { root: HTMLElement; set(germ: Germ, tint: number): void } {
   let picked = germ;
   let colour = tint;
-  const about = el("div", { class: "about" });
-  const describe = () => {
-    const text = GERM_TEXT[picked];
-    const def = GERM[picked];
-    const line = (label: string, ...body: string[]) => el("p", {}, el("b", {}, label), ...body);
-    about.replaceChildren(
-      el("h2", {}, def.name),
-      line(`Attack: ${def.attack.name}. `, text.attack),
-      line(`Trait: ${def.trait.name}. `, text.trait),
-      line("True size. ", text.size),
-    );
-  };
-
   const germs = el("div", { class: "germs", role: "radiogroup", "aria-label": "Disease" });
   const germButtons = GERMS.map((g) => {
     const b = button(GERM[g].name, () => {
-      picked = g;
-      mark();
-      describe();
+      set(g, colour);
       onPick(picked, colour);
     }, { role: "radio" });
     b.prepend(icon(GERM_ICON[g]));
@@ -41,25 +26,35 @@ function germPicker(germ: Germ, tint: number, onPick: (germ: Germ, tint: number)
   const tints = el("div", { class: "tints", role: "radiogroup", "aria-label": "Colour" });
   const tintButtons = TINTS[germ].map((_, i) => {
     const b = button("", () => {
-      colour = i;
-      mark();
+      set(picked, i);
       onPick(picked, colour);
     }, { role: "radio", "aria-label": `Colour ${i + 1}` });
     tints.append(b);
     return b;
   });
-  function mark(): void {
-    germButtons.forEach((b, i) => b.setAttribute("aria-checked", String(GERMS[i] === picked)));
+  // All six lie on the same spot and only the picked one shows, so the longest sets the height and nothing below ever moves.
+  const facts = GERMS.map((g) => {
+    const row = (label: string, ...body: (Node | string)[]) => el("div", {}, el("dt", {}, label), el("dd", {}, ...body));
+    return el("dl", {},
+      row("Attack", el("b", {}, `${GERM[g].attack.name}. `), GERM_TEXT[g].attack),
+      row("Trait", el("b", {}, `${GERM[g].trait.name}. `), GERM_TEXT[g].trait),
+      row("True size", GERM_TEXT[g].size),
+    );
+  });
+  function set(g: Germ, i: number): void {
+    picked = g;
+    colour = i;
+    germButtons.forEach((b, k) => b.setAttribute("aria-checked", String(GERMS[k] === picked)));
+    facts.forEach((f, k) => f.classList.toggle("on", GERMS[k] === picked));
     // Each germ has its own six colours.
-    tintButtons.forEach((b, i) => {
-      b.setAttribute("aria-checked", String(i === colour));
-      b.style.setProperty("--tint", TINTS[picked][i][0]);
-      b.style.setProperty("--accent", TINTS[picked][i][1]);
+    tintButtons.forEach((b, k) => {
+      b.setAttribute("aria-checked", String(k === colour));
+      b.style.setProperty("--tint", TINTS[picked][k][0]);
+      b.style.setProperty("--accent", TINTS[picked][k][1]);
     });
   }
-  mark();
-  describe();
-  return el("div", { class: "pick" }, germs, tints, about);
+  set(germ, tint);
+  return { root: el("div", { class: "pick" }, germs, tints, el("div", { class: "about" }, ...facts)), set };
 }
 
 export interface MenuActions {
@@ -117,7 +112,7 @@ export class Menu {
         ];
     sheet.replaceChildren(
       el("h1", {}, "Battle Cell"),
-      picker,
+      picker.root,
       el(
         "div",
         { class: "go" },
@@ -149,8 +144,8 @@ export class LobbyView {
   private readonly root = byId("lobby");
   private readonly countdown = el("p", { class: "countdown", role: "timer" });
   private endsAt: number | null = null;
-  private picker: HTMLElement | null = null;
-  private pickerKey = "";
+  /** Kept from one message to the next: the room is sent again on every change, and the picker must not go away under the finger. */
+  private picker: ReturnType<typeof germPicker> | null = null;
 
   constructor(private readonly act: LobbyActions) {
     setInterval(() => this.tick(), 250);
@@ -172,16 +167,12 @@ export class LobbyView {
     const hostName = room.players.find((p) => p.id === room.host)?.name ?? "the host";
     const me = room.players.find((p) => p.id === room.you);
 
-    // The room is sent again on every change; keep the picker so it does not jump under the finger.
-    const key = me ? `${me.germ} ${me.tint}` : "";
-    if (key !== this.pickerKey) {
-      this.pickerKey = key;
-      this.picker = me ? germPicker(me.germ, me.tint, (g, tint) => act.germ(g, tint)) : null;
-    }
+    if (me && this.picker) this.picker.set(me.germ, me.tint);
+    else this.picker = me ? germPicker(me.germ, me.tint, (g, tint) => act.germ(g, tint)) : null;
     const parts: (Node | null)[] = [
       el("div", { class: "head" }, el("h1", {}, `Room ${room.code}`), button("Invite friends", () => act.invite())),
       el("p", { class: "count" }, `${room.players.length} of ${SLOTS} places taken. Bots fill the rest.`),
-      this.picker,
+      this.picker?.root ?? null,
       room.private && host ? choice("Team size", MODE_OPTIONS, room.mode, (m) => act.setup(m)).root : null,
       size === 1 ? this.names(room) : this.teams(room, size),
       el(

@@ -278,7 +278,7 @@ function covered(): { left: number; bottom: number } {
   const panel = [byId("strip"), byId("lobby"), byId("results")].find((p) => p.getClientRects().length > 0);
   if (!panel) return { left: 0, bottom: 0 };
   const r = panel.getBoundingClientRect();
-  return r.width > innerWidth * 0.8 ? { left: 0, bottom: r.height } : { left: r.width, bottom: 0 };
+  return r.width > innerWidth * 0.8 ? { left: 0, bottom: r.height } : { left: r.right, bottom: 0 };
 }
 function frame(ms: number): void {
   requestAnimationFrame(frame);

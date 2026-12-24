@@ -182,12 +182,16 @@ input[type="range"] {
   padding: 8px 10px;
   white-space: nowrap;
 }
+/* The same weight for all: a picked one that turns bold gets wider and pushes its neighbours. */
+.choice button,
+.germs button {
+  font-weight: 600;
+}
 .choice button[aria-checked="true"],
 .germs button[aria-checked="true"] {
   border-color: var(--white);
   background: var(--white);
   color: var(--ink);
-  font-weight: 700;
 }
 .row {
   display: flex;
@@ -214,22 +218,38 @@ input[type="range"] {
   pointer-events: none;
 }
 .sheet {
+  --pad: 16px;
+  /* Room under the buttons that stay at the lower edge. */
+  --foot: var(--pad);
+  /* One column for all labels, so the fields line up. */
+  --label: 70px;
   position: fixed;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  width: min(440px, 46vw);
+  top: var(--t);
+  bottom: var(--b);
+  left: var(--l);
+  width: min(396px, 46vw);
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: calc(var(--t) + 10px) 20px calc(var(--b) + 6px) calc(var(--l) + 10px);
+  gap: 12px;
+  padding: var(--pad);
   overflow: auto;
   overscroll-behavior: contain;
+  border-radius: 14px;
   background: rgba(28, 11, 38, 0.95);
   pointer-events: auto;
 }
 .sheet > * {
   flex: none;
+}
+.sheet h1 {
+  font-size: 28px;
+}
+/* Nothing in it changes size, so it is only as tall as what it holds. The lobby and the results keep the full height, and their buttons stay put. */
+@media not ((orientation: portrait) and (max-width: 760px)) {
+  #strip {
+    bottom: auto;
+    max-height: calc(100dvh - var(--t) - var(--b));
+  }
 }
 #menu .corner {
   position: absolute;
@@ -242,7 +262,7 @@ input[type="range"] {
 .pick {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 .germs {
@@ -252,12 +272,16 @@ input[type="range"] {
 }
 .germs button {
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 2px;
+  gap: 6px;
   min-width: 0;
-  padding: 6px 2px;
-  font-size: 13px;
+  min-height: 40px;
+  padding: 4px 8px;
+  font-size: 14px;
+}
+.germs .icon {
+  width: 22px;
+  height: 22px;
 }
 .tints {
   display: flex;
@@ -266,9 +290,8 @@ input[type="range"] {
 .tints button {
   flex: 1 1 0;
   min-width: 0;
-  max-width: 56px;
-  height: 36px;
-  min-height: 36px;
+  height: 30px;
+  min-height: 30px;
   padding: 0;
   border: 3px solid var(--ink);
   /* Body colour, with the germ's second colour as a band along the bottom. */
@@ -278,56 +301,140 @@ input[type="range"] {
   border-color: var(--white);
   box-shadow: inset 0 0 0 2px var(--ink);
 }
+/* The six descriptions share one cell of the grid. */
 .about {
   display: grid;
-  align-content: start;
-  gap: 5px;
-  color: var(--dim);
   font-size: 14px;
   line-height: 1.35;
 }
-.about h2 {
-  color: var(--white);
+.about dl {
+  grid-area: 1 / 1;
+  display: grid;
+  align-content: start;
+  gap: 3px;
+  visibility: hidden;
+}
+.about dl.on {
+  visibility: visible;
+}
+.about dl > div {
+  display: grid;
+  grid-template-columns: var(--label) minmax(0, 1fr);
+  gap: 8px;
+}
+.about dt {
+  color: var(--dim);
+  font-size: 13px;
+  line-height: 19px;
+}
+.about dd {
+  margin: 0;
 }
 .about b {
-  color: var(--white);
   font-weight: 700;
 }
 
 .go {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
+.sheet .field,
 .join {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: var(--label) minmax(0, 1fr);
   align-items: center;
   gap: 8px;
 }
-.join .label {
+.join {
+  grid-template-columns: var(--label) minmax(0, 1fr) auto;
+}
+.sheet .label {
   margin: 0;
+}
+.sheet button,
+.sheet input[type="text"] {
+  min-height: 40px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+.sheet .tints button {
+  min-height: 30px;
+}
+.sheet button.big {
+  min-height: 48px;
+  font-size: 20px;
 }
 #code {
   text-transform: uppercase;
 }
 
 /* Wide but short: the panel takes two columns so nothing needs scrolling. */
-@media (max-height: 640px) and (orientation: landscape) {
+@media (max-height: 520px) and (orientation: landscape) {
   .sheet {
-    width: min(560px, 66vw);
+    --pad: 12px;
+    width: min(580px, 68vw);
     gap: 8px;
-    padding-right: 14px;
     font-size: 14px;
   }
   .sheet h1 {
     font-size: 24px;
   }
+  .sheet button,
+  .sheet input[type="text"] {
+    min-height: 38px;
+  }
+  .sheet button.big {
+    min-height: 46px;
+  }
+  .sheet .germs button {
+    gap: 4px;
+    padding: 4px;
+    font-size: 12px;
+  }
+  .germs .icon {
+    width: 18px;
+    height: 18px;
+  }
+  .about {
+    font-size: 13px;
+  }
+  .sheet .choice button {
+    padding-right: 4px;
+    padding-left: 4px;
+  }
+  #strip {
+    display: grid;
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    column-gap: 14px;
+    align-content: start;
+  }
+  #strip h1,
+  #strip .pick {
+    grid-column: 1;
+  }
+  #strip .go {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+  /* In half the width a label beside its field leaves too little for the field. */
+  .about dl > div,
+  #strip .field,
+  #strip .join {
+    gap: 6px;
+  }
+  #strip .field:not(.name) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #strip .field:not(.name) .label {
+    display: none;
+  }
   /* The germ on the left, who is in the room on the right. */
   #lobby {
     display: grid;
-    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
     grid-template-rows: repeat(4, auto) minmax(0, 1fr);
     column-gap: 14px;
     align-content: start;
@@ -339,16 +446,12 @@ input[type="range"] {
     grid-column: 1;
     grid-row: 1 / span 5;
     align-self: start;
-    gap: 6px;
   }
   #lobby .names {
     grid-template-columns: minmax(0, 1fr);
   }
   #lobby h1 {
     font-size: 20px;
-  }
-  #lobby .about p:nth-of-type(3) {
-    display: none;
   }
   #lobby .foot {
     gap: 6px;
@@ -375,86 +478,29 @@ input[type="range"] {
     grid-row: auto;
     font-size: 17px;
   }
-  #strip {
-    display: grid;
-    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
-    column-gap: 14px;
-    align-content: start;
-  }
-  #strip h1 {
-    grid-column: 1;
-  }
-  #strip .pick {
-    grid-column: 1;
-    gap: 6px;
-  }
-  #strip .go {
-    grid-column: 2;
-    grid-row: 1 / span 2;
-    gap: 6px;
-  }
-  .sheet button,
-  .sheet input[type="text"] {
-    min-height: 36px;
-    padding-top: 4px;
-    padding-bottom: 4px;
-  }
-  .sheet button.big {
-    min-height: 46px;
-    font-size: 20px;
-  }
-  .sheet .choice button {
-    padding-right: 4px;
-    padding-left: 4px;
-  }
-  .sheet .germs button {
-    gap: 0;
-    padding: 2px;
-    font-size: 12px;
-  }
-  .germs .icon {
-    width: 20px;
-    height: 20px;
-  }
-  .sheet .tints button {
-    height: 30px;
-    min-height: 30px;
-  }
-  .about {
-    gap: 3px;
-    font-size: 12.5px;
-    line-height: 1.3;
-  }
-  .about h2 {
-    display: none;
-  }
-  .sheet .label {
-    margin-bottom: 2px;
-    font-size: 12px;
-  }
-  #strip .join {
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 6px;
-  }
-  #strip .join .label {
-    grid-column: 1 / -1;
-  }
 }
 /* Tall and narrow: the panel is a drawer and the germ has the top of the screen. */
 @media (orientation: portrait) and (max-width: 760px) {
   .sheet {
     top: auto;
     right: 0;
+    bottom: 0;
+    left: 0;
     width: auto;
     max-height: 66dvh;
-    padding: 14px calc(var(--r) + 6px) calc(var(--b) + 6px) calc(var(--l) + 6px);
+    --foot: calc(var(--b) + 6px);
+    padding: 14px calc(var(--r) + 6px) var(--foot) calc(var(--l) + 6px);
     border-radius: 14px 14px 0 0;
+  }
+  .sheet button,
+  .sheet input[type="text"] {
+    min-height: 44px;
   }
   #strip h1 {
     position: fixed;
     top: calc(var(--t) + 8px);
     left: calc(var(--l) + 6px);
+    font-size: 34px;
     text-shadow: 0 0 6px var(--ink), 0 0 14px var(--ink);
   }
   /* Choose a germ, read what it does; Play stays pinned to the bottom of the drawer. */
@@ -468,19 +514,24 @@ input[type="range"] {
     position: sticky;
     bottom: 0;
     order: 1;
-    box-shadow: 0 0 0 7px var(--ink);
+    /* Covers what scrolls past above and below it. */
+    box-shadow: 0 0 0 7px var(--ink), 0 24px 0 7px var(--ink);
   }
-  #strip .about h2 {
-    display: none;
+}
+@media (max-width: 345px) {
+  .sheet .germs button {
+    gap: 3px;
+    padding: 4px 3px;
+    font-size: 12px;
   }
-  #strip .go .name {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    align-items: center;
-    gap: 8px;
+  .germs .icon {
+    width: 18px;
+    height: 18px;
   }
-  #strip .go .name .label {
-    margin: 0;
+  .sheet .choice button {
+    padding-right: 4px;
+    padding-left: 4px;
+    font-size: 14px;
   }
 }
 
@@ -548,14 +599,14 @@ input[type="range"] {
 /* The buttons stay in reach when the list scrolls. */
 .foot {
   position: sticky;
-  bottom: calc(-1 * (var(--b) + 6px));
+  bottom: calc(-1 * var(--foot));
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin-top: auto;
-  margin-bottom: calc(-1 * (var(--b) + 6px));
-  padding: 8px 0 calc(var(--b) + 8px);
+  margin-bottom: calc(-1 * var(--foot));
+  padding: 8px 0 var(--foot);
   background: var(--ink);
 }
 .foot .countdown {

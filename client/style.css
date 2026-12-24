@@ -1,3 +1,5 @@
+/* A fever chart and a microscope: calm plum panels, white text, one warm accent. Lime is only ever "you". */
+
 @font-face {
   font-family: "Rubik";
   src: url("/fonts/rubik.woff2") format("woff2");
@@ -7,18 +9,25 @@
 
 :root {
   --ink: #1c0b26;
-  --plate: rgba(28, 11, 38, 0.88);
-  --paper: #fff6fa;
-  --dim: #c3a9d0;
-  --line: rgba(255, 246, 250, 0.22);
-  /* Green is always the disease: you, your health, your buttons. Red is the body fighting back. */
-  --germ: #c4f22a;
-  --alarm: #e4002f;
-  --mate: #8fbcff;
+  --panel: rgba(28, 11, 38, 0.87);
+  --raised: #341b45;
+  --line: rgba(255, 255, 255, 0.26);
+  --white: #ffffff;
+  --dim: #cfbcdc;
+  --warm: #ffa36b;
+  --you: #c4f22a;
+  --foe: #ff2e93;
+  --foe-text: #ff8cc4;
+  --mate-text: #a4dcff;
+  --searching: #ffd23f;
+  --danger: #ff2146;
+  /* Danger as a ground for white text. */
+  --danger-plate: #c40d32;
+  --body-text: #d3bfff;
   --t: max(10px, env(safe-area-inset-top));
-  --r: max(12px, env(safe-area-inset-right));
+  --r: max(10px, env(safe-area-inset-right));
   --b: max(10px, env(safe-area-inset-bottom));
-  --l: max(12px, env(safe-area-inset-left));
+  --l: max(10px, env(safe-area-inset-left));
 }
 
 * {
@@ -34,13 +43,13 @@ body {
   overflow: hidden;
   overscroll-behavior: none;
   background: var(--ink);
-  color: var(--paper);
+  color: var(--white);
   font: 500 16px/1.35 "Rubik", system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
-  user-select: none;
   -webkit-tap-highlight-color: transparent;
 }
 body {
+  user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
 }
@@ -57,61 +66,108 @@ ol {
   list-style: none;
   padding: 0;
 }
+h1 {
+  font-size: 34px;
+  font-weight: 800;
+  line-height: 1.05;
+  overflow-wrap: anywhere;
+}
+h2 {
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1.15;
+}
+h3 {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--dim);
+}
+.icon {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+kbd {
+  display: inline-block;
+  min-width: 20px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--white);
+  color: var(--ink);
+  font: 700 12px/18px "Rubik", system-ui, sans-serif;
+  text-align: center;
+  white-space: nowrap;
+}
 
 /* ---------- Controls ---------- */
 
 button {
   min-width: 64px;
   min-height: 44px;
-  padding: 8px 16px;
+  padding: 8px 14px;
   border: 1.5px solid var(--line);
-  border-radius: 4px;
-  background: rgba(255, 246, 250, 0.07);
-  color: var(--paper);
+  border-radius: 8px;
+  background: var(--raised);
+  color: var(--white);
   font: inherit;
   cursor: pointer;
   touch-action: manipulation;
 }
 button.primary {
-  border-color: var(--germ);
-  background: var(--germ);
+  border-color: var(--warm);
+  background: var(--warm);
   color: var(--ink);
-  font-weight: 700;
+  font-weight: 800;
+}
+button.big {
+  min-height: 56px;
+  font-size: 22px;
+}
+button.quiet {
+  background: transparent;
 }
 button:active {
   transform: translateY(1px);
 }
 @media (hover: hover) {
   button:hover {
-    border-color: var(--paper);
+    border-color: var(--white);
   }
   button.primary:hover {
-    background: #d8ff5a;
+    background: #ffb98d;
   }
 }
 :focus-visible {
-  outline: 3px solid #4fa8ff;
+  outline: 3px solid var(--white);
   outline-offset: 2px;
 }
 input[type="text"] {
   width: 100%;
+  min-width: 0;
   min-height: 44px;
   padding: 8px 12px;
   border: 1.5px solid var(--line);
-  border-radius: 4px;
-  background: rgba(255, 246, 250, 0.07);
-  color: var(--paper);
+  border-radius: 8px;
+  background: #12061a;
+  color: var(--white);
   font: inherit;
+  font-size: 16px;
   user-select: text;
+  -webkit-user-select: text;
 }
 input[type="range"] {
   width: 100%;
   min-height: 32px;
-  accent-color: var(--germ);
+  accent-color: var(--warm);
 }
 .label {
   display: block;
-  margin-bottom: 5px;
+  margin-bottom: 4px;
   color: var(--dim);
   font-size: 13px;
 }
@@ -123,28 +179,15 @@ input[type="range"] {
 .choice button {
   flex: 1 1 auto;
   min-width: 0;
-  padding: 8px 11px;
+  padding: 8px 10px;
   white-space: nowrap;
 }
-.choice button[aria-checked="true"] {
-  border-color: var(--paper);
-  background: var(--paper);
+.choice button[aria-checked="true"],
+.germs button[aria-checked="true"] {
+  border-color: var(--white);
+  background: var(--white);
   color: var(--ink);
-}
-.tints .choice {
-  flex-wrap: nowrap;
-}
-.tints .choice button {
-  flex: 0 1 36px;
-  height: 44px;
-  padding: 0;
-  border: 4px solid transparent;
-  background: var(--tint);
-  background-clip: padding-box;
-}
-.tints .choice button[aria-checked="true"] {
-  border-color: var(--paper);
-  background: var(--tint);
+  font-weight: 700;
 }
 .row {
   display: flex;
@@ -153,74 +196,115 @@ input[type="range"] {
   gap: 8px;
 }
 
-/* ---------- Start screen: the picture, and one strip under it ---------- */
+/* ---------- Start screen, lobby, results: one panel; the germ stays in view beside it ---------- */
 
 #boot {
   position: fixed;
   inset: 0;
+  z-index: 9;
   display: grid;
   place-items: center;
-  background: var(--ink);
-  z-index: 9;
   padding: 24px;
+  background: var(--ink);
   text-align: center;
 }
 #menu {
   position: fixed;
   inset: 0;
-  display: flex;
-  flex-direction: column;
   pointer-events: none;
 }
-#menu > * {
+.sheet {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: min(440px, 46vw);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: calc(var(--t) + 10px) 20px calc(var(--b) + 6px) calc(var(--l) + 10px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: rgba(28, 11, 38, 0.95);
   pointer-events: auto;
 }
-h1 {
-  margin: calc(var(--t) + 8px) auto auto calc(var(--l) + 6px);
-  font-size: clamp(56px, 17vh, 170px);
-  font-weight: 900;
-  line-height: 0.84;
-  letter-spacing: -0.03em;
-  color: var(--ink);
-  text-shadow: 0 0 0.12em rgba(255, 236, 244, 0.95), 0 0 0.4em rgba(255, 236, 244, 0.85);
-  pointer-events: none !important;
+.sheet > * {
+  flex: none;
 }
-h1 span {
-  display: block;
+#menu .corner {
+  position: absolute;
+  top: var(--t);
+  right: var(--r);
+  background: var(--panel);
+  pointer-events: auto;
 }
-#strip {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, 1fr);
-  gap: 14px 22px;
-  align-items: start;
-  padding: 14px calc(var(--r) + 6px) calc(var(--b) + 6px) calc(var(--l) + 6px);
-  background: var(--ink);
-}
-#strip .group {
-  display: grid;
+
+.pick {
+  display: flex;
+  flex-direction: column;
   gap: 10px;
   min-width: 0;
 }
-#about {
-  min-height: 4.2em;
-  color: var(--dim);
-}
-#about b {
-  color: var(--germ);
-}
-.germs .choice {
+.germs {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
 }
-.go .primary {
-  min-height: 56px;
-  font-size: 21px;
+.germs button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 6px 2px;
+  font-size: 13px;
+}
+.tints {
+  display: flex;
+  gap: 4px;
+}
+.tints button {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 56px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0;
+  border: 3px solid var(--ink);
+  /* Body colour, with the germ's second colour as a band along the bottom. */
+  background: linear-gradient(var(--tint) 66%, var(--accent) 66%);
+}
+.tints button[aria-checked="true"] {
+  border-color: var(--white);
+  box-shadow: inset 0 0 0 2px var(--ink);
+}
+.about {
+  display: grid;
+  align-content: start;
+  gap: 5px;
+  color: var(--dim);
+  font-size: 14px;
+  line-height: 1.35;
+}
+.about h2 {
+  color: var(--white);
+}
+.about b {
+  color: var(--white);
+  font-weight: 700;
+}
+
+.go {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
 }
 .join {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: 8px;
   align-items: center;
+  gap: 8px;
 }
 .join .label {
   margin: 0;
@@ -228,118 +312,203 @@ h1 span {
 #code {
   text-transform: uppercase;
 }
-.corner {
-  position: absolute;
-  top: var(--t);
-  right: var(--r);
-  background: var(--plate);
-}
 
-@media (max-width: 1000px) and (orientation: landscape), (max-height: 520px) {
-  h1 {
-    font-size: clamp(44px, 21vh, 92px);
-  }
-  #strip {
-    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.45fr) minmax(0, 0.95fr);
-    gap: 8px 14px;
-    padding-top: 8px;
+/* Wide but short: the panel takes two columns so nothing needs scrolling. */
+@media (max-height: 640px) and (orientation: landscape) {
+  .sheet {
+    width: min(560px, 66vw);
+    gap: 8px;
+    padding-right: 14px;
     font-size: 14px;
   }
-  #strip .group {
+  .sheet h1 {
+    font-size: 24px;
+  }
+  /* The germ on the left, who is in the room on the right. */
+  #lobby {
+    display: grid;
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1fr);
+    grid-template-rows: repeat(4, auto) minmax(0, 1fr);
+    column-gap: 14px;
+    align-content: start;
+  }
+  #lobby > * {
+    grid-column: 2;
+  }
+  #lobby > .pick {
+    grid-column: 1;
+    grid-row: 1 / span 5;
+    align-self: start;
     gap: 6px;
   }
-  #strip button,
-  #strip input {
-    min-height: 38px;
-    padding: 5px 6px;
+  #lobby .names {
+    grid-template-columns: minmax(0, 1fr);
   }
-  #strip .tints .choice button {
-    height: 38px;
-    padding: 0;
+  #lobby h1 {
+    font-size: 20px;
   }
-  .go .primary {
-    min-height: 44px;
-    font-size: 18px;
+  #lobby .about p:nth-of-type(3) {
+    display: none;
   }
-  #about {
-    font-size: 13px;
-  }
-  .join {
-    grid-template-columns: auto minmax(58px, 1fr) auto;
+  #lobby .foot {
     gap: 6px;
   }
-  #strip .join button {
-    min-width: 48px;
+  #lobby .countdown {
+    font-size: 15px;
   }
-  .label {
+  #lobby .foot .big {
+    flex: 1 1 0;
+    min-width: 0;
+    font-size: 17px;
+  }
+  #lobby .foot button {
+    min-width: 0;
+    padding-right: 10px;
+    padding-left: 10px;
+  }
+  #results ol li {
+    grid-template-columns: 24px minmax(0, 1fr) auto;
+    align-items: baseline;
+    padding: 5px 0;
+  }
+  #results ol li b {
+    grid-row: auto;
+    font-size: 17px;
+  }
+  #strip {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    column-gap: 14px;
+    align-content: start;
+  }
+  #strip h1 {
+    grid-column: 1;
+  }
+  #strip .pick {
+    grid-column: 1;
+    gap: 6px;
+  }
+  #strip .go {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    gap: 6px;
+  }
+  .sheet button,
+  .sheet input[type="text"] {
+    min-height: 36px;
+    padding-top: 4px;
+    padding-bottom: 4px;
+  }
+  .sheet button.big {
+    min-height: 46px;
+    font-size: 20px;
+  }
+  .sheet .choice button {
+    padding-right: 4px;
+    padding-left: 4px;
+  }
+  .sheet .germs button {
+    gap: 0;
+    padding: 2px;
+    font-size: 12px;
+  }
+  .germs .icon {
+    width: 20px;
+    height: 20px;
+  }
+  .sheet .tints button {
+    height: 30px;
+    min-height: 30px;
+  }
+  .about {
+    gap: 3px;
+    font-size: 12.5px;
+    line-height: 1.3;
+  }
+  .about h2 {
+    display: none;
+  }
+  .sheet .label {
     margin-bottom: 2px;
     font-size: 12px;
   }
-}
-@media (orientation: portrait) and (max-width: 760px) {
-  h1 {
-    font-size: clamp(52px, 18.5vw, 110px);
+  #strip .join {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px;
   }
-  #strip {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 10px;
-    max-height: 66vh;
-    overflow: auto;
-    overscroll-behavior: contain;
-  }
-  #strip .group:first-child {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
-  }
-  #strip .group:first-child .field:last-child {
+  #strip .join .label {
     grid-column: 1 / -1;
   }
-  #about {
-    min-height: 4.2em;
-    font-size: 14px;
+}
+/* Tall and narrow: the panel is a drawer and the germ has the top of the screen. */
+@media (orientation: portrait) and (max-width: 760px) {
+  .sheet {
+    top: auto;
+    right: 0;
+    width: auto;
+    max-height: 66dvh;
+    padding: 14px calc(var(--r) + 6px) calc(var(--b) + 6px) calc(var(--l) + 6px);
+    border-radius: 14px 14px 0 0;
+  }
+  #strip h1 {
+    position: fixed;
+    top: calc(var(--t) + 8px);
+    left: calc(var(--l) + 6px);
+    text-shadow: 0 0 6px var(--ink), 0 0 14px var(--ink);
+  }
+  /* Choose a germ, read what it does; Play stays pinned to the bottom of the drawer. */
+  #strip .go {
+    display: contents;
+  }
+  #strip .go > * {
+    flex: none;
+  }
+  #strip .go .big {
+    position: sticky;
+    bottom: 0;
+    order: 1;
+    box-shadow: 0 0 0 7px var(--ink);
+  }
+  #strip .about h2 {
+    display: none;
+  }
+  #strip .go .name {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 8px;
+  }
+  #strip .go .name .label {
+    margin: 0;
   }
 }
 
-/* ---------- Lobby and results ---------- */
-
-#lobby,
-#results {
-  position: fixed;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  width: min(420px, 46vw);
+.head {
   display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding: calc(var(--t) + 12px) 20px calc(var(--b) + 10px) calc(var(--l) + 10px);
-  background: var(--ink);
-  overflow: auto;
-  overscroll-behavior: contain;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
-#lobby h2,
-#results h2,
-#settings h2 {
-  font-size: 30px;
-  font-weight: 800;
-  line-height: 1.1;
-  overflow-wrap: anywhere;
+.count {
+  color: var(--dim);
 }
 .names {
   display: grid;
-  gap: 6px;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 6px 12px;
 }
 .names li {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   min-width: 0;
 }
-.names li i {
-  flex: none;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: var(--tint);
+.names .icon {
+  width: 20px;
+  height: 20px;
+  color: var(--tint, var(--white));
 }
 .names li span {
   min-width: 0;
@@ -348,70 +517,74 @@ h1 span {
   white-space: nowrap;
 }
 .names .you span {
+  color: var(--you);
   font-weight: 800;
 }
 .teams {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 16px;
+  gap: 14px;
 }
 .team {
   display: grid;
-  gap: 8px;
   align-content: start;
+  gap: 6px;
   min-width: 0;
 }
-.team h3 {
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--dim);
+.team .names {
+  grid-template-columns: minmax(0, 1fr);
 }
 .teams .new {
   align-self: start;
 }
 .countdown {
-  font-size: 22px;
+  font-size: 20px;
   font-weight: 700;
+  color: var(--warm);
 }
 .wait {
   flex: 1 1 160px;
 }
-/* The buttons stay in reach when a short screen makes the list scroll. */
-#lobby > .row,
-#results > .row {
+/* The buttons stay in reach when the list scrolls. */
+.foot {
   position: sticky;
-  bottom: calc(-1 * (var(--b) + 10px));
+  bottom: calc(-1 * (var(--b) + 6px));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
   margin-top: auto;
-  padding: 8px 0 calc(var(--b) + 10px);
-  margin-bottom: calc(-1 * (var(--b) + 10px));
+  margin-bottom: calc(-1 * (var(--b) + 6px));
+  padding: 8px 0 calc(var(--b) + 8px);
   background: var(--ink);
+}
+.foot .countdown {
+  flex: 1 1 100%;
+}
+.foot .big {
+  flex: 1 1 160px;
 }
 #results li {
   display: grid;
-  grid-template-columns: 34px minmax(0, 1fr) auto;
-  gap: 8px;
-  padding: 9px 0;
+  grid-template-columns: 28px minmax(0, 1fr);
+  column-gap: 8px;
+  padding: 8px 0;
   border-bottom: 1px solid var(--line);
 }
+#results li b {
+  grid-row: span 2;
+  font-size: 22px;
+  line-height: 1.1;
+}
 #results .you {
-  color: var(--germ);
+  color: var(--you);
 }
 #results .who {
   overflow-wrap: anywhere;
 }
 #results .k {
   color: var(--dim);
-}
-@media (orientation: portrait) and (max-width: 760px) {
-  #lobby,
-  #results {
-    top: auto;
-    right: 0;
-    width: auto;
-    max-height: 62vh;
-    padding-top: 16px;
-    padding-right: calc(var(--r) + 6px);
-  }
+  font-size: 13px;
 }
 
 #settings {
@@ -419,17 +592,18 @@ h1 span {
   max-height: calc(100dvh - 24px);
   margin: auto;
   padding: 20px;
-  border: 0;
-  border-radius: 6px;
-  background: var(--ink);
-  color: var(--paper);
   overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--ink);
+  color: var(--white);
 }
 #settings::backdrop {
   background: rgba(28, 11, 38, 0.6);
 }
 #settings > * + * {
-  margin-top: 16px;
+  margin-top: 14px;
 }
 #settings dl {
   display: grid;
@@ -445,16 +619,58 @@ h1 span {
 }
 #notice {
   position: fixed;
-  top: calc(var(--t) + 52px);
+  top: calc(var(--t) + 56px);
   left: 50%;
   z-index: 8;
   width: max-content;
   max-width: calc(100vw - 32px);
   transform: translateX(-50%);
-  padding: 11px 18px;
-  border-radius: 4px;
-  background: var(--paper);
+  padding: 10px 18px;
+  border-radius: 8px;
+  background: var(--white);
   color: var(--ink);
+}
+
+/* ---------- The opening film: how large the picture is, and how to skip ---------- */
+
+#opening {
+  position: fixed;
+  right: 0;
+  bottom: calc(var(--b) + 8px);
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+  text-shadow: 0 0 4px var(--ink), 0 0 8px var(--ink), 0 1px 2px var(--ink);
+}
+#scale {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  font-size: 22px;
+  font-weight: 800;
+}
+/* The bar of a micrograph: as wide as the length written under it. */
+#scale-bar {
+  display: block;
+  max-width: 90vw;
+  height: 14px;
+  border: solid var(--white);
+  border-width: 0 3px;
+  background: linear-gradient(var(--white), var(--white)) center / 100% 3px no-repeat;
+  filter: drop-shadow(0 0 3px var(--ink));
+}
+#opening p {
+  font-size: 14px;
+}
+.skip-touch,
+.touch .skip-keys {
+  display: none;
+}
+.touch .skip-touch {
+  display: block;
 }
 
 /* ---------- In the match ---------- */
@@ -462,712 +678,1080 @@ h1 span {
 #hud {
   position: fixed;
   inset: 0;
+  overflow: hidden;
   pointer-events: none;
-  text-shadow: 0 0 3px var(--ink), 0 0 6px var(--ink), 0 1px 2px var(--ink);
 }
 #hud button,
-#map {
+#bodymap {
   pointer-events: auto;
 }
-#topbar {
+#marks {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* Edges of the screen: a flash when hit, a glow while burning, a thin rim while hunted. */
+#vignette,
+#hud::before,
+#hud::after {
+  position: absolute;
+  inset: 0;
+  /* Behind the signs and bars: the warning colours the picture, never the things to read. */
+  z-index: -1;
+  pointer-events: none;
+}
+#vignette {
+  box-shadow: inset 0 0 18vmin 5vmin rgba(214, 0, 40, 0.9);
+  opacity: 0;
+  will-change: opacity;
+}
+#hud.burning::after {
+  content: "";
+  box-shadow: inset 0 0 20vmin 7vmin rgba(255, 106, 20, 0.85);
+  animation: simmer 0.9s ease-in-out infinite alternate;
+}
+#hud.hunted::before {
+  content: "";
+  box-shadow: inset 0 0 0 3px var(--danger), inset 0 0 8vmin rgba(255, 33, 70, 0.55);
+}
+@keyframes simmer {
+  from {
+    opacity: 0.6;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+#corner-left {
+  position: absolute;
+  top: var(--t);
+  left: var(--l);
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  max-width: 200px;
+}
+#minimap {
+  position: relative;
+  width: 112px;
+  height: 198px;
+  min-width: 0;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+}
+#minimap canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+#minimap kbd {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+}
+#place,
+#status,
+#say,
+#feed li {
+  border-radius: 8px;
+  background: var(--panel);
+}
+#place {
+  padding: 3px 8px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+#place:empty {
+  display: none;
+}
+
+#top {
   position: absolute;
   top: var(--t);
   left: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: max-content;
+  max-width: min(640px, calc(100vw - 440px));
+  transform: translateX(-50%);
+  text-align: center;
+}
+#status {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
   align-items: center;
-  gap: 2px 18px;
-  width: max-content;
-  max-width: calc(100vw - 420px);
-  padding: 7px 16px;
-  transform: translateX(-50%);
-  background: var(--plate);
-  border-radius: 3px;
-  text-shadow: none;
-  white-space: nowrap;
-}
-#left {
-  font-weight: 800;
-}
-#temperature {
-  font-size: 1.2em;
-  font-weight: 800;
-  color: #ff9a5a;
-}
-.rising :is(#temperature, #fever) {
-  color: #ffc23d;
-}
-/* The micrograph's scale bar, doing a real job: it is as long as the way to safety is far. */
-#scale {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-#scale i {
-  width: var(--len, 40px);
-  height: 9px;
-  border: solid var(--paper);
-  border-width: 0 2px;
-  background: linear-gradient(var(--paper), var(--paper)) center / 100% 2px no-repeat;
-  transition: width 0.2s linear;
-}
-#map {
-  position: absolute;
-  top: var(--t);
-  left: var(--l);
-  width: clamp(104px, 21vmin, 176px);
-  aspect-ratio: 1;
-  border: 2px solid var(--ink);
-  border-radius: 3px;
-  touch-action: manipulation;
-}
-#map.large {
-  top: 50%;
-  left: 50%;
-  width: min(88vw, 82vh, 760px);
-  transform: translate(-50%, -50%);
-  z-index: 3;
-}
-#map-hint {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: calc(var(--b) + 2px);
-  z-index: 3;
-  text-align: center;
-}
-#mates {
-  position: absolute;
-  grid-template-columns: minmax(0, 1fr);
-  top: calc(var(--t) + clamp(104px, 21vmin, 176px) + 8px);
-  left: var(--l);
-  display: grid;
-  gap: 5px;
-  width: clamp(104px, 21vmin, 176px);
-  font-size: 14px;
-}
-#mates .name {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--mate);
-}
-#mates .bar {
-  display: block;
-  height: 5px;
-  background: rgba(28, 11, 38, 0.7);
-}
-#mates .bar i {
-  display: block;
-  height: 100%;
-  background: var(--germ);
-  transform-origin: left;
-}
-#mates .dead {
-  opacity: 0.6;
-}
-#mates .spore .state {
-  color: #c4e04a;
-}
-#feed {
-  position: absolute;
-  top: calc(var(--t) + 52px);
-  right: var(--r);
-  display: grid;
-  gap: 4px;
-  justify-items: end;
-  max-width: 42vw;
-  font-size: 14px;
-}
-#feed li {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-  max-width: 100%;
-}
-#feed b {
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-#feed img {
-  width: 24px;
-  height: 24px;
-}
-#feed .mine {
-  color: var(--germ);
-}
-#say {
-  position: absolute;
-  top: calc(var(--t) + 56px);
-  left: 50%;
-  transform: translateX(-50%);
-  width: max-content;
-  max-width: min(46vw, 460px);
-  text-align: center;
-  font-size: 17px;
-  color: #ffffff;
-}
-#banner {
-  position: absolute;
-  top: 17%;
-  left: 50%;
-  transform: translateX(-50%);
-  width: max-content;
-  max-width: min(80vw, 620px);
-  text-align: center;
-  font-size: clamp(18px, 3.6vmin, 27px);
+  gap: 3px 16px;
+  padding: 6px 14px;
   font-weight: 700;
 }
-#danger {
+#temperature {
+  font-size: 19px;
+  font-weight: 800;
+}
+#temperature.fevered {
+  color: var(--warm);
+}
+#next {
+  padding: 1px 8px;
+  border-radius: 5px;
+  background: var(--raised);
+}
+#next.urgent {
+  background: var(--warm);
+  color: var(--ink);
+}
+#warning,
+#banner {
+  padding: 7px 16px;
+  border-radius: 8px;
+  font-weight: 800;
+  line-height: 1.2;
+}
+#warning {
+  background: var(--danger-plate);
+  font-size: 19px;
+  box-shadow: 0 0 0 2px var(--white);
+}
+#banner {
+  background: var(--panel);
+  font-size: 18px;
+}
+#banner[data-tone="good"] {
+  background: var(--white);
+  color: var(--ink);
+  box-shadow: 0 4px 0 var(--you);
+}
+#banner[data-tone="bad"] {
+  background: var(--danger-plate);
+}
+#say {
+  padding: 4px 12px;
+  color: var(--body-text);
+  font-size: 15px;
+}
+
+#corner-right {
   position: absolute;
-  top: 21%;
-  left: 50%;
-  transform: translateX(-50%);
-  width: max-content;
-  max-width: 88vw;
-  padding: 8px 22px 11px;
-  background: var(--alarm);
-  color: #fff;
-  text-align: center;
-  text-shadow: none;
-  animation: thud 0.42s infinite alternate;
+  top: var(--t);
+  right: var(--r);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  max-width: min(280px, 34vw);
 }
-#danger b {
-  display: block;
-  font-size: clamp(22px, 5.4vmin, 42px);
-  font-weight: 900;
-  line-height: 1;
+#btn-menu {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  min-width: 0;
+  padding: 0;
+  background: var(--panel);
 }
-#danger span {
-  font-size: clamp(16px, 3vmin, 22px);
+#feed {
+  display: grid;
+  justify-items: end;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 13px;
 }
-@keyframes thud {
-  to {
-    transform: translateX(-50%) scale(1.05);
-  }
+#feed li {
+  max-width: 100%;
+  padding: 3px 9px;
+  overflow-wrap: anywhere;
+  text-align: right;
 }
-#look-hint {
-  position: absolute;
-  top: 38%;
-  left: 0;
-  right: 0;
-  text-align: center;
+#feed li.about-me {
+  box-shadow: inset -3px 0 0 var(--you);
 }
-#cross {
+#feed b {
+  font-weight: 700;
+}
+#feed b.me {
+  color: var(--you);
+}
+#feed b.mate {
+  color: var(--mate-text);
+}
+#feed b.foe {
+  color: var(--foe-text);
+}
+#feed b.body {
+  color: var(--body-text);
+}
+#hud #card {
+  display: grid;
+  gap: 2px;
+  width: 260px;
+  max-width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  border-left: 5px solid var(--warm);
+  background: #fff6fa;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.35;
+  text-align: left;
+}
+/* A lesson can wait until nothing burns. */
+#hud:has(#warning:not([hidden])) #card {
+  display: none;
+}
+#card b {
+  font-size: 16px;
+  font-weight: 800;
+}
+
+#reticle {
   position: absolute;
   top: 50%;
   left: 50%;
-  width: 22px;
-  height: 22px;
-  margin: -11px;
-  border: 2.5px solid #ffffff;
+  width: 18px;
+  height: 18px;
+  margin: -9px;
+  border: 2px solid var(--white);
   border-radius: 50%;
   box-shadow: 0 0 0 1.5px var(--ink), inset 0 0 0 1.5px var(--ink);
 }
-#cross.on {
-  border-color: var(--alarm);
-}
-.charged #cross {
-  border-color: #ffd23f;
-  border-style: dashed;
-}
-#cross::after {
-  content: "";
-  position: absolute;
-  inset: -9px;
-  background:
-    linear-gradient(45deg, transparent 46%, #fff 46% 54%, transparent 54%),
-    linear-gradient(-45deg, transparent 46%, #fff 46% 54%, transparent 54%);
-  mask: radial-gradient(circle, transparent 11px, #000 12px);
-  opacity: 0;
-}
-#cross.hit::after {
-  animation: mark 0.24s ease-out;
-}
-@keyframes mark {
-  from {
-    opacity: 1;
-    transform: scale(0.7);
-  }
-  to {
-    opacity: 0;
-    transform: scale(1.15);
-  }
+/* In reach: the frame round the target says it all, and a ring here would cover its name. */
+.locked #reticle {
+  display: none;
 }
 #progress {
   position: absolute;
   top: 50%;
   left: 50%;
-  width: 62px;
-  height: 62px;
-  margin: -31px;
-  border-radius: 50%;
-  background: conic-gradient(var(--germ) calc(var(--p) * 360deg), rgba(28, 11, 38, 0.55) 0);
-  mask: radial-gradient(circle, transparent 23px, #000 24px);
+  width: 92px;
+  height: 92px;
+  margin: -46px;
 }
-#numbers span {
-  position: absolute;
-  font-weight: 800;
-  font-size: 21px;
-  animation: rise 0.75s ease-out forwards;
-}
-#numbers .big {
-  font-size: 32px;
-  color: #ffd23f;
-}
-@keyframes rise {
-  from {
-    transform: translate(-50%, 0) scale(1.3);
-  }
-  to {
-    transform: translate(-50%, -54px) scale(0.95);
-    opacity: 0;
-  }
-}
-#hurt {
+#progress i {
   position: absolute;
   inset: 0;
-  box-shadow: inset 0 0 22vmin 4vmin rgba(200, 0, 26, 0.85);
-  opacity: 0;
+  border-radius: 50%;
+  background: conic-gradient(var(--you) calc(var(--p, 0) * 360deg), rgba(28, 11, 38, 0.8) 0);
+  -webkit-mask: radial-gradient(circle, transparent 33px, #000 34px);
+  mask: radial-gradient(circle, transparent 33px, #000 34px);
 }
-#hurt.on {
-  animation: throb 0.45s ease-out;
-}
-@keyframes throb {
-  from {
-    opacity: var(--k, 0.6);
-  }
-  to {
-    opacity: 0;
-  }
-}
-.outside #hurt {
-  box-shadow: inset 0 0 26vmin 8vmin rgba(255, 90, 31, 0.8);
-  opacity: 0.8;
-}
-#prompt {
+#progress span {
   position: absolute;
+  bottom: calc(100% + 6px);
   left: 50%;
-  bottom: calc(var(--b) + 128px);
-  transform: translateX(-50%);
-  display: flex;
-  align-items: center;
-  gap: 9px;
+  width: max-content;
   max-width: 60vw;
-  white-space: nowrap;
-  background: var(--plate);
-  text-shadow: none;
+  padding: 3px 10px;
+  transform: translateX(-50%);
+  border-radius: 6px;
+  background: var(--panel);
+  font-weight: 800;
 }
-#prompt.down {
-  background: var(--paper);
-  color: var(--ink);
+#bottom {
+  position: absolute;
+  right: 0;
+  bottom: var(--b);
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
 }
-kbd {
-  display: inline-block;
-  min-width: 20px;
-  padding: 0 5px;
-  border-radius: 3px;
-  background: var(--paper);
-  color: var(--ink);
-  font: 700 13px/19px "Rubik", sans-serif;
+#hint,
+#look-hint {
+  width: max-content;
+  max-width: min(560px, 92vw);
+  padding: 7px 14px;
+  border-bottom: 3px solid var(--warm);
+  border-radius: 8px;
+  background: var(--panel);
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.25;
   text-align: center;
 }
-#health {
+/* One instruction at a time: until the mouse is caught, that is the one. */
+#hud:has(#look-hint:not([hidden])) #hint,
+.watching #look-hint,
+.map-open #look-hint,
+.touch #look-hint {
+  display: none;
+}
+#ride {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+#ride p {
+  max-width: min(520px, 92vw);
+  padding: 5px 14px;
+  border-radius: 8px;
+  background: rgba(28, 11, 38, 0.88);
+  font-size: 15px;
+  font-weight: 600;
+  text-align: center;
+  text-wrap: balance;
+}
+#needle {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 10px 26px;
+  border-color: var(--warm);
+  background: var(--warm);
+  color: var(--ink);
+  font-size: 21px;
+  font-weight: 800;
+}
+/* Health and what you can do sit in one row, low, so nothing covers your own germ. */
+#dock {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 12px;
+}
+#vitals {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  width: min(360px, 40vw);
+}
+#gauges {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px;
+  width: 100%;
+}
+#strain,
+#alert {
+  display: flex;
+  align-items: center;
+  border-radius: 8px;
+  background: var(--panel);
+  font-size: 13px;
+  font-weight: 700;
+}
+#strain {
+  gap: 7px;
+  padding: 3px 9px;
+}
+#pips {
+  display: flex;
+  gap: 3px;
+}
+#pips i {
+  width: 9px;
+  height: 13px;
+  border: 1.5px solid rgba(255, 255, 255, 0.55);
+  border-radius: 2px;
+  /* Fills from the bottom as cells add up to the next level. */
+  background: linear-gradient(to top, var(--you) calc(var(--full, 0) * 100%), transparent 0);
+}
+/* The immune system's three steps, with a line under them that fills as it takes notice. */
+#alert {
+  position: relative;
+  gap: 2px;
+  padding: 2px 2px 6px;
+}
+#alert::before,
+#alert::after {
+  content: "";
   position: absolute;
-  left: 50%;
-  bottom: calc(var(--b) + 78px);
-  width: min(380px, 38vw);
-  height: 24px;
-  transform: translateX(-50%);
-  background: var(--plate);
-  border-radius: 12px;
+  right: 6px;
+  bottom: 2px;
+  left: 6px;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.22);
+}
+#alert::after {
+  right: auto;
+  width: calc((100% - 12px) * var(--p, 0));
+  background: var(--white);
+}
+/* The same shield the cells of the immune system carry, in the same colours. */
+#alert svg {
+  width: 15px;
+  height: 17px;
+  margin: 0 1px 0 4px;
+  fill: #d9d2e6;
+  stroke: #6b3cff;
+  stroke-width: 2;
+}
+#alert[data-state="noticed"] svg {
+  fill: var(--searching);
+}
+#alert[data-state="hunted"] svg {
+  fill: var(--danger);
+  stroke: var(--white);
+}
+.step {
+  padding: 1px 6px;
+  border-radius: 5px;
+  color: var(--dim);
+}
+#alert[data-state="hidden"] .step:nth-of-type(1) {
+  background: var(--white);
+  color: var(--ink);
+}
+#alert[data-state="noticed"] .step:nth-of-type(2) {
+  background: var(--searching);
+  color: var(--ink);
+}
+#alert[data-state="hunted"] .step:nth-of-type(3) {
+  background: var(--danger-plate);
+  color: var(--white);
+  box-shadow: 0 0 0 1.5px var(--white);
+}
+#alert[data-state="noticed"]::after {
+  background: var(--searching);
+}
+#alert[data-state="hunted"]::after {
+  background: var(--danger);
+}
+#health {
+  position: relative;
+  width: 100%;
+  height: 28px;
   overflow: hidden;
+  border: 2px solid var(--ink);
+  border-radius: 8px;
+  background: var(--panel);
 }
 #health i {
   position: absolute;
-  inset: 0;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  transform: scaleX(0);
   transform-origin: left;
   transition: transform 0.16s ease-out;
 }
 #health-fill {
-  background: var(--germ);
+  background: var(--you);
 }
-#membrane-fill {
-  top: auto !important;
-  height: 7px;
-  background: #2fa4ee;
+/* Armour lies on top of the health it protects. */
+#armour-fill {
+  height: 8px;
+  border-bottom: 2px solid var(--ink);
+  background: repeating-linear-gradient(90deg, #f1e9ff 0 18px, #8d78a8 18px 20px);
 }
 #health-text {
   position: absolute;
   inset: 0;
   font-weight: 800;
-  line-height: 24px;
+  line-height: 26px;
   text-align: center;
-  color: #ffffff;
+  white-space: nowrap;
+  text-shadow: -1px -1px 0 var(--ink), 1px -1px 0 var(--ink), -1px 1px 0 var(--ink), 1px 1px 0 var(--ink), 0 0 5px var(--ink);
 }
 #health.low {
-  box-shadow: 0 0 0 3px var(--alarm);
+  border-color: var(--danger);
+  box-shadow: 0 0 0 2px var(--white), 0 0 14px 3px var(--danger);
 }
-#slots {
-  position: absolute;
-  left: 50%;
-  bottom: var(--b);
-  transform: translateX(-50%);
+#actions {
   display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+#actions button {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  width: 104px;
+  height: 76px;
+  min-width: 0;
+  overflow: hidden;
+  padding: 4px;
+  border: 2px solid var(--white);
+  background: var(--panel);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.15;
+  touch-action: none;
+}
+#actions button.down {
+  background: var(--raised);
+  transform: translateY(1px);
+}
+#actions .face {
+  position: relative;
+  display: flex;
+  align-items: center;
   gap: 5px;
 }
-.slot {
+#actions .face .icon {
+  width: 30px;
+  height: 30px;
+}
+#actions .name {
   position: relative;
-  display: grid;
-  place-items: center;
-  width: 104px;
-  height: 68px;
-  background: var(--plate);
-  border-radius: 3px;
-  border-bottom: 4px solid var(--tier, transparent);
-  text-shadow: none;
+  z-index: 1;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.slot.small {
-  width: 60px;
+#actions .count {
+  font-size: 19px;
+  font-weight: 900;
 }
-.slot.on {
-  box-shadow: 0 0 0 2.5px var(--paper);
+#actions .count:empty {
+  display: none;
 }
-.slot.none {
-  opacity: 0.45;
-}
-.slot img {
-  width: 44px;
-  height: 44px;
-  margin-top: -8px;
-  object-fit: contain;
-}
-.slot kbd {
+#actions kbd {
   position: absolute;
   top: 4px;
   left: 4px;
 }
-.slot .name {
+#actions .loaded .icon {
+  color: var(--warm);
+}
+#actions button.waiting {
+  border-color: var(--line);
+}
+/* The wait, as a shade that sweeps away. */
+#actions button.waiting::after {
+  content: "";
   position: absolute;
-  bottom: 3px;
-  left: 4px;
-  right: 4px;
-  overflow: hidden;
-  font-size: 12px;
-  text-align: center;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  inset: -30%;
+  background: conic-gradient(rgba(10, 2, 16, 0.72) calc(var(--p, 0) * 360deg), transparent 0);
 }
-.slot .count {
+#actions button.waiting .face .icon {
+  opacity: 0.45;
+}
+/* With a countdown to read, the drawing steps back entirely. */
+#actions button.waiting .face:has(.count:not(:empty)) .icon {
+  visibility: hidden;
+}
+#actions button.waiting .count {
   position: absolute;
-  top: 3px;
-  right: 6px;
-  font-weight: 700;
+  z-index: 1;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  text-shadow: 0 0 4px var(--ink), 0 0 4px var(--ink);
 }
-.slot.small .count {
-  top: auto;
-  bottom: 3px;
+.locked #actions #btn-attack {
+  border: 4px solid var(--foe);
 }
+
 #watch {
   position: absolute;
+  bottom: calc(var(--b) + 18px);
   left: 50%;
-  bottom: calc(var(--b) + 24px);
-  transform: translateX(-50%);
   display: grid;
   justify-items: center;
   gap: 6px;
   width: max-content;
-  max-width: 86vw;
-  padding: 14px 24px;
-  background: var(--plate);
-  border-radius: 4px;
+  max-width: min(440px, 88vw);
+  padding: 14px 26px;
+  transform: translateX(-50%);
+  border-radius: 12px;
+  background: var(--panel);
   text-align: center;
 }
 #watch-note {
-  font-size: 20px;
-  font-weight: 700;
+  font-size: 22px;
+  font-weight: 800;
 }
-#watch-leave {
-  margin-top: 6px;
+#watch-name {
+  color: var(--dim);
+  overflow-wrap: anywhere;
 }
-@media (max-height: 520px) {
-  #watch {
-    grid-template-columns: auto auto;
-    justify-items: start;
-    align-items: center;
-    column-gap: 22px;
-    bottom: calc(var(--b) + 4px);
-    padding: 9px 16px;
-    text-align: left;
-  }
-  #watch-note {
-    font-size: 17px;
-  }
-  #watch-leave {
-    grid-column: 2;
-    grid-row: 1 / span 2;
-    margin: 0;
-  }
+#watch-name:empty {
+  display: none;
 }
-#btn-menu {
-  position: absolute;
-  top: var(--t);
-  right: var(--r);
-  background: var(--plate);
-}
-.watching :is(#cross, #alert, #btn-trait, #health, #slots, #pad, #stick, #prompt, #progress) {
+.watching :is(#reticle, #progress, #vitals, #actions, #stick, #ride) {
   display: none !important;
 }
+.needle :is(#reticle, #actions, #progress, #vitals, #stick) {
+  display: none !important;
+}
+.watching #bottom {
+  bottom: calc(var(--b) + 150px);
+}
 
-/* How strongly the immune system has noticed you. */
-#alert {
+/* ---------- Body map, large ---------- */
+
+#bodymap {
   position: absolute;
+  top: 50%;
   left: 50%;
-  bottom: calc(var(--b) + 106px);
-  width: min(380px, 38vw);
-  transform: translateX(-50%);
+  z-index: 3;
   display: flex;
+  gap: 8px;
+  height: min(640px, 86dvh);
+  max-width: calc(100vw - 16px);
+  padding: 12px;
+  transform: translate(-50%, -50%);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: rgba(28, 11, 38, 0.94);
+  cursor: pointer;
+}
+#bodymap canvas {
+  display: block;
+  width: calc(min(640px, 86dvh) * 0.6);
+  min-width: 0;
+  height: 100%;
+}
+.legend {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+  width: 250px;
+  min-width: 0;
+}
+.legend ul {
+  display: grid;
+  gap: 2px;
+}
+.legend li {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
-  font-size: 15px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+}
+.legend li b {
   font-weight: 700;
 }
-#alert i {
-  flex: none;
-  width: 92px;
-  height: 7px;
-  border-radius: 4px;
-  background: linear-gradient(90deg, currentColor calc(var(--p, 0) * 100%), var(--plate) 0);
+.organ-state {
+  color: var(--dim);
+  white-space: nowrap;
 }
-#alert[data-state="noticed"] {
-  color: #ffc23d;
-}
-#alert[data-state="hunted"] {
-  color: #ff5f6f;
-}
-#btn-trait {
-  position: absolute;
-  left: calc(50% + 268px);
-  bottom: var(--b);
+.legend li i {
   display: grid;
   place-items: center;
-  width: 104px;
-  height: 68px;
-  padding: 4px;
-  border: 0;
-  border-radius: 3px;
-  background: linear-gradient(0deg, var(--plate) calc(var(--p, 0) * 100%), var(--germ) 0);
-  color: var(--ink);
-  font-weight: 800;
-  text-shadow: none;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--white);
+  border-radius: 50%;
+  font: 900 11px/1 "Rubik", system-ui, sans-serif;
+  font-style: normal;
 }
-#btn-trait kbd {
-  position: absolute;
-  top: 4px;
-  left: 4px;
-  background: var(--ink);
-  color: var(--paper);
+.legend li[data-state="open"] i {
+  background: rgba(255, 255, 255, 0.28);
 }
-#btn-trait b {
-  position: absolute;
-  font-size: 26px;
-  color: #ffffff;
+.legend li[data-state="closing"] i {
+  border-color: var(--warm);
+  background: conic-gradient(var(--warm) 65%, transparent 0);
 }
-#btn-trait.waiting #trait-name {
-  visibility: hidden;
+.legend li[data-state="closing"] .organ-state {
+  color: var(--warm);
+  font-weight: 700;
+}
+.legend li[data-state="closed"] i {
+  border-color: var(--danger);
+  background: #6e0f26;
+}
+.legend li[data-state="closed"] i::before {
+  content: "✕";
+}
+.legend li[data-state="closed"] .organ-state {
+  color: #ff9aa8;
+}
+.legend li[data-state="last"] i {
+  background: var(--white);
+  box-shadow: inset 0 0 0 3px var(--ink), 0 0 0 2px var(--ink), 0 0 0 3.5px var(--white);
+}
+.legend li[data-state="last"] .organ-state {
+  color: var(--white);
+  font-weight: 700;
+}
+.you-are {
+  color: var(--you);
+  font-size: 14px;
+  font-weight: 700;
 }
 
 /* ---------- Thumbs ---------- */
 
-#stick,
-#pad {
-  display: none;
-}
-.touch #stick,
-.touch #pad {
-  display: block;
-}
-.touch :is(#slots, kbd, #look-hint) {
-  display: none;
-}
 #stick {
   position: absolute;
-  left: calc(var(--l) + 78px);
-  top: auto;
-  bottom: calc(var(--b) + 4px);
+  bottom: calc(var(--b) + 14px);
+  left: calc(var(--l) + 84px);
+  display: none;
   width: 124px;
   height: 124px;
-  margin: 0 0 0 -62px;
-  border: 2px solid rgba(255, 246, 250, 0.4);
+  margin-left: -62px;
+  border: 2px solid rgba(255, 255, 255, 0.55);
   border-radius: 50%;
-  background: rgba(28, 11, 38, 0.25);
+  background: rgba(28, 11, 38, 0.3);
+  box-shadow: 0 0 0 1.5px rgba(28, 11, 38, 0.6);
 }
 #stick.down {
   margin: -62px 0 0 -62px;
 }
 #knob {
   position: absolute;
-  inset: 32px;
+  inset: 34px;
   border-radius: 50%;
-  background: rgba(255, 246, 250, 0.75);
+  background: rgba(255, 255, 255, 0.82);
+  box-shadow: 0 0 0 1.5px var(--ink);
 }
-#pad button {
-  position: absolute;
-  display: grid;
-  place-items: center;
-  width: 62px;
-  height: 62px;
-  min-width: 0;
-  padding: 0;
-  border: 2px solid rgba(255, 246, 250, 0.5);
+.touch #stick {
+  display: block;
+}
+.touch kbd {
+  display: none;
+}
+.touch #vitals {
+  width: min(270px, 33vw);
+}
+.touch #actions button {
+  position: fixed;
+  justify-content: center;
+  width: 70px;
+  height: 70px;
   border-radius: 50%;
-  background: rgba(28, 11, 38, 0.55) center / 74% no-repeat;
+  font-size: 11px;
+}
+.touch #actions .face .icon {
+  width: 26px;
+  height: 26px;
+}
+.touch #actions .name {
+  max-width: 88%;
+  white-space: normal;
+  line-height: 1.05;
+  text-align: center;
+}
+.touch #actions #btn-attack {
+  right: calc(var(--r) + 14px);
+  bottom: calc(var(--b) + 22px);
+  width: 100px;
+  height: 100px;
+  background: rgba(150, 12, 82, 0.86);
   font-size: 15px;
-  font-weight: 600;
-  touch-action: none;
 }
-#pad button.down {
-  border-color: #fff;
-  background-color: rgba(255, 246, 250, 0.35);
+.touch #actions #btn-attack .face .icon {
+  width: 36px;
+  height: 36px;
 }
-#pad span {
-  align-self: end;
-  justify-self: end;
-  min-width: 22px;
-  font-weight: 800;
+.touch #actions #btn-trait {
+  right: calc(var(--r) + 124px);
+  bottom: calc(var(--b) + 8px);
 }
-#pad #attack-count {
-  place-self: center;
+.touch #actions #btn-dash {
+  right: calc(var(--r) + 26px);
+  bottom: calc(var(--b) + 136px);
 }
-#pad #btn-attack {
-  right: calc(var(--r) + 74px);
-  bottom: calc(var(--b) + 52px);
-  width: 92px;
-  height: 92px;
-  background-color: rgba(228, 0, 47, 0.5);
+.touch #needle {
+  margin-bottom: 4px;
 }
-#btn-attack.waiting {
-  opacity: 0.45;
-}
-#pad #btn-jump {
-  right: var(--r);
-  bottom: calc(var(--b) + 34px);
-}
-#pad #btn-dash {
-  right: calc(var(--r) + 4px);
-  bottom: calc(var(--b) + 106px);
-}
-#pad #btn-throw {
-  right: calc(var(--r) + 50px);
-  bottom: calc(var(--b) + 160px);
-}
-#pad #btn-swap {
-  right: calc(var(--r) + 126px);
-  bottom: calc(var(--b) + 160px);
-}
-#pad #btn-heal {
-  right: calc(var(--r) + 182px);
-  bottom: calc(var(--b) + 96px);
-}
-#pad .none {
-  opacity: 0.4;
-}
-.touch #health {
-  bottom: calc(var(--b) + 4px);
-  width: min(300px, 32vw);
-}
-.touch #alert {
-  bottom: calc(var(--b) + 31px);
-  width: min(300px, 32vw);
-}
-.touch #prompt {
-  bottom: calc(var(--b) + 62px);
-}
-.touch #btn-trait {
-  left: auto;
-  right: calc(var(--r) + 152px);
-  bottom: calc(var(--b) + 4px);
-  width: 76px;
-  height: 76px;
-  min-width: 0;
-  border: 2px solid var(--ink);
-  border-radius: 50%;
+.touch #hint {
+  max-width: 100%;
   font-size: 15px;
-  touch-action: none;
 }
 
+/* ---------- Smaller screens ---------- */
+
 @media (max-width: 1000px) {
-  html:not(.touch) #btn-trait {
-    left: calc(50% + 212px);
-    width: 84px;
+  #top {
+    max-width: calc(100vw - 340px);
   }
-  #topbar {
-    gap: 0 12px;
-    padding: 5px 11px;
-    max-width: calc(100vw - 300px);
+  #status {
+    gap: 2px 10px;
+    padding: 5px 10px;
     font-size: 14px;
   }
-  .slot {
-    width: 76px;
+  #temperature {
+    font-size: 16px;
+  }
+  html:not(.touch) #actions button {
+    width: 92px;
+  }
+}
+@media (max-height: 520px) {
+  #minimap {
+    width: 78px;
+    height: 138px;
+  }
+  #corner-left {
+    max-width: 128px;
+    gap: 4px;
+  }
+  #place {
+    padding: 2px 6px;
+    font-size: 11.5px;
+    line-height: 1.25;
+  }
+  #status {
+    font-size: 13.5px;
+  }
+  #warning {
+    font-size: 15px;
+  }
+  #banner {
+    font-size: 15px;
+  }
+  #warning,
+  #banner {
+    padding: 4px 12px;
+  }
+  #say {
+    font-size: 13px;
+  }
+  /* One message at a time where there is little room. */
+  #top:has(#warning:not([hidden]), #banner:not([hidden])) #say {
+    display: none;
+  }
+  #top {
+    gap: 4px;
+  }
+  #corner-right {
+    max-width: 230px;
+  }
+  #feed {
+    font-size: 12px;
+  }
+  #feed li:nth-last-child(n + 3),
+  .has-card #feed {
+    display: none;
+  }
+  .has-card #top {
+    max-width: calc(100vw - 424px);
+    min-width: 230px;
+  }
+  #hud #card {
+    width: 194px;
+    padding: 6px 10px;
+    font-size: 12.5px;
+    line-height: 1.3;
+  }
+  #card b {
+    font-size: 14px;
+  }
+  #hint,
+  #look-hint {
+    padding: 4px 12px;
+    font-size: 14px;
+  }
+  #bottom {
+    gap: 5px;
+  }
+  /* Level and immune system side by side, between the stick and the buttons. */
+  .touch #vitals {
+    width: min(316px, calc(100vw - 424px));
+  }
+  #gauges {
+    gap: 3px;
+  }
+  #strain,
+  #alert {
+    font-size: 12px;
+  }
+  .step {
+    padding: 1px 5px;
+  }
+  #health {
+    height: 24px;
+    font-size: 14px;
+  }
+  #health-text {
+    line-height: 22px;
+  }
+  html:not(.touch) #actions button {
+    height: 62px;
+  }
+  html:not(.touch) #actions .face .icon {
+    width: 24px;
+    height: 24px;
+  }
+  .watching #bottom {
+    bottom: calc(var(--b) + 84px);
+  }
+  #watch {
+    bottom: var(--b);
+    grid-template-columns: auto auto;
+    justify-items: start;
+    align-items: center;
+    column-gap: 22px;
+    padding: 9px 16px;
+    text-align: left;
+  }
+  #watch-note {
+    font-size: 17px;
+  }
+  #watch-again {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+  #bodymap {
+    height: calc(100dvh - 16px);
+    padding: 8px;
+  }
+  #bodymap canvas {
+    width: calc((100dvh - 16px) * 0.6);
+  }
+  .legend {
+    gap: 4px;
+    width: 220px;
+  }
+  .legend h2 {
+    font-size: 16px;
+  }
+  .legend li {
+    padding: 2px 0;
+    font-size: 13px;
+  }
+  .legend button {
+    min-height: 34px;
+    padding-top: 3px;
+    padding-bottom: 3px;
   }
 }
 @media (orientation: portrait) and (max-width: 760px) {
-  #topbar {
-    left: calc(var(--l) + clamp(104px, 21vmin, 176px) + 8px);
-    right: calc(var(--r) + 82px);
+  #minimap {
+    width: 76px;
+    height: 138px;
+  }
+  #corner-left {
+    max-width: 76px;
+  }
+  #place {
+    padding: 2px 5px;
+    font-size: 11px;
+    line-height: 1.25;
+  }
+  #top:has(#warning:not([hidden]), #banner:not([hidden])) #say {
+    display: none;
+  }
+  .has-card #say {
+    display: none;
+  }
+  .has-card #top {
+    min-width: 0;
+    max-width: none;
+  }
+  #top {
+    right: calc(var(--r) + 52px);
+    left: calc(var(--l) + 84px);
     width: auto;
     max-width: none;
     transform: none;
-    justify-content: flex-start;
+  }
+  #status {
     font-size: 13px;
-    white-space: normal;
   }
-  #scale {
-    white-space: nowrap;
+  #warning,
+  #banner {
+    font-size: 15px;
   }
-  #scale i {
-    max-width: 40px;
+  #corner-right {
+    max-width: 62vw;
   }
-  #feed li:nth-last-child(n + 3) {
+  #feed li:nth-last-child(n + 2),
+  .has-card #feed {
     display: none;
   }
-  #banner {
-    top: 27%;
+  #hud #card {
+    width: 100%;
+    font-size: 13px;
   }
-  #danger {
-    top: 32%;
+  /* Health along the very bottom and the thumbs' controls above it, so your germ in the middle stays clear. */
+  .touch #vitals {
+    width: min(360px, 94vw);
   }
-  #say {
-    top: calc(var(--t) + 172px);
-    max-width: 82vw;
+  .touch #stick {
+    bottom: calc(var(--b) + 82px);
   }
-  #feed {
-    top: calc(var(--t) + 108px);
-    max-width: 58vw;
+  .touch #actions #btn-attack {
+    bottom: calc(var(--b) + 90px);
   }
-  .touch #health {
-    bottom: calc(var(--b) + 236px);
-    width: 62vw;
+  .touch #actions #btn-trait {
+    bottom: calc(var(--b) + 76px);
   }
-  .touch #alert {
-    bottom: calc(var(--b) + 264px);
-    width: 62vw;
+  .touch #actions #btn-dash {
+    bottom: calc(var(--b) + 204px);
   }
-  .touch #prompt {
-    bottom: calc(var(--b) + 298px);
-    max-width: 84vw;
+  .touch #needle {
+    margin-bottom: 14px;
   }
-  #stick {
-    bottom: calc(var(--b) + 40px);
+  .watching #bottom {
+    bottom: calc(var(--b) + 130px);
+  }
+  #bodymap {
+    flex-direction: column;
+    width: min(380px, calc(100vw - 16px));
+    height: auto;
+    max-height: calc(100dvh - 24px);
+  }
+  #bodymap canvas {
+    width: 100%;
+    height: min(440px, 50dvh);
+  }
+  .legend {
+    width: auto;
+    gap: 6px;
+  }
+  .legend h2 {
+    display: none;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  #danger {
+  #hud.burning::after {
     animation: none;
+  }
+}
+
+/* The smallest phones: thumbs need their controls apart more than they need them large. */
+@media (orientation: portrait) and (max-width: 345px) {
+  .touch #stick {
+    left: calc(var(--l) + 62px);
+    width: 104px;
+    height: 104px;
+    margin-left: -52px;
+  }
+  .touch #stick.down {
+    margin: -52px 0 0 -52px;
+  }
+  .touch #knob {
+    inset: 28px;
+  }
+  .touch #stick {
+    bottom: calc(var(--b) + 94px);
+  }
+  .touch #actions #btn-attack {
+    bottom: calc(var(--b) + 98px);
+    width: 88px;
+    height: 88px;
+  }
+  .touch #actions #btn-trait {
+    right: calc(var(--r) + 106px);
+    bottom: calc(var(--b) + 92px);
+    width: 60px;
+    height: 60px;
+  }
+  .touch #actions #btn-dash {
+    bottom: calc(var(--b) + 194px);
+    width: 60px;
+    height: 60px;
+  }
+}
+@media (orientation: landscape) and (max-height: 345px) {
+  /* No room for lessons beside the help and the buttons. */
+  .touch #hud #card {
+    display: none;
   }
 }

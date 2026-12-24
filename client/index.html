@@ -12,8 +12,8 @@
     <meta property="og:title" content="Battle Cell" />
     <meta property="og:description" content="24 diseases, one body. Join the match." />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="icon" href="/icon.png" />
-    <link rel="apple-touch-icon" href="/icon.png" />
+    <link rel="icon" href="/icon-small.png" />
+    <link rel="apple-touch-icon" href="/icon-small.png" />
     <link rel="stylesheet" href="./style.css" />
   </head>
   <body>
@@ -22,57 +22,84 @@
     <div id="boot"><p id="boot-text" role="status">Loading</p></div>
 
     <main id="menu" hidden>
-      <h1><span>Battle</span> <span>Cell</span></h1>
-      <form id="strip"></form>
+      <form id="strip" class="sheet" novalidate></form>
     </main>
 
-    <section id="lobby" aria-label="Lobby" hidden></section>
+    <section id="lobby" class="sheet" aria-label="Lobby" hidden></section>
 
     <div id="hud" hidden>
-      <div id="hurt"></div>
-      <div id="numbers" aria-hidden="true"></div>
-      <div id="topbar">
-        <span id="temperature" role="img" aria-label="Body temperature"></span>
-        <span id="fever"></span>
-        <span id="left"></span>
-        <span id="kills"></span>
-        <span id="scale" hidden><i></i><span id="scale-text"></span></span>
+      <div id="vignette" aria-hidden="true"></div>
+      <canvas id="marks" aria-hidden="true"></canvas>
+
+      <div id="corner-left">
+        <button id="minimap" type="button" aria-label="Open the body map"><canvas></canvas><kbd>M</kbd></button>
+        <p id="place"></p>
       </div>
-      <canvas id="map" aria-label="Map"></canvas>
-      <p id="map-hint" hidden>Tap the map to mark a spot for your team</p>
-      <ul id="mates"></ul>
-      <ul id="feed" aria-live="polite"></ul>
-      <p id="say" hidden></p>
-      <p id="banner" role="status" hidden></p>
-      <p id="danger" role="alert" hidden><b></b><span></span></p>
-      <p id="look-hint" hidden>Click to aim</p>
-      <div id="cross" aria-hidden="true"></div>
-      <div id="progress" hidden></div>
-      <button id="prompt" type="button" hidden><kbd>E</kbd><span id="prompt-text"></span></button>
+
+      <div id="top">
+        <p id="status"><span id="temperature" role="img" aria-label="Body temperature"></span><span id="next"></span><span id="alive"></span></p>
+        <p id="warning" role="alert" hidden></p>
+        <p id="banner" role="status" hidden></p>
+        <p id="say" hidden></p>
+      </div>
+
+      <div id="corner-right">
+        <button id="btn-menu" type="button" aria-label="Menu"></button>
+        <ul id="feed" aria-live="polite"></ul>
+        <button id="card" type="button" hidden><b></b><span></span></button>
+      </div>
+
+      <div id="reticle" aria-hidden="true"></div>
+      <div id="progress" hidden><i></i><span></span></div>
+      <div id="bottom">
+        <p id="look-hint" hidden>Click the picture to aim with the mouse.</p>
+        <p id="hint" role="status" hidden></p>
+        <div id="ride" hidden>
+          <button id="needle" type="button">Leave the needle <kbd>Space</kbd></button>
+          <p id="ride-text"></p>
+        </div>
+        <div id="dock">
+          <div id="vitals">
+            <div id="gauges">
+              <div id="strain" role="img"><span>Level</span><span id="pips"></span></div>
+              <div id="alert" role="img" data-state="hidden"><svg viewBox="-15 -17 30 35" aria-hidden="true"><path d="M0-14L12-9.5V0C12 7.5 6.5 12 0 15C-6.5 12-12 7.5-12 0V-9.5Z"/></svg><span class="step">Hidden</span><span class="step">Noticed</span><span class="step">Hunted</span></div>
+            </div>
+            <div id="health" role="img"><i id="health-fill"></i><i id="armour-fill"></i><span id="health-text"></span></div>
+          </div>
+          <div id="actions">
+            <button id="btn-attack" type="button"></button>
+            <button id="btn-trait" type="button"></button>
+            <button id="btn-dash" type="button" aria-label="Dash"></button>
+          </div>
+        </div>
+      </div>
+
       <div id="watch" hidden>
         <p id="watch-note"></p>
         <p id="watch-name"></p>
-        <button id="watch-leave" type="button">Play again</button>
+        <button id="watch-again" class="primary" type="button">Play again</button>
       </div>
-      <div id="alert"><i></i><span id="alert-text"></span></div>
-      <div id="health" role="img" aria-label="Health">
-        <i id="health-fill"></i><i id="membrane-fill"></i><span id="health-text"></span>
-      </div>
-      <button id="btn-trait" type="button"><kbd>R</kbd><span id="trait-name"></span><b id="trait-time"></b></button>
-      <div id="slots"></div>
+
       <div id="stick"><i id="knob"></i></div>
-      <div id="pad">
-        <button id="btn-attack" type="button"><span id="attack-count"></span></button>
-        <button id="btn-jump" type="button">Jump</button>
-        <button id="btn-dash" type="button">Dash</button>
-        <button id="btn-heal" type="button" aria-label="Eat sugar"><span id="heal-count"></span></button>
-        <button id="btn-throw" type="button" hidden><span id="throw-count"></span></button>
-        <button id="btn-swap" type="button" hidden>Swap</button>
+
+      <div id="bodymap" role="dialog" aria-label="Body map" hidden>
+        <canvas></canvas>
+        <div class="legend">
+          <h2>Body map</h2>
+          <ul></ul>
+          <p class="you-are"></p>
+          <button type="button">Close</button>
+        </div>
       </div>
-      <button id="btn-menu" type="button">Menu</button>
     </div>
 
-    <section id="results" aria-label="Results" hidden></section>
+    <div id="opening" hidden>
+      <div id="scale"><i id="scale-bar"></i><span id="scale-text"></span></div>
+      <p class="skip-touch">Tap to skip</p>
+      <p class="skip-keys">Press any key to skip</p>
+    </div>
+
+    <section id="results" class="sheet" aria-label="Results" hidden></section>
     <dialog id="settings" aria-label="Settings"></dialog>
     <p id="notice" role="alert" hidden></p>
     <script type="module" src="./main.ts"></script>

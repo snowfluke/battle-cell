@@ -7,73 +7,120 @@ export interface Sample {
   mz: number;
   buttons: number;
 }
-const KEYS: Record<string, Action> = {
-  Space: "jump", ShiftLeft: "dash", ShiftRight: "dash", KeyE: "use", KeyF: "heal", KeyQ: "throw", KeyR: "trait",
+const KEYS: Partial<Record<string, Action>> = {
+  Space: "up", KeyC: "down", ControlLeft: "down", ControlRight: "down", ShiftLeft: "dash", ShiftRight: "dash", KeyE: "trait",
 };
+/** Also means "let me out" while still in the needle. Swimming does not: whoever only tries the keys should not fall out by accident. */
+const LEAVES = BTN.up;
+
+const PITCH_MAX = 1.35;
 const STICK_RADIUS = 58;
+/** Shares of the stick's radius: nothing below the first, full speed from the second on. */
+const STICK_DEAD = 0.14;
+const STICK_FULL = 0.6;
+/** A touch this short and this still is a tap. */
+const TAP_MS = 260;
+const TAP_PX = 12;
+const MOUSE_TURN = 0.0023;
+/** Radians per pixel of a slow finger; a fast swipe turns up to `top` times as far, so turning round takes one. */
+const TOUCH_TURN = { base: 0.0046, slow: 0.75, perSpeed: 0.7, top: 2.1 };
+
+interface Finger {
+  x: number;
+  y: number;
+  t: number;
+  startX: number;
+  startY: number;
+  startT: number;
+}
 
 /** Turns keyboard, mouse and fingers into the same few numbers. */
 export class Controls {
   yaw = 0;
   pitch = -0.12;
-  /** True once a finger has touched the screen; aiming help and button size depend on it. */
-  touch = matchMedia("(pointer: coarse)").matches;
   look = 1;
   enabled = false;
-  onSlot: (slot: 0 | 1 | 2) => void = () => {};
-  onSwap: () => void = () => {};
-  onThrowable: () => void = () => {};
   onPing: () => void = () => {};
   onMap: () => void = () => {};
   onMenu: () => void = () => {};
-  /** A tap or click while watching. */
+  /** A tap or click on the picture, whatever is going on; the game decides what it means (skip, next to watch). */
   onTap: () => void = () => {};
+  /** Set by the HUD while only watching: a click then must not catch the mouse, or "Play again" is out of reach. */
+  watching = false;
 
+  private fingered = false;
   private readonly keys = new Set<string>();
   private held = 0;
   private tapped = 0;
+  private turnedAt = performance.now();
   private stickId: number | null = null;
   private stickX = 0;
   private stickY = 0;
+  private stickDown: Finger | null = null;
   private stickDx = 0;
   private stickDy = 0;
-  private readonly lookers = new Map<number, { x: number; y: number }>();
+  private readonly lookers = new Map<number, Finger>();
 
   constructor(
     private readonly surface: HTMLElement,
     private readonly stick: HTMLElement,
     private readonly knob: HTMLElement,
   ) {
+    this.touch = matchMedia("(pointer: coarse)").matches;
     window.addEventListener("keydown", (e) => this.key(e, true));
     window.addEventListener("keyup", (e) => this.key(e, false));
     window.addEventListener("blur", () => this.release());
     document.addEventListener("visibilitychange", () => this.release());
+    // Ctrl is "swim down", and Ctrl+W closes the tab: ask first while a match is being played.
+    window.addEventListener("beforeunload", (e) => {
+      if (this.enabled && !this.touch) e.preventDefault();
+    });
     document.addEventListener("mousemove", (e) => {
-      if (document.pointerLockElement === surface) this.turn(e.movementX * 0.0023, e.movementY * 0.0023);
+      if (document.pointerLockElement === surface) this.turn(e.movementX * MOUSE_TURN, e.movementY * MOUSE_TURN);
     });
     surface.addEventListener("mousedown", (e) => this.mouse(e));
     window.addEventListener("mouseup", (e) => {
       if (e.button === 0) this.held &= ~BTN.attack;
-      if (e.button === 2) this.held &= ~BTN.throw;
+      if (e.button === 2) this.held &= ~BTN.trait;
     });
     window.addEventListener("contextmenu", (e) => e.preventDefault());
-    surface.addEventListener("wheel", () => this.enabled && this.onSwap(), { passive: true });
     surface.addEventListener("pointerdown", (e) => this.down(e));
     window.addEventListener("pointermove", (e) => this.moved(e));
     window.addEventListener("pointerup", (e) => this.up(e));
     window.addEventListener("pointercancel", (e) => this.up(e));
   }
 
-  /** Makes an on-screen button press an action. Dragging on it also turns the camera. */
+  /** True once a finger has touched the screen; aim help and the buttons on screen depend on it. */
+  get touch(): boolean {
+    return this.fingered;
+  }
+  set touch(on: boolean) {
+    this.fingered = on;
+    document.documentElement.classList.toggle("touch", on);
+  }
+
+  /** Seconds since the player last turned the view. */
+  get lookIdle(): number {
+    return (performance.now() - this.turnedAt) / 1000;
+  }
+  /** Turns the view for the player, as with the stream. Does not count as looking. */
+  nudge(dyaw: number, dpitch: number): void {
+    this.yaw += dyaw;
+    this.pitch = clamp(this.pitch + dpitch, -PITCH_MAX, PITCH_MAX);
+  }
+
+  /** Makes an on-screen button press an action. A finger dragging from the attack button also turns the view. */
   bind(el: HTMLElement, action: Action): void {
     el.addEventListener("pointerdown", (e) => {
+      // With the mouse locked, clicks belong to the game, not to a button under the pointer.
+      if (e.button !== 0) return;
       e.preventDefault();
       e.stopPropagation();
       this.touch = e.pointerType !== "mouse";
       this.held |= BTN[action];
       this.tapped |= BTN[action];
       el.classList.add("down");
-      this.lookers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (action === "attack") this.lookers.set(e.pointerId, finger(e));
       const end = (u: PointerEvent) => {
         if (u.pointerId !== e.pointerId) return;
         this.held &= ~BTN[action];
@@ -90,6 +137,7 @@ export class Controls {
   sample(): Sample {
     let mx = 0;
     let mz = 0;
+    let buttons = 0;
     if (this.enabled) {
       const k = (c: string) => (this.keys.has(c) ? 1 : 0);
       mx = k("KeyD") + k("ArrowRight") - k("KeyA") - k("ArrowLeft") + this.stickDx;
@@ -99,8 +147,9 @@ export class Controls {
         mx /= l;
         mz /= l;
       }
+      buttons = this.held | this.tapped;
+      if (buttons & LEAVES) buttons |= BTN.leave;
     }
-    const buttons = this.enabled ? this.held | this.tapped : 0;
     this.tapped = 0;
     return { mx, mz, buttons };
   }
@@ -120,44 +169,47 @@ export class Controls {
   }
 
   private turn(dx: number, dy: number): void {
+    if (dx === 0 && dy === 0) return;
     this.yaw -= dx * this.look;
-    this.pitch = clamp(this.pitch - dy * this.look, -1.25, 1.2);
+    this.pitch = clamp(this.pitch - dy * this.look, -PITCH_MAX, PITCH_MAX);
+    this.turnedAt = performance.now();
   }
 
   private key(e: KeyboardEvent, down: boolean): void {
     if (e.target instanceof HTMLInputElement) return;
+    // The map works while watching too.
+    if (down && !e.repeat && (e.code === "KeyM" || e.code === "Tab") && !document.querySelector("dialog[open]")) {
+      if (this.enabled || e.code === "KeyM") {
+        e.preventDefault();
+        this.onMap();
+      }
+      return;
+    }
     if (!this.enabled) {
       this.keys.delete(e.code);
       return;
     }
-    if (e.code === "Tab" || e.code === "Space" || e.code.startsWith("Arrow")) e.preventDefault();
+    if (e.ctrlKey || e.code === "Space" || e.code.startsWith("Arrow")) e.preventDefault();
     const action = KEYS[e.code];
-    if (down) {
-      if (e.repeat) return;
-      this.keys.add(e.code);
-      if (action) {
-        this.held |= BTN[action];
-        this.tapped |= BTN[action];
-      } else if (e.code === "Digit1") this.onSlot(0);
-      else if (e.code === "Digit2") this.onSlot(1);
-      else if (e.code === "Digit3") this.onSlot(2);
-      else if (e.code === "KeyX") this.onSwap();
-      else if (e.code === "KeyT") this.onThrowable();
-      else if (e.code === "KeyZ") this.onPing();
-      else if (e.code === "KeyM" || e.code === "Tab") this.onMap();
-      else if (e.code === "Escape") this.onMenu();
-    } else {
+    if (!down) {
       this.keys.delete(e.code);
       if (action) this.held &= ~BTN[action];
+      return;
     }
+    if (e.repeat) return;
+    this.keys.add(e.code);
+    if (action) {
+      this.held |= BTN[action];
+      this.tapped |= BTN[action];
+    } else if (e.code === "KeyZ") this.onPing();
+    else if (e.code === "Escape") this.onMenu();
   }
 
   private mouse(e: MouseEvent): void {
+    // Browsers fake a mouse press after a touch; the finger has already been handled.
     if (this.touch) return;
-    if (!this.enabled) {
-      this.onTap();
-      return;
-    }
+    if (e.button === 0) this.onTap();
+    if (!this.enabled || this.watching) return;
     if (document.pointerLockElement !== this.surface) {
       this.lock();
       return;
@@ -166,20 +218,19 @@ export class Controls {
       this.held |= BTN.attack;
       this.tapped |= BTN.attack;
     } else if (e.button === 2) {
-      this.held |= BTN.throw;
-      this.tapped |= BTN.throw;
+      this.held |= BTN.trait;
+      this.tapped |= BTN.trait;
     } else if (e.button === 1) this.onPing();
   }
 
   private down(e: PointerEvent): void {
-    if (e.pointerType === "mouse") return;
-    this.touch = true;
-    if (!this.enabled) {
-      this.onTap();
-      this.lookers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (e.pointerType === "mouse") {
+      this.touch = false;
       return;
     }
-    if (this.stickId === null && e.clientX < innerWidth * 0.42) {
+    this.touch = true;
+    // The left thumb gets a stick wherever it lands in the lower left of the screen.
+    if (this.enabled && this.stickId === null && e.clientX < innerWidth * 0.45 && e.clientY > innerHeight * 0.3) {
       this.stickId = e.pointerId;
       this.stickX = clamp(e.clientX, STICK_RADIUS + 8, innerWidth);
       this.stickY = clamp(e.clientY, STICK_RADIUS + 8, innerHeight - STICK_RADIUS - 8);
@@ -187,24 +238,38 @@ export class Controls {
       this.stick.style.top = `${this.stickY}px`;
       this.stick.style.bottom = "auto";
       this.stick.classList.add("down");
+      this.stickDown = finger(e);
       this.push(e.clientX, e.clientY);
-    } else this.lookers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    } else this.lookers.set(e.pointerId, finger(e));
   }
   private moved(e: PointerEvent): void {
     if (e.pointerId === this.stickId) {
       this.push(e.clientX, e.clientY);
       return;
     }
-    const at = this.lookers.get(e.pointerId);
-    if (!at) return;
-    const k = 0.0062 * (900 / Math.max(500, Math.min(1200, innerWidth))) ** 0.5;
-    this.turn((e.clientX - at.x) * k, (e.clientY - at.y) * k * 0.8);
-    at.x = e.clientX;
-    at.y = e.clientY;
+    const f = this.lookers.get(e.pointerId);
+    if (!f) return;
+    const dx = e.clientX - f.x;
+    const dy = e.clientY - f.y;
+    const speed = Math.hypot(dx, dy) / Math.max(8, e.timeStamp - f.t);
+    const k = TOUCH_TURN.base * clamp(TOUCH_TURN.slow + speed * TOUCH_TURN.perSpeed, TOUCH_TURN.slow, TOUCH_TURN.top);
+    this.turn(dx * k, dy * k * 0.8);
+    f.x = e.clientX;
+    f.y = e.clientY;
+    f.t = e.timeStamp;
   }
   private up(e: PointerEvent): void {
+    let f = this.lookers.get(e.pointerId) ?? null;
     this.lookers.delete(e.pointerId);
-    if (e.pointerId === this.stickId) this.dropStick();
+    if (e.pointerId === this.stickId) {
+      f = this.stickDown;
+      this.dropStick();
+    }
+    // A tap on the picture itself, not on a button; where the stick would appear counts too.
+    if (!f || e.type !== "pointerup" || e.target !== this.surface) return;
+    if (e.timeStamp - f.startT > TAP_MS || Math.hypot(e.clientX - f.startX, e.clientY - f.startY) > TAP_PX) return;
+    this.tapped |= BTN.leave;
+    this.onTap();
   }
   private push(x: number, y: number): void {
     let dx = (x - this.stickX) / STICK_RADIUS;
@@ -215,10 +280,10 @@ export class Controls {
       dy /= l;
     }
     this.knob.style.transform = `translate(${dx * STICK_RADIUS * 0.7}px, ${dy * STICK_RADIUS * 0.7}px)`;
-    // A dead zone in the middle, then full speed well before the rim.
-    const g = l < 0.16 ? 0 : clamp((l - 0.16) / 0.5, 0, 1) / Math.max(0.001, Math.min(1, l));
+    const g = l < STICK_DEAD ? 0 : clamp((l - STICK_DEAD) / (STICK_FULL - STICK_DEAD), 0, 1) / Math.min(1, l);
     this.stickDx = dx * g;
     this.stickDy = dy * g;
+    if (g > 0.5 && this.enabled) this.tapped |= BTN.leave;
   }
   private dropStick(): void {
     this.stickId = null;
@@ -228,3 +293,5 @@ export class Controls {
     this.knob.style.transform = "";
   }
 }
+
+const finger = (e: PointerEvent): Finger => ({ x: e.clientX, y: e.clientY, t: e.timeStamp, startX: e.clientX, startY: e.clientY, startT: e.timeStamp });

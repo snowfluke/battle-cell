@@ -1,173 +1,199 @@
-"""Weapons and pickups. A held weapon's grip is at the origin and it points forward (+Y)."""
+"""The real thing inside each item bubble. Each is built facing +z (the viewer), fits a ball of radius 1.2 and is made
+of a few chunky parts, because it has to be told apart at 30 pixels. _PAINT is its colour."""
 import math
 import random
 
-from cells import y_shape
-from kit import *  # noqa: F403
+from mathutils import Vector
+
+from kit import hexc
+from shapes import TAU, Mesh, ball, ico, orb, spike, spline, sweep
 
 
-def two(dark, light, k=1.0):
-    a, b = hexc(dark), hexc(light)
-    return lambda p, no: mix(a, b, step(-0.4, 0.8, no.z) * k)
+def add_ball(m, centre, radius, colour, sub=1):
+    v, f = ball(centre, radius, sub)
+    m.add(v, f, tuple(hexc(colour)))
 
 
-def spike():
-    """A spike protein on a pole: a twisted stalk and a crown of three."""
-    parts = []
-    for k in range(3):
-        pts = [(math.cos(i * 0.7 + k * 2.094) * 0.07, -1.2 + i * 0.17, math.sin(i * 0.7 + k * 2.094) * 0.07) for i in range(20)]
-        parts.append(paint(tube(pts, 0.065, 6), two("#5a1470", "#c86ae0")))
-        a = k * 2.094
-        o = Vector((math.cos(a) * 0.15, 0, math.sin(a) * 0.15))
-        parts.append(paint(ball(Vector((0, 2.2, 0)) + o, (0.17, 0.26, 0.17), 2), two("#c4163e", "#ff7a8a")))
-        parts.append(paint(tube([Vector((0, 2.35, 0)) + o * 1.1, Vector((0, 3.05, 0)) + o * 0.5], [0.1, 0.01], 6), hexc("#ffe0e4")))
-    return done(join(parts, "x"), "spike", 0.5, 0.4, ground=False)
+def add_orb(m, centre, radius, colour, around=10, rings=7):
+    v, f = orb(centre, radius, around, rings)
+    m.add(v, f, tuple(hexc(colour)))
 
 
-def whip():
-    pts, rad = [], []
-    for i in range(34):
-        t = i / 33
-        pts.append((0.05 + 0.24 * t * math.sin(t * 19), -0.35 + t * 3.0, 0.24 * t * math.cos(t * 19)))
-        rad.append(0.095 * (1 - 0.8 * t))
-    parts = [paint(tube(pts, rad, 7), lambda p, no: mix(hexc("#1f7a3a"), hexc("#c8f05a"), step(-0.2, 2.4, p.y)))]
-    # The motor a real flagellum turns on.
-    for y, r in ((-0.5, 0.2), (-0.36, 0.28), (-0.2, 0.17)):
-        parts.append(paint(tube([(0, y, 0), (0, y + 0.1, 0)], r, 12), two("#a8641a", "#ffd070")))
-    return done(join(parts, "x"), "whip", 0.4, 0.4, ground=False)
-
-
-def hammer():
-    head = melt([ball((0, 1.85, 0), (0.46, 0.4, 0.42), 3), *[tube([(0, 1.85, 0), (math.cos(a) * 0.5, 1.9, math.sin(a) * 0.5), (math.cos(a) * 0.82, 2.0 + 0.1 * math.sin(a * 3), math.sin(a) * 0.82)], [0.26, 0.16, 0.05], 7) for a in [i / 7 * TAU for i in range(7)]]], 0.055, smooth=3, faces=900)
-    parts = [paint(head, lambda p, no: mix(mix(hexc("#2a1610"), hexc("#7a4420"), step(-0.4, 0.8, no.z)), hexc("#ffd23f"), step(0.55, 0.78, math.hypot(p.x, p.z))))]
-    parts.append(paint(tube([(0, -0.4, 0), (0, 1.6, 0)], 0.075, 7), hexc("#ffd23f")))
-    for i in range(3):
-        parts.append(paint(tube([(0, -0.34 + i * 0.62, 0), (0, -0.28 + i * 0.62, 0), (0, 0.14 + i * 0.62, 0), (0, 0.2 + i * 0.62, 0)], [0.09, 0.16, 0.16, 0.09], 9), two("#8a5426", "#ecc080")))
-    return done(join(parts, "x"), "hammer", 0.45, 0.5, ground=False)
-
-
-def platelets():
-    ob = lathe([(0.02, 0.08), (0.3, 0.1), (0.5, 0.07), (0.58, 0), (0.5, -0.07), (0.3, -0.1), (0.02, -0.08)], 16, wobble=0.12, seed=4)
-    parts = [paint(ob, lambda p, no: mix(hexc("#a86ad0"), hexc("#f4e0ff"), step(0.55, 0.15, math.hypot(p.x, p.y))))]
-    for i in range(7):
-        a = i / 7 * TAU
-        parts.append(paint(tube([(math.cos(a) * 0.5, math.sin(a) * 0.5, 0), (math.cos(a) * 0.8, math.sin(a) * 0.8, 0)], [0.05, 0.012], 5), hexc("#7a3ab0")))
-    return done(join(parts, "x"), "platelets", 0.3, 0.3, ground=False)
+def add_tube(m, path, radius, colour, sides=5, cap=True):
+    v, f, _ = sweep(path, radius, sides, cap)
+    m.add(v, f, tuple(hexc(colour)))
 
 
 def antibody():
-    return done(join(y_shape(0.95, two("#a81454", "#ff5a94"), two("#d86a1a", "#ffc05a")), "x"), "antibody", 0.35, 0.4, ground=False)
-
-
-def tag():
-    return done(join(y_shape(0.5, two("#5a2aa8", "#b088f0"), two("#d8306a", "#ff9ac0")), "x"), "tag", 0.3, 0.3, ground=False)
+    """A Y of two heavy chains, with a light chain along the outside of each arm."""
+    m = Mesh()
+    hinge = Vector((0, -0.02, 0))
+    for s in (-1, 1):
+        # Stem domains.
+        for y in (-0.92, -0.5, -0.12):
+            add_orb(m, (s * 0.17, y, 0), (0.2, 0.26, 0.19), "#fff4e0")
+        out = Vector((s * 0.66, 0.75, 0)).normalized()
+        side = Vector((out.y, -out.x, 0)) * s
+        for k in (0.34, 0.72, 1.1):
+            add_orb(m, hinge + out * k, (0.2, 0.2, 0.18), "#fff4e0")
+        for k in (0.68, 1.08):
+            add_orb(m, hinge + out * k + side * 0.31, (0.19, 0.19, 0.17), "#ff9d5c")
+        # The two binding tips.
+        for off in (0.0, 0.3):
+            add_ball(m, hinge + out * 1.33 + side * off, 0.11, "#e8341c", 1)
+    return m
 
 
 def acid():
-    ob = lathe([(0.05, -0.42), (0.36, -0.34), (0.48, -0.05), (0.4, 0.22), (0.2, 0.4), (0.17, 0.52), (0.25, 0.6), (0.05, 0.56)], 18, wobble=0.07)
-    modify(ob, "SUBSURF", levels=1, render_levels=1)
-    paint(ob, lambda p, no: mix(mix(hexc("#5a9a0a"), hexc("#d8ff3a"), step(-0.4, 0.2, p.z)), hexc("#ff9ab0"), step(0.28, 0.4, p.z)))
-    drops = [paint(ball((x, y, z), r, 1), hexc("#f4ffb0")) for x, y, z, r in ((0.2, 0.28, 0.05, 0.09), (-0.12, 0.42, -0.1, 0.06), (0.3, 0.2, -0.2, 0.05))]
-    return done(move(join([ob, *drops], "x"), (0, 0.3, 0), (-0.5, 0, 0)), "acid", 0.35, 0.4, ground=False, faces=600)
+    """A falling drop with two small ones."""
+    m = Mesh()
+    v, f = orb((0, 0, 0), 1.0, 22, 16)
+
+    def drop(p):
+        t = (p.y + 1) / 2
+        k = 0.78 * (1 - max(0.0, t - 0.42) ** 1.5 * 1.95)
+        return Vector((p.x * k, (p.y * 0.78 if p.y < 0 else p.y * 1.3) - 0.2, p.z * k))
+
+    m.add([drop(p) for p in v], f, lambda i, p: tuple(hexc("#ff6a00").lerp(hexc("#ffb21e"), min(1.0, max(0.0, (p.y + 0.9) / 1.6)))))
+    add_orb(m, (0.82, -0.48, 0.2), 0.24, "#ff8a12")
+    add_orb(m, (-0.8, 0.18, 0.1), 0.18, "#ff8a12")
+    # Bubbles boiling off.
+    for p, r in (((-0.22, -0.42, 0.72), 0.17), ((0.16, -0.14, 0.72), 0.1), ((-0.02, -0.68, 0.66), 0.08)):
+        add_ball(m, p, r, "#fff3b0", 1)
+    return m
 
 
-def phage_body():
-    """A bacteriophage. It really does look like this."""
-    parts = []
-    head = ball((0, 0, 1.0), (0.3, 0.3, 0.38), 1)
-    parts.append(paint(head, two("#1a7ab8", "#8ae4ff")))
-    parts.append(paint(tube([(0, 0, 0.66), (0, 0, 0.6)], 0.17, 8), hexc("#ffd23f")))
-    for i in range(5):
-        parts.append(paint(tube([(0, 0, 0.6 - i * 0.075), (0, 0, 0.55 - i * 0.075)], 0.115, 8), two("#8a96b0", "#f0f6ff")))
-    parts.append(paint(tube([(0, 0, 0.6), (0, 0, 0.16)], 0.07, 6), hexc("#4a5670")))
-    parts.append(paint(tube([(0, 0, 0.24), (0, 0, 0.17)], 0.19, 6), hexc("#ffd23f")))
-    for i in range(6):
-        a = i / 6 * TAU + 0.5
-        c, s = math.cos(a), math.sin(a)
-        parts.append(paint(tube([(c * 0.15, s * 0.15, 0.22), (c * 0.45, s * 0.45, 0.56), (c * 0.72, s * 0.72, 0.0)], [0.035, 0.032, 0.02], 5), two("#1a7ab8", "#8ae4ff")))
-    return parts
+def phage(m, at, scale, lean):
+    """A T4: a faceted head, a ringed tail, a base plate and bent legs."""
+    at = Vector(at)
+    c, s = math.cos(lean), math.sin(lean)
+
+    def put(x, y, z):
+        return at + Vector((x * c - y * s, x * s + y * c, z)) * scale
+
+    # The head is an icosahedron drawn out along the tail; each face flat.
+    v, f = ico(0)
+    turn = math.atan(0.618)
+    head = []
+    for p in v:
+        x, y = p.x * math.cos(turn) - p.y * math.sin(turn), p.x * math.sin(turn) + p.y * math.cos(turn)
+        head.append((x * 0.42, y * 0.52 + 0.52, p.z * 0.42))
+    for k, face in enumerate(f):
+        n = sum((v[i] for i in face), Vector()) / 3
+        colour = "#c79bff" if n.y > 0.3 else "#9a62ee" if n.x < 0 else "#7b46cf"
+        m.add([put(*head[i]) for i in face], [(0, 1, 2)], tuple(hexc(colour)))
+    # Contractile sheath: stacked rings.
+    for i in range(4):
+        y = -0.02 - i * 0.14
+        add_tube(m, [put(0, y, 0), put(0, y - 0.09, 0)], 0.13 * scale, "#f1ecff", 7)
+    add_tube(m, [put(0, 0.08, 0), put(0, -0.6, 0)], 0.06 * scale, "#8a6ad0", 5)
+    add_tube(m, [put(0, -0.56, 0), put(0, -0.66, 0)], 0.21 * scale, "#c79bff", 6)
+    for k in range(4):
+        side = (-1.0, -0.55, 0.55, 1.0)[k]
+        z = 0.24 if k in (1, 2) else -0.12
+        add_tube(m, [put(side * 0.12, -0.6, z * 0.3), put(side * 0.56, -0.42, z), put(side * 0.62, -0.98, z * 1.2)], 0.038 * scale, "#d9c4ff", 4)
 
 
 def phages():
-    return done(join(phage_body(), "x"), "phages", 0.35, 0.3, ground=False)
-
-
-def phage_trio():
-    parts = []
-    for i, (x, y) in enumerate(((-0.34, 0.5), (0.02, 0.95), (0.36, 0.5))):
-        for q in phage_body():
-            parts.append(move(q, (x, y, -0.35), (0, 0, i), 0.62))
-    parts.append(paint(ball((0, 0.12, -0.18), (0.42, 0.42, 0.13), 2), two("#7a3ab0", "#d8a8ff")))
-    return done(join(parts, "x"), "phage_trio", 0.3, 0.3, ground=False)
-
-
-def histamine():
-    """A mast cell about to go off."""
-    ob = ball((0, 0, 0), 0.42, 3)
-    parts = [paint(ob, two("#c8461a", "#ffa040"))]
-    rnd = random.Random(3)
-    for i in range(26):
-        z = 1 - 2 * (i + 0.5) / 26
-        a = i * 2.39996
-        d = Vector((math.sqrt(1 - z * z) * math.cos(a), math.sqrt(1 - z * z) * math.sin(a), z))
-        parts.append(paint(ball(d * 0.42, rnd.uniform(0.06, 0.11), 1), hexc("#8a1040" if i % 3 else "#ffe04a")))
-    return done(join(parts, "x"), "histamine", 0.35, 0.3, ground=False)
+    m = Mesh()
+    phage(m, (-0.02, 0.28, 0.25), 1.0, 0.05)
+    phage(m, (-0.7, -0.32, -0.15), 0.72, 0.5)
+    phage(m, (0.7, -0.28, -0.15), 0.72, -0.5)
+    return m
 
 
 def clot():
-    ob = melt([ball((0, 0, 0), (0.38, 0.36, 0.34)), ball((0.2, 0.1, 0.18), 0.2, 2), ball((-0.2, -0.05, 0.14), 0.2, 2), ball((0.05, -0.2, -0.1), 0.2, 2)], 0.05, smooth=2, faces=380)
-    parts = [paint(ob, two("#5a0614", "#d8283a"))]
-    for i in range(6):
-        a, b = i * 1.05, i * 1.7 + 0.5
-        parts.append(paint(tube([(math.cos(a) * 0.44, math.sin(a) * 0.44, -0.2), (math.cos((a + b) / 2) * 0.3, math.sin((a + b) / 2) * 0.3, 0.38), (math.cos(b) * 0.46, math.sin(b) * 0.46, 0.05)], 0.035, 5), hexc("#ffe8b0")))
-    return done(join(parts, "x"), "clot", 0.45, 0.3, ground=False)
+    """An activated platelet throwing out its arms, caught in strands of fibrin."""
+    m = Mesh()
+    v, f = ico(2)
+    m.add([Vector((p.x * 0.62, p.y * 0.55, p.z * 0.36)) * (1 + 0.14 * math.sin(p.x * 7) * math.sin(p.y * 6)) for p in v], f, tuple(hexc("#b39c80")))
+    for i in range(7):
+        a = i / 7 * TAU + 0.3
+        d = Vector((math.cos(a), math.sin(a), 0.1 * math.sin(a * 3)))
+        add_tube(m, [d * 0.42, d * 0.8 + Vector((0, 0, 0.1)), d * (1.05 + 0.12 * (i % 2))], lambda t: 0.15 * (1 - t) + 0.035, "#e6d8c2", 5)
+    rnd = random.Random(3)
+    for a, b, lift in (((-1.1, -0.45), (1.05, 0.62), 0.42), ((-0.85, 0.8), (0.95, -0.7), 0.3), ((-0.25, -1.15), (0.2, 1.15), 0.24), ((-1.15, 0.2), (1.15, -0.05), 0.5)):
+        mid = Vector(((a[0] + b[0]) / 2 + rnd.uniform(-0.2, 0.2), (a[1] + b[1]) / 2 + rnd.uniform(-0.2, 0.2), lift))
+        path = spline([(a[0], a[1], 0.0), mid, (b[0], b[1], 0.05)], 16)
+        for i, p in enumerate(path):
+            p.x += 0.07 * math.sin(i * 1.3 + lift * 20) * math.sin(math.pi * i / 16)
+            p.y += 0.07 * math.cos(i * 1.7 + lift * 30) * math.sin(math.pi * i / 16)
+        add_tube(m, path, 0.033, "#ffe9a8", 3)
+        # Fibrin branches into a net.
+        add_tube(m, [path[5], path[5] + Vector((-path[5].y, path[5].x, 0)) * 0.5 + Vector((0, 0, -0.1))], 0.024, "#ffe9a8", 3)
+        add_tube(m, [path[11], path[11] + Vector((path[11].y, -path[11].x, 0)) * 0.45 + Vector((0, 0, -0.1))], 0.024, "#ffe9a8", 3)
+    for p in ((0.22, 0.12, 0.36), (-0.2, -0.14, 0.36), (-0.1, 0.24, 0.34)):
+        add_ball(m, p, 0.12, "#6e1d55", 1)
+    return m
+
+
+def nerve():
+    """An axon ending in its synaptic knob, the receiving side across the gap, and the spark between them."""
+    m = Mesh()
+    add_tube(m, spline([(-1.12, -0.92, -0.1), (-0.8, -0.78, 0.0), (-0.66, -0.42, 0.0), (-0.42, -0.34, 0.0)], 12), 0.17, "#34c8d8", 7)
+    for t in (0.0, 0.5):
+        add_ball(m, (-0.98 + t * 0.52, -0.86 + t * 0.34, -0.04), (0.27, 0.22, 0.25), "#c9f6f4", 1)
+    add_orb(m, (-0.34, -0.26, 0), (0.46, 0.43, 0.4), "#3fdbe6", 14, 10)
+    for p in ((-0.46, -0.3, 0.38), (-0.22, -0.14, 0.39), (-0.24, -0.42, 0.37)):
+        add_ball(m, p, 0.09, "#ffffff", 1)
+    # The far side: a cupped dendrite.
+    cup = [Vector((0.3 + math.cos(a) * 0.26, 0.3 + math.sin(a) * 0.26, 0)) for a in [math.pi * (-0.32 + i / 12 * 1.14) for i in range(13)]]
+    cup = [Vector((0.72 - (p.x - 0.3) * 1.5, 0.72 - (p.y - 0.3) * 1.5, 0)) for p in cup]
+    add_tube(m, cup, lambda t: 0.07 + 0.1 * math.sin(math.pi * t), "#2a96c8", 7)
+    add_tube(m, [(0.82, 0.82, -0.05), (1.02, 1.02, 0)], 0.14, "#2a96c8", 6)
+    for p in ((1.16, 0.72, 0), (0.74, 1.18, 0)):
+        add_tube(m, [(0.98, 0.96, 0), p], lambda t: 0.09 * (1 - t) + 0.03, "#2a96c8", 5)
+    # The spark.
+    bolt = [(-0.02, 0.04, 0.3), (0.3, 0.1, 0.34), (0.12, 0.3, 0.36), (0.44, 0.44, 0.3)]
+    add_tube(m, bolt, 0.075, "#fff66a", 4)
+    for p, d in (((0.34, 0.06, 0.3), (1, -0.8, 0)), ((0.08, 0.34, 0.3), (-0.8, 1, 0))):
+        v, f = spike(p, d, 0.34, 0.08)
+        m.add(v, f, tuple(hexc("#fff66a")))
+    return m
 
 
 def sugar():
-    """Glucose: a six-sided ring with its bits sticking out."""
-    parts = [paint(tube([(math.cos(i / 6 * TAU) * 0.4, 0, math.sin(i / 6 * TAU) * 0.4) for i in range(7)], 0.07, 6), hexc("#f4f4f4"))]
+    """Glucose, as chemists draw it: a ring of five carbons and one oxygen, with its side arm."""
+    m = Mesh()
+    ring = [Vector((math.cos(i / 6 * TAU) * 0.72, math.sin(i / 6 * TAU) * 0.68 - 0.08, 0.18 if i % 2 else -0.08)) for i in range(6)]
     for i in range(6):
-        a = i / 6 * TAU
-        c, s = math.cos(a), math.sin(a)
-        parts.append(paint(ball((c * 0.4, 0, s * 0.4), 0.17, 2), two("#d81a3a", "#ff6a7a") if i == 0 else two("#ff8a1a", "#ffd23f")))
-        out = 0.66 if i % 2 else 0.6
-        parts.append(paint(ball((c * out, 0.12 if i % 2 else -0.12, s * out), 0.105, 1), hexc("#ffffff")))
-    return done(join(parts, "x"), "sugar", 0.3, 0.3, ground=False)
+        add_tube(m, [ring[i], ring[(i + 1) % 6]], 0.095, "#cfd8e4", 6, False)
+        add_orb(m, ring[i], 0.27, "#ff3b2e" if i == 1 else "#ffffff", 12, 8)
+        if i == 1:
+            continue
+        out = Vector((ring[i].x, ring[i].y + 0.08, 0)).normalized()
+        if i == 2:
+            mid = ring[i] + out * 0.4 + Vector((0, 0.06, 0.1))
+            end = mid + Vector((-0.34, 0.16, 0))
+            add_tube(m, [ring[i], mid, end], 0.085, "#cfd8e4", 5, False)
+            add_ball(m, mid, 0.18, "#ffffff", 1)
+            add_ball(m, end, 0.18, "#ff3b2e", 1)
+        else:
+            end = ring[i] + out * 0.44
+            add_tube(m, [ring[i], end], 0.07, "#cfd8e4", 5, False)
+            add_ball(m, end, 0.16, "#ff3b2e", 1)
+    return m
 
 
 def membrane():
-    """A stolen piece of cell membrane: two layers of heads with tails between."""
-    parts = []
-    head, tail = two("#1a8ad0", "#7ad8ff"), hexc("#ffe28a")
-    for i in range(9):
-        a = (i / 8 - 0.5) * 2.4
-        for r, s in ((0.62, 1), (0.36, -1)):
-            for y in (-0.18, 0, 0.18):
-                parts.append(paint(ball((math.sin(a) * r, y, math.cos(a) * r - 0.4), 0.085, 1), head))
-            parts.append(paint(tube([(math.sin(a) * r, 0, math.cos(a) * r - 0.4), (math.sin(a) * (r - 0.12 * s), 0, math.cos(a) * (r - 0.12 * s) - 0.4)], 0.05, 5, flat=3.4), tail))
-    return done(join(parts, "x"), "membrane", 0.3, 0.3, ground=False)
+    """A bent piece of lipid bilayer cut across, the way every textbook draws it: heads, tails, tails, heads."""
+    m = Mesh()
+    cols = 7
 
+    def at(x, lift, z):
+        # Bent like a piece of a bubble.
+        return Vector((x, lift - 0.3 * x * x + 0.2, z - 0.1 * lift))
 
-def spore():
-    """What a germ leaves behind when it has friends: a tough shell, waiting."""
-    ob = lathe([(0.3, 0), (0.58, 0.16), (0.68, 0.6), (0.6, 1.05), (0.36, 1.36), (0.05, 1.46)], 18, wobble=0.04)
-    modify(ob, "SUBSURF", levels=1, render_levels=1)
-    parts = [paint(ob, lambda p, no: mix(hexc("#5a7a1a"), hexc("#e0f58a"), step(0, 1.4, p.z)))]
-    for i in range(24):
-        z = 1 - 1.7 * (i + 0.5) / 24
-        a = i * 2.39996
-        d = Vector((math.sqrt(1 - z * z) * math.cos(a), math.sqrt(1 - z * z) * math.sin(a), z))
-        p = Vector((d.x * 0.62, d.y * 0.62, 0.7 + d.z * 0.72))
-        parts.append(paint(tube([p, p + d * 0.2], [0.09, 0.01], 5), hexc("#3a5010")))
-    return done(join(parts, "x"), "spore", 0.45, 0.6)
-
-
-def pill():
-    prof = [(0.05, -1.75)] + [(0.95 * math.cos(a), -0.85 + 0.95 * math.sin(a)) for a in (-1.2, -0.7, -0.2)] + [(0.95, -0.02), (1.02, 0.0), (1.02, 0.85)] + [(1.02 * math.cos(a), 0.85 + 1.02 * math.sin(a)) for a in (0.3, 0.8, 1.25)] + [(0.05, 1.88)]
-    ob = move(lathe(prof, 22), (0, 0, 1.05), (0, math.pi / 2, 0.4))
-    paint(ob, lambda p, no: mix(hexc("#fbfbf4"), hexc("#ff3a5a"), step(-0.05, 0.05, p.x * math.cos(0.4) + p.y * math.sin(0.4))))
-    return done(ob, "pill", 0.35, 0.8)
+    for row, z in enumerate((0.25, -0.3)):
+        for i in range(cols):
+            x = -0.99 + i * 0.33 + row * 0.08
+            y = 0.12 * row
+            for side, colour in ((1, "#2fe8c0"), (-1, "#12a892")):
+                add_orb(m, at(x, side * 0.5 + y, z), 0.175, colour, 9, 6)
+                for du in (-0.065, 0.065):
+                    add_tube(m, [at(x + du, side * 0.38 + y, z), at(x + du * 1.9, side * 0.2 + y, z), at(x + du * 0.7, side * 0.04 + y, z)], 0.04, "#ffe08a", 3, False)
+    return m
 
 
 def build():
-    return [spike(), whip(), hammer(), platelets(), antibody(), tag(), acid(), phages(), phage_trio(), histamine(), clot(), sugar(), membrane(), spore(), pill()]
+    return {"antibody": antibody(), "acid": acid(), "phages": phages(), "clot": clot(), "nerve": nerve(), "sugar": sugar(), "membrane": membrane()}

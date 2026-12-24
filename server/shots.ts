@@ -1,319 +1,140 @@
-import { BODY_H, BODY_R } from "../shared/body.ts";
-import { pushOut } from "../shared/arena.ts";
-import { ACID_SPLASH, THROWABLES, type ThrowableId, type ThrownDef } from "../shared/items.ts";
-import { hypot } from "../shared/math.ts";
+import { gap, len3, type V3 } from "../shared/math.ts";
 import type { ShotKind, ShotSnap } from "../shared/protocol.ts";
-import { CELLS, DT, TICK_HZ } from "../shared/rules.ts";
+import { DT } from "../shared/rules.ts";
+import type { Where } from "../shared/world.ts";
+import { WEAPONS } from "../shared/items.ts";
 import type { Fighter } from "./fighter.ts";
-import type { Cell } from "./immune.ts";
-import { aimDir, type Match } from "./match.ts";
+import type { ImmuneCell } from "./immune.ts";
+import type { Match } from "./match.ts";
 
-type Flight = "disc" | "boomerang" | "glob" | "swarm" | "bomb" | "tag";
-interface Shot {
+export type Prey = Fighter | ImmuneCell;
+export interface Shot extends V3 {
   id: number;
   kind: ShotKind;
-  flight: Flight;
-  /** Null when an immune cell fired it. */
-  owner: Fighter | null;
-  /** The team it cannot hurt. */
-  team: number | null;
-  prey: Fighter | null;
-  x: number;
-  y: number;
-  z: number;
+  owner: Fighter;
+  where: Where;
   vx: number;
   vy: number;
   vz: number;
-  gravity: number;
-  radius: number;
   dmg: number;
-  knock: number;
-  lift: number;
-  age: number;
   life: number;
-  returning: boolean;
-  /** Fighters by id, cells by -1 - id. */
-  hit: Set<number>;
+  /** Follows this one, turning at most so many radians a second. */
+  target: Prey | null;
+  homing: number;
+  /** For things that cut through: who has been hit on this leg. */
+  hit: Set<Prey>;
+  back: boolean;
 }
-interface Puddle {
-  x: number;
-  z: number;
-  y: number;
+/** A cloud of acid that hangs where it burst. */
+interface Cloud extends V3 {
+  owner: Fighter;
+  where: Where;
   r: number;
-  team: number | null;
-  until: number;
+  dps: number;
+  left: number;
 }
-const TURN_AFTER = 0.62;
-const PUDDLE_SECONDS = 4;
-const TAG_SECONDS = 7;
+const SIZE: Record<ShotKind, number> = { virion: 0.5, toxin: 0.5, antibody: 1.4, acid: 0.9, phage: 0.5, clot: 0.8 };
 
-/** Everything in flight, and the acid and nets it leaves behind. */
 export class Shots {
-  private list: Shot[] = [];
-  private puddles: Puddle[] = [];
-  private nextId = 0;
-
+  readonly list: Shot[] = [];
+  readonly clouds: Cloud[] = [];
+  private nextId = 1;
   constructor(private readonly match: Match) {}
 
-  private spawn(f: Fighter, kind: ShotKind, flight: Flight, s: { yaw: number; pitch: number; speed: number; gravity: number; radius: number; life: number; dmg: number; knock: number; lift: number }): void {
-    const d = aimDir(s.yaw, s.pitch);
-    const { x, y, z } = f.body;
-    this.nextId = (this.nextId + 1) & 0xffff;
+  add(kind: ShotKind, owner: Fighter, dir: V3, speed: number, dmg: number, range: number, target: Prey | null, homing: number, from: V3 & { where: Where } = owner.body): void {
+    const b = from;
+    const l = len3(dir.x, dir.y, dir.z) || 1;
     this.list.push({
-      id: this.nextId, kind, flight, owner: f, team: f.team, prey: null, x: x + d.x * 0.7, y: y + 1.15 + d.y * 0.5, z: z + d.z * 0.7,
-      vx: d.x * s.speed, vy: d.y * s.speed, vz: d.z * s.speed, gravity: s.gravity, radius: s.radius,
-      dmg: s.dmg, knock: s.knock, lift: s.lift, age: 0, life: s.life, returning: false, hit: new Set(),
+      id: this.nextId++ & 0xffff, kind, owner, where: b.where, x: b.x + (dir.x / l) * 1.2, y: b.y + (dir.y / l) * 1.2, z: b.z + (dir.z / l) * 1.2,
+      vx: (dir.x / l) * speed, vy: (dir.y / l) * speed, vz: (dir.z / l) * speed, dmg, life: range / speed, target, homing, hit: new Set(), back: false,
     });
-  }
-
-  fire(f: Fighter, def: ThrownDef, mult: number): void {
-    const base = { yaw: f.yaw, pitch: f.pitch, speed: def.speed, gravity: def.gravity, radius: def.radius, life: def.life, dmg: def.dmg * mult, knock: def.knock, lift: def.lift };
-    switch (def.kind) {
-      case "disc":
-        this.spawn(f, "platelets", "disc", base);
-        break;
-      case "boomerang":
-        f.boomerangOut = true;
-        this.spawn(f, "antibody", "boomerang", base);
-        break;
-      case "glob":
-        this.spawn(f, "acid", "glob", { ...base, pitch: f.pitch + 0.16 });
-        break;
-      case "swarm":
-        for (const spread of [-0.45, 0, 0.45]) this.spawn(f, "phages", "swarm", { ...base, yaw: f.yaw + spread, pitch: 0 });
-        break;
-    }
-  }
-  throwItem(f: Fighter, kind: ThrowableId): void {
-    this.spawn(f, kind, "bomb", { yaw: f.yaw, pitch: f.pitch + 0.2, speed: 26, gravity: 24, radius: 0.4, life: 5, dmg: 0, knock: 0, lift: 0 });
-  }
-
-  /** A B cell's antibody: slow, but it follows its target and marks it for every other immune cell. */
-  tag(from: Cell, prey: Fighter): void {
-    const dx = prey.body.x - from.x;
-    const dz = prey.body.z - from.z;
-    const l = hypot(dx, dz) || 1;
-    this.nextId = (this.nextId + 1) & 0xffff;
-    this.list.push({
-      id: this.nextId, kind: "tag", flight: "tag", owner: from.owner, team: from.team, prey, x: from.x, y: from.y + 2, z: from.z,
-      vx: (dx / l) * 15, vy: 0, vz: (dz / l) * 15, gravity: 0, radius: 0.55, dmg: CELLS.bcell.dmg, knock: 0, lift: 0, age: 0, life: 2.6, returning: false, hit: new Set(),
-    });
-  }
-  /** Sticky ground that slows every germ. */
-  net(x: number, z: number, r: number): void {
-    this.puddles.push({ x, z, y: this.match.arena.groundAt(x, z), r, team: null, until: this.match.tickNo + PUDDLE_SECONDS * TICK_HZ });
   }
 
   update(): void {
-    for (const s of this.list) this.step(s);
-    this.list = this.list.filter((s) => s.life > 0);
-    const { tickNo, fighters } = this.match;
-    this.puddles = this.puddles.filter((p) => p.until > tickNo);
-    for (const p of this.puddles) {
-      for (const f of fighters) {
-        if (f.life === "alive" && f.team !== p.team && f.body.grounded && hypot(f.body.x - p.x, f.body.z - p.z) < p.r) f.slowedUntil = tickNo + 6;
-      }
-      if (p.team === null) continue;
-      for (const c of this.match.immune.cells) if (c.team !== p.team && hypot(c.x - p.x, c.z - p.z) < p.r) c.slowedUntil = tickNo + 6;
+    for (let i = this.list.length - 1; i >= 0; i--) if (!this.fly(this.list[i])) this.list.splice(i, 1);
+    for (let i = this.clouds.length - 1; i >= 0; i--) {
+      const c = this.clouds[i];
+      c.left -= DT;
+      // Five times a second is enough for the numbers to read as burning.
+      if (this.match.tickNo % 6 === 0) for (const t of this.match.foesNear(c.owner, c, c.r, c.where)) this.match.strike(t, c.dps * DT * 6, c.owner, "acid", null, 0);
+      if (c.left <= 0) this.clouds.splice(i, 1);
     }
   }
 
-  private end(s: Shot): void {
-    s.life = 0;
-    if (s.flight === "boomerang" && s.owner) s.owner.boomerangOut = false;
-  }
-
-  private step(s: Shot): void {
-    s.age += DT;
-    if (s.age > s.life) {
-      if (s.flight === "glob" || s.flight === "bomb") this.burst(s);
-      this.end(s);
-      return;
+  /** False when it is over. */
+  private fly(s: Shot): boolean {
+    const { match } = this;
+    s.life -= DT;
+    const speed = len3(s.vx, s.vy, s.vz);
+    if (s.kind === "antibody" && !s.back && s.life <= 0) {
+      s.back = true;
+      s.life = 2.5;
+      s.hit.clear();
     }
-    if (s.flight === "swarm") {
-      this.crawl(s);
-      return;
+    if (s.life <= 0) return this.end(s);
+    const goal: V3 | null = s.back ? s.owner.body : s.target && match.canBeHit(s.target) && match.placeOf(s.target) === s.where ? match.spotOf(s.target) : null;
+    if (s.back && (s.owner.life !== "alive" || gap(s, s.owner.body) < 2.5 || s.owner.where !== s.where)) return false;
+    if (goal) {
+      const dx = goal.x - s.x;
+      const dy = goal.y - s.y;
+      const dz = goal.z - s.z;
+      const d = len3(dx, dy, dz) || 1;
+      const turn = Math.min(1, (s.back ? 12 : s.homing) * DT);
+      s.vx += ((dx / d) * speed - s.vx) * turn;
+      s.vy += ((dy / d) * speed - s.vy) * turn;
+      s.vz += ((dz / d) * speed - s.vz) * turn;
+      const k = speed / (len3(s.vx, s.vy, s.vz) || 1);
+      s.vx *= k;
+      s.vy *= k;
+      s.vz *= k;
     }
-    if (s.flight === "boomerang") this.steerBoomerang(s);
-    if (s.flight === "tag") this.steerTag(s);
-    s.vy -= s.gravity * DT;
-    const speed = Math.sqrt(s.vx ** 2 + s.vy ** 2 + s.vz ** 2);
-    const steps = Math.max(1, Math.ceil((speed * DT) / 0.6));
-    for (let i = 0; i < steps && s.life > 0; i++) {
+    const steps = Math.max(1, Math.ceil((speed * DT) / 1.2));
+    for (let i = 0; i < steps; i++) {
       s.x += (s.vx * DT) / steps;
       s.y += (s.vy * DT) / steps;
       s.z += (s.vz * DT) / steps;
-      const victim = this.touching(s);
-      if (victim) {
-        if (s.flight === "glob" || s.flight === "bomb") this.burst(s);
-        else this.strike(s, victim);
-        if (s.flight !== "boomerang") this.end(s);
-        continue;
+      const size = SIZE[s.kind];
+      for (const t of match.foesNear(s.owner, s, size, s.where)) {
+        if (s.hit.has(t)) continue;
+        s.hit.add(t);
+        if (s.kind === "acid" || s.kind === "clot") return this.end(s);
+        const cause = s.kind === "antibody" ? "antibody" : s.kind === "phage" ? "phages" : "attack";
+        match.strike(t, s.dmg, s.owner, cause, { x: s.vx / speed, y: s.vy / speed, z: s.vz / speed }, s.kind === "antibody" ? 7 : 2);
+        if (s.kind !== "antibody") return false;
       }
-      if (this.match.arena.solidAt(s.x, s.y, s.z, 0)) {
-        if (s.flight === "boomerang") {
-          if (!s.returning) this.turnBack(s);
-        } else {
-          if (s.flight === "glob" || s.flight === "bomb") this.burst(s);
-          this.end(s);
-        }
+      if (!s.back && match.space.clearance(s.where, s.x, s.y, s.z) < 0.15) {
+        if (s.kind !== "antibody") return this.end(s);
+        // It bounces home instead of sticking in a wall.
+        s.back = true;
+        s.life = 2.5;
+        s.hit.clear();
       }
     }
+    return true;
   }
 
-  private turnBack(s: Shot): void {
-    s.returning = true;
-    s.hit.clear();
-  }
-  private steerBoomerang(s: Shot): void {
-    if (!s.returning && s.age > TURN_AFTER) this.turnBack(s);
-    if (!s.returning || !s.owner) return;
-    const o = s.owner.body;
-    const dx = o.x - s.x;
-    const dy = o.y + 1 - s.y;
-    const dz = o.z - s.z;
-    const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
-    if (d < 1.5 || s.owner.life !== "alive") {
-      this.end(s);
-      return;
-    }
-    const speed = 36;
-    const turn = 0.22;
-    s.vx += ((dx / d) * speed - s.vx) * turn;
-    s.vy += ((dy / d) * speed - s.vy) * turn;
-    s.vz += ((dz / d) * speed - s.vz) * turn;
-  }
-
-  private steerTag(s: Shot): void {
-    const { prey } = s;
-    if (!prey || prey.life !== "alive" || prey.cloaked) return;
-    const dx = prey.body.x - s.x;
-    const dy = prey.body.y + 0.9 - s.y;
-    const dz = prey.body.z - s.z;
-    const d = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
-    s.vx += ((dx / d) * 15 - s.vx) * 0.1;
-    s.vy += ((dy / d) * 15 - s.vy) * 0.1;
-    s.vz += ((dz / d) * 15 - s.vz) * 0.1;
-  }
-
-  private touching(s: Shot): Fighter | Cell | null {
-    for (const f of this.match.fighters) {
-      if (f.team === s.team || (f.life !== "alive" && f.life !== "spore") || s.hit.has(f.id)) continue;
-      const { x, y, z } = f.body;
-      if (s.y < y - s.radius || s.y > y + BODY_H + s.radius) continue;
-      if (hypot(x - s.x, z - s.z) < BODY_R + s.radius) return f;
-    }
-    for (const c of this.match.immune.cells) {
-      if (c.team === s.team || c.health <= 0 || s.hit.has(-1 - c.id)) continue;
-      const rule = CELLS[c.kind];
-      if (s.y > c.y - s.radius && s.y < c.y + rule.h + s.radius && hypot(c.x - s.x, c.z - s.z) < rule.r + s.radius) return c;
-    }
-    return null;
-  }
-
-  private strike(s: Shot, t: Fighter | Cell): void {
+  /** What is left of a shot when it stops: a burst, or nothing. */
+  private end(s: Shot): false {
     const { match } = this;
-    const l = hypot(s.vx, s.vz) || 1;
-    const kx = (s.vx / l) * s.knock;
-    const kz = (s.vz / l) * s.knock;
-    if (!("germ" in t)) {
-      s.hit.add(-1 - t.id);
-      match.immune.hurt(t, s.dmg, s.owner, kx, kz);
-      return;
-    }
-    s.hit.add(t.id);
-    if (s.kind === "histamine" || s.kind === "clot") return;
-    if (s.kind === "tag") {
-      match.hurt(t, s.dmg, s.owner, "bcell", 0, 0, 0);
-      if (t.life === "alive") t.taggedUntil = match.tickNo + TAG_SECONDS * TICK_HZ;
-      return;
-    }
-    match.hurt(t, s.dmg, s.owner, s.kind, kx, kz, s.lift);
-    match.fever.add(t.body.x, t.body.z, 2);
-    if (s.owner) match.notice(s.owner, 3);
-  }
-
-  private burst(s: Shot): void {
-    const { match } = this;
-    if (s.kind !== "histamine" && s.kind !== "clot" && s.kind !== "acid") return;
-    const bomb = s.kind === "acid" ? null : THROWABLES[s.kind];
-    const r = bomb ? bomb.radius : ACID_SPLASH;
-    const y = Math.max(s.y, match.arena.groundAt(s.x, s.z));
-    match.emit({ e: "boom", kind: s.kind, x: s.x, y, z: s.z, r });
-    match.fever.add(s.x, s.z, bomb ? bomb.heat : 7);
-    const hold = bomb && bomb.root > 0 ? match.tickNo + Math.round(bomb.root * TICK_HZ) : 0;
-    const dmg = bomb ? bomb.dmg : s.dmg;
-    for (const f of match.fighters) {
-      if (f.team === s.team || (f.life !== "alive" && f.life !== "spore")) continue;
-      const dx = f.body.x - s.x;
-      const dz = f.body.z - s.z;
-      const d = hypot(dx, dz);
-      if (d > r + BODY_R || Math.abs(f.body.y + 0.8 - y) > r) continue;
-      const l = d || 1;
-      match.hurt(f, dmg * (1 - 0.5 * Math.min(1, d / r)), s.owner, s.kind, (dx / l) * s.knock, (dz / l) * s.knock, s.lift);
-      if (f.life !== "alive") continue;
-      if (hold > 0) f.rootedUntil = hold;
-      // Histamine is the body's own alarm: whoever it lands on is suddenly very interesting.
-      if (s.kind === "histamine") f.alert = 100;
-    }
-    for (const c of [...match.immune.cells]) {
-      const d = hypot(c.x - s.x, c.z - s.z);
-      if (c.team === s.team || d > r + CELLS[c.kind].r) continue;
-      if (hold > 0) c.rootedUntil = hold;
-      match.immune.hurt(c, dmg * (1 - 0.5 * Math.min(1, d / r)), s.owner, 0, 0);
-    }
-    if (s.kind === "acid") this.puddles.push({ x: s.x, z: s.z, y, r, team: s.team, until: match.tickNo + PUDDLE_SECONDS * TICK_HZ });
-  }
-
-  /** Phages scuttle along the ground at the nearest enemy, germ or cell. */
-  private crawl(s: Shot): void {
-    const { arena, fighters } = this.match;
-    let target: { x: number; z: number } | null = null;
-    let best = 24;
-    for (const f of fighters) {
-      if (f.team === s.team || f.life !== "alive" || f.cloaked) continue;
-      const d = hypot(f.body.x - s.x, f.body.z - s.z);
-      if (d < best) {
-        best = d;
-        target = f.body;
+    if (s.kind === "acid") {
+      const def = WEAPONS.acid;
+      if (def.kind !== "blob") throw new Error("Acid is a blob");
+      match.emit({ e: "boom", kind: "acid", x: s.x, y: s.y, z: s.z, r: def.radius });
+      for (const t of match.foesNear(s.owner, s, def.radius, s.where)) match.strike(t, s.dmg, s.owner, "acid", match.away(s, t), 9);
+      this.clouds.push({ owner: s.owner, where: s.where, x: s.x, y: s.y, z: s.z, r: def.radius * 0.9, dps: def.cloud.dps * s.owner.power, left: def.cloud.seconds });
+    } else if (s.kind === "clot") {
+      const def = WEAPONS.clot;
+      if (def.kind !== "net") throw new Error("Clot is a net");
+      match.emit({ e: "boom", kind: "clot", x: s.x, y: s.y, z: s.z, r: def.radius });
+      for (const t of match.foesNear(s.owner, s, def.radius, s.where)) {
+        match.strike(t, s.dmg, s.owner, "clot", null, 0);
+        match.hold(t, def.hold);
       }
     }
-    for (const c of this.match.immune.cells) {
-      const d = hypot(c.x - s.x, c.z - s.z);
-      if (c.team !== s.team && d < best * 0.6) {
-        best = d;
-        target = c;
-      }
-    }
-    const speed = hypot(s.vx, s.vz) || 1;
-    if (target && s.age > 0.2) {
-      const d = best || 1;
-      s.vx += (((target.x - s.x) / d) * speed - s.vx) * 0.16;
-      s.vz += (((target.z - s.z) / d) * speed - s.vz) * 0.16;
-      const k = 13.5 / (hypot(s.vx, s.vz) || 1);
-      s.vx *= k;
-      s.vz *= k;
-    }
-    const p = { x: s.x + s.vx * DT, z: s.z + s.vz * DT };
-    arena.eachNear(p.x, p.z, 0.5, (c) => {
-      if (s.y < c.y1 - 0.5 && s.y > c.y0) pushOut(c, p, 0.4);
-    });
-    if (!arena.spec.inside(p.x, p.z)) {
-      this.end(s);
-      return;
-    }
-    s.x = p.x;
-    s.z = p.z;
-    const hop = Math.abs(Math.sin(s.age * 9 + s.id)) * 0.7;
-    s.y = arena.floorAt(s.x, s.z, s.y, 1.2) + 0.25 + hop;
-    const victim = this.touching(s);
-    if (victim) {
-      this.strike(s, victim);
-      this.end(s);
-    }
+    return false;
   }
 
-  view(): ShotSnap[] {
-    return this.list.map(({ id, kind, owner, x, y, z }) => ({ id, kind, owner: owner?.id ?? 255, x, y, z }));
+  snaps(): ShotSnap[] {
+    return this.list.map((s) => ({ id: s.id, kind: s.kind, owner: s.owner.id, x: s.x, y: s.y, z: s.z, where: s.where }));
   }
 }

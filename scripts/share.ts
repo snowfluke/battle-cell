@@ -50,3 +50,6 @@ for await (const chunk of tunnel.stderr) {
 }
 if (!shown) console.error(`The tunnel did not start:\n${log}`);
 stop();
+await server.exited;
+// The wait for the name may still be running.
+process.exit(shown ? 0 : 1);

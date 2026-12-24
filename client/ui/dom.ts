@@ -42,8 +42,6 @@ export function choice<T extends string>(label: string, options: readonly { valu
   return { root: el("div", { class: "field" }, el("span", { class: "label" }, label), group), set };
 }
 
-/** Distances are given in real micrometres: a bacterium is about 2 µm long, and 1.7 units here. */
-export const microns = (units: number): string => `${Math.max(1, Math.round(units * 1.2))} µm`;
 export const clock = (seconds: number): string => {
   const s = Math.max(0, Math.ceil(seconds));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;

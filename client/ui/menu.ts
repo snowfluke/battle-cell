@@ -1,13 +1,66 @@
-import type { RoomMsg, Standing } from "../../shared/protocol.ts";
-import { GERM_TEXT, GERMS, MODES, SLOTS, type Mode } from "../../shared/rules.ts";
-import { TINTS } from "../render/germ-view.ts";
+import { CODE_LENGTH, ROOM_CODE, type RoomMsg, type Standing } from "../../shared/protocol.ts";
+import { GERM, GERM_TEXT, GERMS, MODES, SLOTS, type Germ, type Mode } from "../../shared/rules.ts";
 import type { Settings } from "../settings.ts";
 import { button, byId, choice, el, ordinal, setText, show } from "./dom.ts";
+import { GERM_ICON, icon } from "./icons.ts";
+import { TINTS } from "../tints.ts";
 
-const TINT_NAMES = ["Green", "Orange", "Blue", "Violet", "Yellow", "Pink"];
 const MODE_OPTIONS: { value: Mode; text: string }[] = [
   { value: "solo", text: "Solo" }, { value: "duo", text: "Duo" }, { value: "squad", text: "Squad of 4" },
 ];
+
+/** Germ, colour, and in plain words what that germ does. Used by the start screen and by the lobby. */
+function germPicker(germ: Germ, tint: number, onPick: (germ: Germ, tint: number) => void): HTMLElement {
+  let picked = germ;
+  let colour = tint;
+  const about = el("div", { class: "about" });
+  const describe = () => {
+    const text = GERM_TEXT[picked];
+    const def = GERM[picked];
+    const line = (label: string, ...body: string[]) => el("p", {}, el("b", {}, label), ...body);
+    about.replaceChildren(
+      el("h2", {}, def.name),
+      line(`Attack: ${def.attack.name}. `, text.attack),
+      line(`Trait: ${def.trait.name}. `, text.trait),
+      line("True size. ", text.size),
+    );
+  };
+
+  const germs = el("div", { class: "germs", role: "radiogroup", "aria-label": "Disease" });
+  const germButtons = GERMS.map((g) => {
+    const b = button(GERM[g].name, () => {
+      picked = g;
+      mark();
+      describe();
+      onPick(picked, colour);
+    }, { role: "radio" });
+    b.prepend(icon(GERM_ICON[g]));
+    germs.append(b);
+    return b;
+  });
+  const tints = el("div", { class: "tints", role: "radiogroup", "aria-label": "Colour" });
+  const tintButtons = TINTS[germ].map((_, i) => {
+    const b = button("", () => {
+      colour = i;
+      mark();
+      onPick(picked, colour);
+    }, { role: "radio", "aria-label": `Colour ${i + 1}` });
+    tints.append(b);
+    return b;
+  });
+  function mark(): void {
+    germButtons.forEach((b, i) => b.setAttribute("aria-checked", String(GERMS[i] === picked)));
+    // Each germ has its own six colours.
+    tintButtons.forEach((b, i) => {
+      b.setAttribute("aria-checked", String(i === colour));
+      b.style.setProperty("--tint", TINTS[picked][i][0]);
+      b.style.setProperty("--accent", TINTS[picked][i][1]);
+    });
+  }
+  mark();
+  describe();
+  return el("div", { class: "pick" }, germs, tints, about);
+}
 
 export interface MenuActions {
   changed(): void;
@@ -15,48 +68,34 @@ export interface MenuActions {
   settings(): void;
 }
 
-/** The start screen: one strip of choices under the picture. */
+/** The start screen: a panel of choices beside the germ in the live picture. */
 export class Menu {
   private readonly root = byId("menu");
 
   constructor(settings: Settings, invited: string | null, act: MenuActions) {
-    const strip = byId<HTMLFormElement>("strip");
+    const sheet = byId<HTMLFormElement>("strip");
+    const picker = germPicker(settings.germ, settings.tint, (germ, tint) => {
+      settings.germ = germ;
+      settings.tint = tint;
+      act.changed();
+    });
+
     const name = el("input", { id: "name", type: "text", maxlength: "16", autocomplete: "nickname", spellcheck: "false", enterkeyhint: "done" });
     name.value = settings.name;
     name.addEventListener("input", () => {
       settings.name = name.value;
       act.changed();
     });
-    const about = el("p", { id: "about" });
-    const describe = () => {
-      const g = GERM_TEXT[settings.germ];
-      about.replaceChildren(el("b", {}, g.trait), ` ${g.does} ${g.also}`);
-    };
-    describe();
-    const germ = choice("Disease", GERMS.map((g) => ({ value: g, text: GERM_TEXT[g].name })), settings.germ, (g) => {
-      settings.germ = g;
-      describe();
-      act.changed();
-    });
-    const tint = choice("Colour", TINTS.map((_, i) => ({ value: String(i), text: "" })), String(settings.tint), (v) => {
-      settings.tint = Number(v);
-      act.changed();
-    });
-    tint.root.classList.add("tints");
-    tint.root.querySelectorAll("button").forEach((b, i) => {
-      b.setAttribute("aria-label", TINT_NAMES[i]);
-      b.style.setProperty("--tint", TINTS[i]);
-    });
     const mode = choice("Team size", MODE_OPTIONS, settings.mode, (m) => {
       settings.mode = m;
       act.changed();
     });
 
-    const code = el("input", { id: "code", type: "text", maxlength: "4", autocomplete: "off", autocapitalize: "characters", spellcheck: "false", enterkeyhint: "go" });
+    const code = el("input", { id: "code", type: "text", maxlength: String(CODE_LENGTH), autocomplete: "off", autocapitalize: "characters", spellcheck: "false", enterkeyhint: "go" });
     const join = () => {
-      if (/^[A-Za-z]{4}$/.test(code.value)) act.play({ code: code.value.toUpperCase(), private: false });
+      if (ROOM_CODE.test(code.value.toUpperCase())) act.play({ code: code.value.toUpperCase(), private: false });
       else {
-        code.setCustomValidity("A room code has 4 letters");
+        code.setCustomValidity(`A room code has ${CODE_LENGTH} letters`);
         code.reportValidity();
       }
     };
@@ -69,20 +108,27 @@ export class Menu {
 
     const go = invited
       ? [
-          button(`Join room ${invited}`, () => act.play({ code: invited, private: false }), { class: "primary" }),
+          button(`Join room ${invited}`, () => act.play({ code: invited, private: false }), { class: "primary big" }),
           button("Play without friends", () => act.play({ code: null, private: false })),
         ]
       : [
-          button("Play", () => act.play({ code: null, private: false }), { class: "primary" }),
-          button("Play with friends", () => act.play({ code: null, private: true })),
+          button("Play", () => act.play({ code: null, private: false }), { class: "primary big" }),
+          button("Private room for friends", () => act.play({ code: null, private: true })),
         ];
-    strip.append(
-      el("div", { class: "group" }, el("div", { class: "field" }, el("label", { class: "label", for: "name" }, "Name"), name), tint.root, mode.root),
-      el("div", { class: "group germs" }, germ.root, about),
-      el("div", { class: "group go" }, ...go, invited ? null : el("div", { class: "join" }, el("label", { class: "label", for: "code" }, "Room code"), code, button("Join", join))),
+    sheet.replaceChildren(
+      el("h1", {}, "Battle Cell"),
+      picker,
+      el(
+        "div",
+        { class: "go" },
+        el("div", { class: "field name" }, el("label", { class: "label", for: "name" }, "Name"), name),
+        mode.root,
+        ...go,
+        invited ? null : el("div", { class: "join" }, el("label", { class: "label", for: "code" }, "Room code"), code, button("Join", join)),
+      ),
     );
-    strip.addEventListener("submit", (e) => e.preventDefault());
     this.root.append(button("Settings", () => act.settings(), { class: "corner" }));
+    sheet.addEventListener("submit", (e) => e.preventDefault());
   }
   visible(on: boolean): void {
     show(this.root, on);
@@ -95,6 +141,7 @@ export interface LobbyActions {
   team(n: number): void;
   setup(mode: Mode): void;
   invite(): void;
+  germ(g: Germ, tint: number): void;
 }
 
 /** The room before a match. */
@@ -102,6 +149,8 @@ export class LobbyView {
   private readonly root = byId("lobby");
   private readonly countdown = el("p", { class: "countdown", role: "timer" });
   private endsAt: number | null = null;
+  private picker: HTMLElement | null = null;
+  private pickerKey = "";
 
   constructor(private readonly act: LobbyActions) {
     setInterval(() => this.tick(), 250);
@@ -121,27 +170,31 @@ export class LobbyView {
     const size = MODES[room.mode];
     this.endsAt = room.endsIn === null ? null : performance.now() + room.endsIn * 1000;
     const hostName = room.players.find((p) => p.id === room.host)?.name ?? "the host";
-    const parts: (Node | null)[] = [
-      el("h2", {}, `Room ${room.code}`),
-      el("p", { class: "count" }, `${room.players.length} of ${SLOTS} places taken. Bots fill the rest.`),
-      button("Invite friends", () => act.invite(), { class: "invite" }),
-    ];
-    if (room.private && host) {
-      parts.push(
-        choice("Team size", MODE_OPTIONS, room.mode, (m) => act.setup(m)).root,
-      );
+    const me = room.players.find((p) => p.id === room.you);
+
+    // The room is sent again on every change; keep the picker so it does not jump under the finger.
+    const key = me ? `${me.germ} ${me.tint}` : "";
+    if (key !== this.pickerKey) {
+      this.pickerKey = key;
+      this.picker = me ? germPicker(me.germ, me.tint, (g, tint) => act.germ(g, tint)) : null;
     }
-    parts.push(size === 1 ? this.names(room) : this.teams(room, size));
-    if (this.endsAt !== null) parts.push(this.countdown);
-    parts.push(
+    const parts: (Node | null)[] = [
+      el("div", { class: "head" }, el("h1", {}, `Room ${room.code}`), button("Invite friends", () => act.invite())),
+      el("p", { class: "count" }, `${room.players.length} of ${SLOTS} places taken. Bots fill the rest.`),
+      this.picker,
+      room.private && host ? choice("Team size", MODE_OPTIONS, room.mode, (m) => act.setup(m)).root : null,
+      size === 1 ? this.names(room) : this.teams(room, size),
       el(
         "div",
-        { class: "row" },
-        host ? button("Start now", () => act.start(), { class: "primary" }) : el("p", { class: "wait" }, this.endsAt === null ? `Waiting for ${hostName} to start` : ""),
-        button("Leave", () => act.leave()),
+        { class: "foot" },
+        this.endsAt !== null ? this.countdown : null,
+        host ? button("Start now", () => act.start(), { class: "primary big" }) : el("p", { class: "wait" }, this.endsAt === null ? `Waiting for ${hostName} to start` : ""),
+        button("Leave", () => act.leave(), { class: "quiet" }),
       ),
-    );
+    ];
+    const scroll = this.root.scrollTop;
     this.root.replaceChildren(...parts.filter((p) => p !== null));
+    this.root.scrollTop = scroll;
     this.tick();
   }
 
@@ -149,8 +202,9 @@ export class LobbyView {
     return el("ul", { class: "names" }, ...room.players.map((p) => this.person(p, room)));
   }
   private person(p: RoomMsg["players"][number], room: RoomMsg): HTMLElement {
-    const li = el("li", { class: p.id === room.you ? "you" : "" }, el("i", {}), el("span", {}, p.name));
-    li.style.setProperty("--tint", TINTS[p.tint]);
+    const you = p.id === room.you;
+    const li = el("li", { class: you ? "you" : "" }, icon(GERM_ICON[p.germ]), el("span", {}, you ? `${p.name} (you)` : p.name));
+    li.style.setProperty("--tint", TINTS[p.germ][p.tint]?.[0] ?? "");
     return li;
   }
   private teams(room: RoomMsg, size: number): HTMLElement {
@@ -164,8 +218,8 @@ export class LobbyView {
       const open = size - members.length;
       return el(
         "section",
-        { class: "team" },
-        el("h3", {}, `Team ${team + 1}`),
+        { class: team === mine ? "team mine" : "team" },
+        el("h3", {}, team === mine ? `Team ${team + 1} (yours)` : `Team ${team + 1}`),
         el("ul", { class: "names" }, ...members.map((p) => this.person(p, room))),
         team !== mine && open > 0 ? button("Join team", () => this.act.team(team)) : null,
       );
@@ -193,11 +247,11 @@ export class ResultsView {
   }
   render(standings: Standing[], me: number | null): void {
     const mine = standings.find((s) => s.members.some((m) => m.id === me));
-    const top = standings.slice(0, 5);
-    if (mine && !top.includes(mine)) top.push(mine);
+    // The own team comes right after the winner, so nobody has to scroll for it on a small phone.
+    const top = [...new Set([standings[0], mine, ...standings.slice(1, 5)])].filter((s) => s !== undefined);
     const winner = standings[0]?.members.map((m) => m.name).join(", ") ?? "";
     this.root.replaceChildren(
-      el("h2", {}, mine ? (mine.place === 1 ? "The body is yours" : `You came ${ordinal(mine.place)}`) : `${winner} won`),
+      el("h1", {}, mine ? (mine.place === 1 ? "The body is yours" : `You came ${ordinal(mine.place)}`) : `${winner} won`),
       el(
         "ol",
         {},
@@ -209,20 +263,21 @@ export class ResultsView {
             { class: s === mine ? "you" : "" },
             el("b", {}, String(s.place)),
             el("span", { class: "who" }, s.members.map((m) => (m.bot ? `${m.name} (bot)` : m.name)).join(", ")),
-            el("span", { class: "k" }, `${kills === 1 ? "1 kill" : `${kills} kills`}, ${infected} infected`),
+            el("span", { class: "k" }, `${kills === 1 ? "1 kill" : `${kills} kills`}, ${infected === 1 ? "1 cell" : `${infected} cells`} infected`),
           );
         }),
       ),
-      this.next,
-      el("div", { class: "row" }, button("Leave", () => this.act.leave())),
+      el("div", { class: "foot" }, this.next, button("Leave", () => this.act.leave())),
     );
   }
 }
 
 const KEYS_HELP: [string, string][] = [
-  ["W A S D", "Move. Push into anything tall to climb it"], ["Mouse", "Aim. Left button attacks, right button throws"], ["Space", "Jump, or drop from the mosquito"],
-  ["Shift", "Dash"], ["R", "Use your trait"], ["E", "Hold to infect a cell, feed, wake a spore or swap weapon"], ["F", "Eat sugar to heal"], ["1 2 3, wheel", "Change weapon"], ["Q, T", "Throw, change throwable"],
-  ["Z", "Mark a spot for your team"], ["M", "Large map"],
+  ["W A S D", "Swim where you look"], ["Mouse", "Look around. Left button attacks"], ["E or right button", "Use your trait"], ["Shift", "Dash"],
+  ["Space, C", "Swim up and down"], ["M", "Body map"], ["Z", "Mark a spot for your team"],
+];
+const TOUCH_HELP: [string, string][] = [
+  ["Left thumb", "Swim"], ["Right thumb", "Look around"], ["Attack", "Hold it. Drag from it to aim"], ["Trait, Dash", "Tap them"], ["The small body", "Tap for the map. Tap an organ there to mark it for your team"],
 ];
 export class SettingsView {
   private readonly root = byId<HTMLDialogElement>("settings");
@@ -240,16 +295,24 @@ export class SettingsView {
       settings.graphics = g;
       act.changed();
     });
+    // Only thumbs get this: with a mouse, attacking is the player's own job.
+    const auto = choice("Attack the marked target by itself", [{ value: "on", text: "On" }, { value: "off", text: "Off" }] as const, settings.auto ? "on" : "off", (v) => {
+      settings.auto = v === "on";
+      act.changed();
+    });
     const leave = button("Leave match", () => {
       this.root.close();
       act.leave();
     }, { id: "set-leave" });
-    this.root.append(
+    this.root.replaceChildren(
       el("h2", {}, "Settings"),
       range("Volume", "volume", "0", "1"),
       range("Look speed", "look", "0.3", "2.5"),
       graphics.root,
-      ...(touch ? [] : [el("dl", {}, ...KEYS_HELP.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)]))]),
+      ...(touch ? [auto.root] : []),
+      el("h3", {}, "How to play"),
+      el("p", {}, "Get inside a cell and stay until it bursts to grow stronger. Push against a wall to squeeze through it. Stay away from the white immune cells."),
+      el("dl", {}, ...(touch ? TOUCH_HELP : KEYS_HELP).flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])),
       el("div", { class: "row" }, button("Done", () => this.root.close(), { class: "primary" }), leave),
     );
   }

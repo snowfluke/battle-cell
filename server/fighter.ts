@@ -1,29 +1,32 @@
 import { newBody, type Body, type Input } from "../shared/body.ts";
-import { emptyInventory, type Inventory } from "../shared/items.ts";
+import type { Carried } from "../shared/items.ts";
+import type { V3 } from "../shared/math.ts";
 import type { DeathCause, FighterInfo, Life } from "../shared/protocol.ts";
-import { TRAITS, type Germ, type Traits } from "../shared/rules.ts";
+import { GERM, LEVEL, type Germ, type GermDef } from "../shared/rules.ts";
+import type { Where } from "../shared/world.ts";
 import type { BotMind } from "./bots.ts";
 
 /** Legal life changes. See docs/design.md. Anything else is a bug and throws. */
 const NEXT: Record<Life, readonly Life[]> = {
-  riding: ["falling"],
-  falling: ["alive"],
+  riding: ["alive"],
   alive: ["spore", "dead"],
   spore: ["alive", "dead"],
   dead: [],
 };
-
 const HISTORY = 16;
 
 export class Fighter {
   life: Life = "riding";
-  body: Body = newBody(0, 60, 0);
+  body: Body = newBody(0, 0, 0);
   yaw = 0;
   pitch = 0;
   health: number;
   membrane = 0;
-  inv: Inventory = emptyInventory();
-  invDirty = true;
+  /** Strain level, 0..5. */
+  level = 0;
+  weapon: Carried | null = null;
+  /** Thumbs get more aim help. */
+  touch = false;
 
   /** Inputs that arrived and have not been played yet. */
   queue: Input[] = [];
@@ -34,31 +37,34 @@ export class Fighter {
   seenTick = 0;
 
   cooldown = 0;
-  windup = 0;
   attacks = 0;
-  healT = 0;
-  reviveT = 0;
-  reviving = false;
-  infectT = 0;
-  /** Index of the body cell being infected. */
-  infecting: number | null = null;
-  feeding = false;
-  usePressed = false;
-  throwPressed = false;
+  firing = false;
+  /** A prion's ray: who it is on, and for how long. */
+  rayOn: Fighter | null = null;
+  /** People only: where to swim next to get out of a burning organ, or into the last circle. */
+  way: V3 | null = null;
+  rayT = 0;
+  /** A drill or an injection under way: seconds left and who it is for. */
+  lungeT = 0;
+  lunge: { target: Fighter | null; dmg: number; cause: "attack" | "trait"; drinks: boolean } | null = null;
+
   traitPressed = false;
-  boomerangOut = false;
   /** Seconds until the trait is ready, and seconds it still runs. */
   traitCd = 0;
   traitT = 0;
   /** Damage soaked by an amoeba while it is wrapped up. */
   absorbed = 0;
+
   /** 0..100: how strongly the immune system notices this germ. */
   alert = 0;
   quietT = 0;
-  taggedUntil = 0;
+  /** Seconds since it was last hurt. */
+  calmT = 0;
   rootedUntil = 0;
   slowedUntil = 0;
-  chargeRun = 0;
+  safeUntil = 0;
+  reviveT = 0;
+  reviving = false;
 
   sporeTick = 0;
   sporeHealth = 0;
@@ -77,23 +83,34 @@ export class Fighter {
     readonly team: number,
     public mind: BotMind | null,
   ) {
-    this.health = this.traits.health;
+    this.health = this.def.health;
   }
 
-  get traits(): Traits {
-    return TRAITS[this.germ];
+  get def(): GermDef {
+    return GERM[this.germ];
+  }
+  get maxHealth(): number {
+    return this.def.health + this.level * LEVEL.health;
+  }
+  get power(): number {
+    return 1 + this.level * LEVEL.dmg;
   }
   get cloaked(): boolean {
     return this.germ === "parasite" && this.traitT > 0;
+  }
+  get engulfing(): boolean {
+    return this.germ === "amoeba" && this.traitT > 0;
+  }
+  get where(): Where {
+    return this.body.where;
   }
 
   setLife(next: Life): void {
     if (!NEXT[this.life].includes(next)) throw new Error(`Illegal life change ${this.life} -> ${next}`);
     this.life = next;
   }
-
   get inPlay(): boolean {
-    return this.life === "riding" || this.life === "falling" || this.life === "alive";
+    return this.life === "riding" || this.life === "alive";
   }
 
   remember(tick: number): void {
@@ -102,9 +119,9 @@ export class Fighter {
     this.trail[k + 1] = this.body.y;
     this.trail[k + 2] = this.body.z;
   }
-  /** Where this fighter was at an earlier tick, limited to what is remembered. */
-  at(tick: number, now: number): { x: number; y: number; z: number } {
-    const t = Math.max(now - 10, Math.min(now - 1, tick));
+  /** Where this fighter was at an earlier tick, limited to what is remembered: half a second, enough for a slow phone line. */
+  at(tick: number, now: number): V3 {
+    const t = Math.max(now - (HISTORY - 1), Math.min(now - 1, tick));
     const k = (t % HISTORY) * 3;
     return { x: this.trail[k], y: this.trail[k + 1], z: this.trail[k + 2] };
   }

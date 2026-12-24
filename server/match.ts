@@ -1,91 +1,154 @@
-import type { Arena } from "../shared/arena.ts";
-import { BODY_H, BODY_R, BTN, newBody, stepBody, type Input, type Limits } from "../shared/body.ts";
-import { getBody } from "../shared/human.ts";
+import { newBody, stepBody, BTN, type Input, type Limits } from "../shared/body.ts";
+import { circleAt, closedCount, feverDps, medicineAt, organStatus, shutOrgans } from "../shared/fever.ts";
+import { ITEM_WEIGHTS, MEMBRANE_PIECE, SUGAR_HEAL, TAKE_REACH, WEAPONS, isWeapon, takes, type Item, type ItemKind } from "../shared/items.ts";
+import { clamp, gap, lookDir, makeRng, type Rng, type V3 } from "../shared/math.ts";
+import { NEEDLE_R, needleTip, riderAt } from "../shared/needle.ts";
+import { FLAG, type DeathCause, type FeverState, type FighterSnap, type GameEvent, type SelfSnap, type Snapshot, type Standing } from "../shared/protocol.ts";
 import {
-  heldWeapon, isThrowable, isWeapon, LOOT_WEIGHTS, MAX_SUGAR, SHOCK, THROWABLES, TIERS, WEAPONS,
-  type Carried, type Loot, type LootKind, type MeleeDef,
-} from "../shared/items.ts";
-import { angleDelta, forwardX, forwardZ, hypot, makeRng, yawTo, type Rng } from "../shared/math.ts";
-import { feverAt, FLAG, type DeathCause, type FighterSnap, type GameEvent, type SelfSnap, type Snapshot, type Standing } from "../shared/protocol.ts";
-import {
-  CELLS, DT, FEED_PER_SEC, FEVER_PHASES, GERMS, INFECT_SECONDS, MAX_MEMBRANE, MODES, NEEDLE, REACH, REVIVE_SECONDS, REVIVED_HEALTH, SLOTS,
-  SPORE_HEALTH, SPORE_SECONDS, SUGAR_HEAL, SUGAR_SECONDS, TICK_HZ, TRAIT, type CellKind, type Germ, type Mode,
+  BITE, BURST_DMG, BURST_RADIUS, DT, EXECUTE, FEVER, INFECT_HEAL, INFECT_SECONDS, LEVEL, MAX_MEMBRANE, MEDICINE, MODES, PATIENT_LINES, REGEN_AFTER, REGEN_PER_SEC,
+  REVIVED_HEALTH, REVIVE_REACH, REVIVE_SECONDS, SLOTS, SPORE_HEALTH, SPORE_SECONDS, TICK_HZ, TRAIT, count, strain, type Germ, type Mode,
 } from "../shared/rules.ts";
-import { BotMind, botName } from "./bots.ts";
-import { Fever } from "./fever.ts";
+import { ORGANS, Space, TISSUE, TUBE, type Where, type World } from "../shared/world.ts";
+import { BOT_NAMES, BotMind } from "./bots.ts";
+import { fight } from "./combat.ts";
 import { Fighter } from "./fighter.ts";
-import { Immune } from "./immune.ts";
-import { getNav, type Nav } from "./nav.ts";
-import { Shots } from "./shots.ts";
-import { tickTrait, useTrait } from "./traits.ts";
-
-const LOOT_COUNT = 78;
-const MAX_QUEUE = 12;
-const NO_INPUT_GRACE = 8;
-/** Bots never miss a timing by thumb-slip, so they hit softer than people do. */
-const BOT_DAMAGE = 0.62;
-const ACID_DPS = 9;
-/** How fast the immune system loses interest in a quiet germ. */
-const CALM_PER_SEC = 9;
+import { Immune, type ImmuneCell } from "./immune.ts";
+import type { Nav } from "./nav.ts";
+import { Shots, type Prey } from "./shots.ts";
+import { reset, tickTrait, useTrait } from "./traits.ts";
 
 export interface Entrant {
   name: string;
   germ: Germ;
   tint: number;
   team: number;
+  touch: boolean;
 }
+/** Ticks between two looks for the way out. */
+const GUIDE_EVERY = 8;
+const MAX_QUEUE = 12;
+/** Inputs that may wait their turn, to even out a line that delivers in bursts. */
+const KEEP_QUEUED = 2;
+const TAPS = BTN.dash | BTN.trait | BTN.leave;
+const STILL: Input = { seq: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0, seenTick: 0 };
+const NO_INPUT_GRACE = 6;
+/** Bots hit softer than people. They never miss a beat, so this is what makes them fair. */
+const BOT_DAMAGE = 0.48;
+const CALM_PER_SEC = 7;
+/** Seconds after the needle is empty in which no bot attacks a person and no immune cell hunts. */
+const QUIET_SECONDS = 20;
+/** How far a client sees. The haze hides everything beyond. */
+const VIEW = 170;
+const ITEMS_PER_ORGAN = { skin: 12, brain: 13, liver: 13, spleen: 20, lungs: 13 } as const;
 
-/** One whole match, with no knowledge of sockets. Feed it inputs, call tick(), drain events. */
 export class Match {
-  readonly arena: Arena = getBody();
-  readonly nav: Nav = getNav();
   readonly rng: Rng;
-  readonly fever: Fever;
+  readonly space: Space;
+  readonly fighters: Fighter[] = [];
+  readonly items = new Map<number, Item>();
+  /** Cells that are being infected: who is at it, and how far, 0..1. */
+  readonly sick = new Map<number, { by: Fighter; progress: number }>();
   readonly shots: Shots;
   readonly immune: Immune;
-  readonly fighters: Fighter[] = [];
-  readonly loot = new Map<number, Loot>();
-  /** Body cells that already burst. */
-  readonly infected = new Set<number>();
-  readonly rideTurn: number;
+  readonly fever: FeverState;
+  readonly medicine: number[] = [];
+  readonly downTick = BITE.intro * TICK_HZ;
+  readonly emptyTick = (BITE.intro + BITE.descend) * TICK_HZ;
   tickNo = 0;
   over = false;
+  /** Long searches for a way, still allowed this tick. Without a limit, everyone leaving the needle at once stalls the match. */
+  searches = 0;
   private events: GameEvent[] = [];
-  private lootId = 0;
-  private pill: { x: number; y: number; z: number; landTick: number } | null = null;
-  private pillsSent = 0;
+  private itemId = 0;
   private lastLost = 0;
+  private readonly loop: number;
 
-  constructor(
-    readonly mode: Mode,
-    entrants: Entrant[],
-    seed: number,
-  ) {
+  constructor(readonly mode: Mode, people: readonly Entrant[], seed: number, readonly world: World, readonly nav: Nav) {
     this.rng = makeRng(seed);
-    this.rideTurn = this.rng();
+    this.space = new Space(world);
     const size = MODES[mode];
-    const open: number[] = [];
-    for (let team = 0; team < SLOTS / size; team++) {
-      const here = entrants.filter((e) => e.team === team).length;
-      for (let i = here; i < size; i++) open.push(team);
+    const free = new Array<number>(SLOTS / size).fill(size);
+    for (const p of people) free[p.team]--;
+    people.forEach((p, i) => {
+      const f = new Fighter(i, p.name, p.germ, p.tint, p.team, null);
+      f.touch = p.touch;
+      this.fighters.push(f);
+    });
+    const names = [...BOT_NAMES].sort(() => this.rng() - 0.5);
+    const germs: Germ[] = ["virus", "bacterium", "fungus", "amoeba", "parasite", "prion"];
+    for (let id = people.length; id < SLOTS; id++) {
+      const team = free.findIndex((n) => n > 0);
+      free[team]--;
+      this.fighters.push(new Fighter(id, names[id % names.length], germs[(id + Math.floor(this.rng() * 6)) % 6], Math.floor(this.rng() * 6), team, new BotMind(this.rng)));
     }
-    for (const e of entrants) this.fighters.push(new Fighter(this.fighters.length, e.name, e.germ, e.tint, e.team, null));
-    const taken = new Set(entrants.map((e) => e.name));
-    for (const team of open) {
-      if (this.fighters.length >= SLOTS) break;
-      const germ = GERMS[Math.floor(this.rng() * GERMS.length)];
-      this.fighters.push(new Fighter(this.fighters.length, botName(this.rng, taken), germ, Math.floor(this.rng() * 6), team, new BotMind(this.rng)));
-    }
-    this.fever = new Fever(this.nav, this.rng, this.rideTicks, (e) => this.emit(e));
+    this.fever = this.planFever();
+    this.loop = Math.max(...world.data.tubes.map((t, i) => (t.kind === "trunk" ? world.tubeLength[i] : 0)));
+    let every: number = MEDICINE.every;
+    for (let t: number = MEDICINE.first; t < 400; t += every, every = Math.max(12, every * MEDICINE.faster)) this.medicine.push(this.emptyTick + Math.round(t * TICK_HZ));
     this.shots = new Shots(this);
     this.immune = new Immune(this);
-    this.placeLoot();
-    for (const f of this.fighters) this.followRide(f);
+    ORGANS.forEach((id, organ) => {
+      for (let i = 0; i < ITEMS_PER_ORGAN[id]; i++) {
+        const p = nav.random(nav.tissue[organ], this.rng);
+        this.addItem(this.rollItem(), p, TISSUE);
+      }
+    });
+    for (const f of this.fighters) this.ride(f);
   }
 
-  get rideTicks(): number {
-    return Math.round(this.arena.spec.rideSeconds * TICK_HZ);
+  private planFever(): FeverState {
+    const order = ORGANS.map((_, i) => i).sort(() => this.rng() - 0.5);
+    // Everybody starts in the skin, so it is never the first to burn.
+    const skin = ORGANS.indexOf("skin");
+    if (order[0] === skin) [order[0], order[1]] = [order[1], order[0]];
+    const at = [...FEVER.close.map((s) => this.emptyTick + s * TICK_HZ), this.emptyTick + (FEVER.close[3] + FEVER.last.wait) * TICK_HZ];
+    const last = order[4];
+    const o = this.world.data.organs[last];
+    const near = this.nav.tissue[last].filter((id) => gap(this.nav.spots[id], { x: o.c[0], y: o.c[1], z: o.c[2] }) < o.r * 0.5);
+    const centre = this.nav.random(near.length > 0 ? near : this.nav.tissue[last], this.rng);
+    return { order, at, endTick: at[4] + FEVER.last.shrink * TICK_HZ, x: centre.x, y: centre.y, z: centre.z, r0: o.r * 1.5, r1: FEVER.last.r };
   }
+
+  // ---------- Questions others ask ----------
+
+  /** Nobody hunts people yet. */
+  get quiet(): boolean {
+    return this.tickNo < this.emptyTick + QUIET_SECONDS * TICK_HZ;
+  }
+  get closed(): number {
+    return closedCount(this.fever, this.tickNo);
+  }
+  organOf(p: V3): number {
+    return this.world.organAt(p.x, p.y, p.z);
+  }
+  canBeHit(t: Prey): boolean {
+    if ("germ" in t) return (t.life === "alive" || t.life === "spore") && t.body.crossT <= 0 && this.tickNo >= t.safeUntil;
+    return t.health > 0;
+  }
+  spotOf(t: Prey): V3 {
+    return "germ" in t ? t.body : t;
+  }
+  placeOf(t: Prey): Where {
+    return "germ" in t ? t.body.where : t.where;
+  }
+  speedOf(t: Prey): V3 {
+    if (!("germ" in t)) return { x: t.vx, y: t.vy, z: t.vz };
+    const before = t.at(this.tickNo - 3, this.tickNo);
+    return { x: (t.body.x - before.x) * (TICK_HZ / 3), y: (t.body.y - before.y) * (TICK_HZ / 3), z: (t.body.z - before.z) * (TICK_HZ / 3) };
+  }
+  /** Everything this fighter can hurt that touches a ball. */
+  foesNear(f: Fighter, p: V3, r: number, where: Where): Prey[] {
+    const out: Prey[] = [];
+    for (const o of this.fighters) if (o.team !== f.team && o.body.where === where && this.canBeHit(o) && gap(o.body, p) < r + 1.15) out.push(o);
+    for (const c of this.immune.cells) if (c.team !== f.team && c.where === where && gap(c, p) < r + c.rule.r * 0.85) out.push(c);
+    return out;
+  }
+  away(from: V3, t: V3 | Prey): V3 {
+    const p = "germ" in t || "rule" in t ? this.spotOf(t as Prey) : (t as V3);
+    const d = gap(from, p) || 1;
+    return { x: (p.x - from.x) / d, y: (p.y - from.y) / d, z: (p.z - from.z) / d };
+  }
+
   emit(e: GameEvent): void {
     this.events.push(e);
   }
@@ -95,166 +158,109 @@ export class Match {
     return out;
   }
 
-  // ---------- Loot ----------
+  // ---------- Items ----------
 
-  private placeLoot(): void {
-    const tops = this.arena.colliders.filter((c) => c.climbTo >= c.y1 && c.y1 - this.arena.groundAt(c.x, c.z) > 2);
-    for (let i = 0; i < LOOT_COUNT; i++) {
-      if (this.rng() < 0.2) {
-        const c = tops[Math.floor(this.rng() * tops.length)];
-        this.addLoot(this.rollLoot(), Math.min(2, this.rollTier() + 1), c.x, c.y1, c.z);
-      } else {
-        const p = this.nav.cells[Math.floor(this.rng() * this.nav.cells.length)];
-        if (this.arena.isFluid(p.x, p.z)) continue;
-        this.addLoot(this.rollLoot(), this.rollTier(), p.x, this.arena.floorAt(p.x, p.z, 1e3, 0), p.z);
-      }
-    }
-  }
-  private rollTier(): number {
-    const r = this.rng();
-    return r < 0.62 ? 0 : r < 0.9 ? 1 : 2;
-  }
-  private rollLoot(): LootKind {
-    let r = this.rng() * LOOT_WEIGHTS.reduce((s, [, w]) => s + w, 0);
-    for (const [kind, w] of LOOT_WEIGHTS) if ((r -= w) < 0) return kind;
+  private rollItem(): ItemKind {
+    let n = this.rng() * ITEM_WEIGHTS.reduce((s, [, w]) => s + w, 0);
+    for (const [k, w] of ITEM_WEIGHTS) if ((n -= w) < 0) return k;
     return "sugar";
   }
-  addLoot(kind: LootKind, tier: number, x: number, y: number, z: number, ammo?: number): Loot {
-    const def = isWeapon(kind) ? WEAPONS[kind] : null;
-    const full = def && def.kind !== "melee" ? (def.ammo ?? 0) : 0;
-    const item: Loot = { id: ++this.lootId, kind, tier: def ? tier : 0, ammo: ammo ?? full, x, y, z };
-    this.loot.set(item.id, item);
+  private addItem(kind: ItemKind, p: V3, where: Where): Item {
+    const item: Item = { id: ++this.itemId, kind, charges: isWeapon(kind) ? WEAPONS[kind].charges : 0, x: p.x, y: p.y, z: p.z, where };
+    this.items.set(item.id, item);
     return item;
   }
-  /** Drops things in a ring around a point. */
-  private scatterLoot(x: number, y: number, z: number, r: number, things: { kind: LootKind; tier: number; ammo?: number }[]): void {
-    if (things.length === 0) return;
-    const turn = this.rng() * 6.3;
-    const items = things.map((t, i) => {
-      const a = turn + (i / things.length) * 6.283;
-      let px = x + Math.cos(a) * r;
-      let pz = z + Math.sin(a) * r;
-      if (!this.arena.spec.inside(px, pz)) {
-        px = x;
-        pz = z;
-      }
-      return this.addLoot(t.kind, t.tier, px, this.arena.floorAt(px, pz, y + 1, 0), pz, t.ammo);
+  private spill(kinds: { kind: ItemKind; charges?: number }[], p: V3, where: Where): void {
+    const list = kinds.map(({ kind, charges }) => {
+      const at = { x: p.x + (this.rng() - 0.5) * 7, y: p.y + (this.rng() - 0.5) * 5, z: p.z + (this.rng() - 0.5) * 7 };
+      if (!this.space.settle(where, at, 1.3, 12)) Object.assign(at, { x: p.x, y: p.y, z: p.z });
+      const item = this.addItem(kind, at, where);
+      if (charges !== undefined) item.charges = charges;
+      return item;
     });
-    this.emit({ e: "loot", items });
+    if (list.length > 0) this.emit({ e: "items", list });
   }
-  dropFromCell(kind: CellKind, x: number, y: number, z: number): void {
-    if (kind === "macrophage") this.scatterLoot(x, y, z, 1.8, [{ kind: this.rollLoot(), tier: 1 }, { kind: "membrane", tier: 0 }, { kind: "sugar", tier: 0 }]);
-    else if (kind === "tcell") this.scatterLoot(x, y, z, 1.4, [{ kind: this.rollLoot(), tier: 2 }, { kind: "membrane", tier: 0 }]);
-    else if (kind === "bcell") this.scatterLoot(x, y, z, 2, [{ kind: "antibody", tier: 1 + Math.floor(this.rng() * 2) }]);
-    else if (this.rng() < 0.3) this.scatterLoot(x, y, z, 0.8, [{ kind: this.rng() < 0.6 ? "sugar" : "membrane", tier: 0 }]);
+  dropFromImmune(c: ImmuneCell): void {
+    if (c.kind === "macrophage" || this.rng() < 0.35) this.spill(c.kind === "macrophage" ? [{ kind: this.rollItem() }, { kind: "membrane" }] : [{ kind: this.rollItem() }], c, c.where);
   }
-
-  private takeLoot(f: Fighter, item: Loot): void {
-    this.loot.delete(item.id);
-    f.invDirty = true;
-    this.emit({ e: "took", id: item.id, by: f.id });
-  }
-
-  /** Picks up anything that needs no decision. */
-  private autoPickup(f: Fighter): void {
-    for (const item of this.loot.values()) {
-      const dx = item.x - f.body.x;
-      const dz = item.z - f.body.z;
-      if (dx * dx + dz * dz > 4.4 || Math.abs(item.y - f.body.y) > 2) continue;
-      const { inv } = f;
-      if (item.kind === "sugar") {
-        if (inv.sugar >= MAX_SUGAR) continue;
-        inv.sugar++;
-      } else if (item.kind === "membrane") {
-        if (f.membrane >= MAX_MEMBRANE) continue;
-        f.membrane = Math.min(MAX_MEMBRANE, f.membrane + 25);
-      } else if (isThrowable(item.kind)) {
-        if (inv[item.kind] >= THROWABLES[item.kind].max) continue;
-        if (inv.histamine + inv.clot === 0) inv.throwable = item.kind;
-        inv[item.kind]++;
-      } else {
-        const same = inv.slots.find((s) => s?.id === item.kind);
-        if (same) {
-          if (item.tier <= same.tier && item.ammo === 0) continue;
-          same.tier = Math.max(same.tier, item.tier);
-          same.ammo = Math.min(99, same.ammo + item.ammo);
-        } else {
-          const empty = inv.slots.indexOf(null);
-          if (empty < 0) continue;
-          inv.slots[empty as 0 | 1] = { id: item.kind, tier: item.tier, ammo: item.ammo };
-        }
-      }
-      this.takeLoot(f, item);
+  private take(f: Fighter): void {
+    for (const item of this.items.values()) {
+      if (item.where !== f.where || gap(item, f.body) > TAKE_REACH || !takes(f, item)) continue;
+      if (isWeapon(item.kind)) {
+        const left = f.weapon?.id === item.kind ? f.weapon.charges : 0;
+        f.weapon = { id: item.kind, charges: Math.min(WEAPONS[item.kind].charges, left + item.charges) };
+      } else if (item.kind === "sugar") {
+        // What the wounds do not need goes into the membrane, so sugar is never useless.
+        const spare = Math.max(0, SUGAR_HEAL - (f.maxHealth - f.health));
+        this.heal(f, SUGAR_HEAL);
+        f.membrane = Math.min(MAX_MEMBRANE, f.membrane + spare * 0.35);
+      } else f.membrane = Math.min(MAX_MEMBRANE, f.membrane + MEMBRANE_PIECE);
+      this.items.delete(item.id);
+      this.emit({ e: "took", id: item.id, by: f.id });
     }
   }
 
-  private nearestWeapon(f: Fighter): Loot | null {
-    let best: Loot | null = null;
-    let bestD = REACH;
-    for (const item of this.loot.values()) {
-      if (!isWeapon(item.kind) || Math.abs(item.y - f.body.y) > 2.2) continue;
-      const d = hypot(item.x - f.body.x, item.z - f.body.z);
-      if (d < bestD) {
-        bestD = d;
-        best = item;
-      }
-    }
-    return best;
-  }
-  private swapWeapon(f: Fighter, item: Loot): void {
-    if (!isWeapon(item.kind)) return;
-    const slot = f.inv.active === 2 ? 0 : f.inv.active;
-    const old = f.inv.slots[slot];
-    f.inv.slots[slot] = { id: item.kind, tier: item.tier, ammo: item.ammo };
-    this.takeLoot(f, item);
-    if (old) this.dropCarried(f, [old]);
-  }
-  private dropCarried(f: Fighter, items: Carried[]): void {
-    this.scatterLoot(f.body.x, f.body.y, f.body.z, 1.6, items.map((c) => ({ kind: c.id, tier: c.tier, ammo: c.ammo })));
-  }
-
-  // ---------- Tick ----------
+  // ---------- The clock ----------
 
   tick(): void {
     if (this.over) return;
     this.tickNo++;
+    this.searches = 2;
+    shutOrgans(this.space, this.fever, this.tickNo);
     for (const f of this.fighters) {
       if (f.life === "dead") continue;
       if (f.life === "spore") {
         if (this.tickNo - f.sporeTick > SPORE_SECONDS * TICK_HZ) this.finish(f);
+        // In a vessel it goes along with the blood, like the teammate who comes for it. Hanging still, nobody could reach it.
+        else if (f.where === TUBE) stepBody(f.body, STILL, this.space, { speed: 1, rooted: false });
         continue;
       }
       if (f.mind) this.play(f, f.mind.think(this, f));
-      else this.playQueued(f);
-      f.cooldown = Math.max(0, f.cooldown - DT);
-      if (f.life === "alive") tickTrait(this, f);
-      if (f.windup > 0) {
-        f.windup -= DT;
-        if (f.windup <= 0) this.release(f);
+      else {
+        this.playQueued(f);
+        if ((this.tickNo + f.id) % GUIDE_EVERY === 0) f.way = this.wayFor(f);
       }
+      if (f.life !== "alive") continue;
+      f.cooldown = count(f.cooldown);
+      tickTrait(this, f);
       f.quietT += DT;
+      f.calmT += DT;
       if (f.quietT > 1.5) f.alert = Math.max(0, f.alert - CALM_PER_SEC * DT);
+      if (f.calmT > REGEN_AFTER && f.health < f.maxHealth) this.heal(f, REGEN_PER_SEC * DT);
     }
+    this.infect();
     this.shots.update();
-    if (this.tickNo > this.rideTicks) this.fever.update(this.tickNo);
-    this.immune.update();
-    this.applyBody();
-    this.updatePill();
+    if (this.tickNo > this.downTick) this.immune.update();
+    if (this.tickNo > this.emptyTick) this.burn();
+    if (this.tickNo > this.emptyTick && this.tickNo % (22 * TICK_HZ) === 0) this.emit({ e: "say", text: PATIENT_LINES[Math.floor(this.rng() * PATIENT_LINES.length)] });
     for (const f of this.fighters) f.remember(this.tickNo);
     this.checkEnd();
   }
 
+  /** Where someone has to swim next who must get out of a burning organ, or into the last circle. */
+  private wayFor(f: Fighter): V3 | null {
+    const organ = this.organOf(f.body);
+    if (f.life !== "alive" || organ < 0) return null;
+    const status = organStatus(this.fever, organ, this.tickNo);
+    if (status === "closing" || status === "closed") return f.where === TUBE ? null : this.nav.guide(this.space, f.body, f.where, (s) => s.where === TUBE);
+    if (status !== "last" || this.tickNo < this.fever.at[4]) return null;
+    const c = this.circle;
+    if (gap(f.body, c) < c.r * 0.8) return null;
+    return this.nav.guide(this.space, f.body, f.where, (s) => s.where === TISSUE && gap(s, c) < Math.max(8, c.r * 0.6), c) ?? c;
+  }
+
   /** The immune system notices noise. */
   notice(f: Fighter, amount: number): void {
-    f.alert = Math.min(100, f.alert + amount * f.traits.alert);
+    f.alert = Math.min(100, f.alert + amount * (f.germ === "prion" ? 0.6 : 1));
     f.quietT = 0;
+    this.immune.hear(this.organOf(f.body), amount);
   }
 
   receive(f: Fighter, input: Input): void {
-    if (f.mind || f.queue.length >= MAX_QUEUE) return;
+    if (f.mind || f.life === "spore" || f.life === "dead") return;
     f.queue.push(input);
+    if (f.queue.length > MAX_QUEUE) f.queue.shift();
   }
-
   private playQueued(f: Fighter): void {
     f.budget = Math.min(f.budget + 1, 5);
     let played = 0;
@@ -265,24 +271,58 @@ export class Match {
       this.play(f, input);
       played++;
     }
+    // One input comes in per tick and one is played, so what a stalled line delivers late would stay late for the rest of the match.
+    if (f.queue.length > KEEP_QUEUED + 1) {
+      // A button tapped meanwhile still counts.
+      const late = f.queue.splice(0, f.queue.length - KEEP_QUEUED);
+      f.queue[0] = { ...f.queue[0], buttons: late.reduce((all, i) => all | (i.buttons & TAPS), f.queue[0].buttons) };
+    }
     if (played > 0) {
       f.idleTicks = 0;
       return;
     }
-    // A silent phone still falls, slides and stops; it does not hang in the air.
+    // A silent phone still drifts with the blood; it does not hang in the stream.
     if (++f.idleTicks > NO_INPUT_GRACE) {
       f.budget = 0;
-      this.play(f, { seq: f.ack, mx: 0, mz: 0, yaw: f.yaw, pitch: f.pitch, buttons: 0, slot: f.inv.active, seenTick: this.tickNo, alt: false });
+      this.play(f, { seq: f.ack, mx: 0, mz: 0, yaw: f.yaw, pitch: f.pitch, buttons: 0, seenTick: this.tickNo });
     }
   }
 
-  private followRide(f: Fighter): void {
-    const p = this.arena.spec.ride(Math.min(1, this.tickNo / this.rideTicks), this.rideTurn);
-    const col = (f.id % 4) - 1.5;
-    const row = Math.floor(f.id / 4) - 2.5;
-    f.body.x = p.x + Math.cos(p.yaw) * col * 1.7 + Math.sin(p.yaw) * row * 1.9;
-    f.body.z = p.z - Math.sin(p.yaw) * col * 1.7 + Math.cos(p.yaw) * row * 1.9;
-    f.body.y = p.y;
+  /** Ends the opening early. Nothing has happened yet, so the clock can simply jump. */
+  skipIntro(): void {
+    if (this.tickNo < this.downTick - TICK_HZ) this.tickNo = this.downTick - TICK_HZ;
+  }
+  get depth(): number {
+    return clamp((this.tickNo - this.downTick) / (this.emptyTick - this.downTick), 0, 1);
+  }
+  private ride(f: Fighter): void {
+    const p = riderAt(this.world.data.needle, this.depth, f.id);
+    f.body = newBody(p.x, p.y, p.z, TISSUE);
+  }
+  private leaveNeedle(f: Fighter): void {
+    const { needle } = this.world.data;
+    const out = this.tickNo >= this.emptyTick;
+    if (out) {
+      const [x, y, z] = needle.to;
+      const p = { x: x + (this.rng() - 0.5) * 8, y: y + (this.rng() - 0.5) * 6, z: z + (this.rng() - 0.5) * 8 };
+      this.space.settle(TUBE, p, 1, 20);
+      f.body = newBody(p.x, p.y, p.z, TUBE);
+    } else {
+      const tip = needleTip(needle, this.depth);
+      const d = lookDir(f.yaw, f.pitch);
+      // Sideways out of the needle, never back up into it.
+      const p = { x: tip.x + d.x * (NEEDLE_R + 3), y: Math.min(tip.y, tip.y + d.y * (NEEDLE_R + 3)), z: tip.z + d.z * (NEEDLE_R + 3) };
+      if (!this.space.settle(TISSUE, p, 1, 30)) {
+        const spot = this.nav.spots[this.nav.nearest(p, TISSUE)];
+        Object.assign(p, { x: spot.x, y: spot.y, z: spot.z });
+      }
+      f.body = newBody(p.x, p.y, p.z, TISSUE);
+      f.body.kx = d.x * 14;
+      f.body.ky = d.y * 14;
+      f.body.kz = d.z * 14;
+    }
+    f.safeUntil = this.tickNo + BITE.safe * TICK_HZ;
+    f.setLife("alive");
   }
 
   private play(f: Fighter, input: Input): void {
@@ -290,336 +330,221 @@ export class Match {
     f.pitch = input.pitch;
     f.seenTick = input.seenTick;
     if (f.life === "riding") {
-      this.followRide(f);
-      const pressed = (input.buttons & BTN.jump) !== 0 && this.tickNo > TICK_HZ;
-      const clear = this.arena.spec.inside(f.body.x, f.body.z);
-      if ((pressed && clear) || this.tickNo >= this.rideTicks) {
-        const { x, y, z } = this.landable(f.body);
-        f.body = newBody(x, y, z);
-        f.body.jumpHeld = true;
-        f.setLife("falling");
-      }
+      this.ride(f);
+      const wants = (input.buttons & BTN.leave) !== 0 && this.tickNo > this.downTick + TICK_HZ / 2;
+      if (wants || this.tickNo >= this.emptyTick) this.leaveNeedle(f);
       return;
     }
-    if (f.life !== "falling" && f.life !== "alive") return;
-    const alive = f.life === "alive";
-    const useHeld = alive && (input.buttons & BTN.use) !== 0;
-    const newUse = useHeld && !f.usePressed;
-    f.usePressed = useHeld;
-
-    if (alive) {
-      if (f.inv.active !== input.slot && f.windup <= 0) {
-        f.inv.active = input.slot;
-        f.chargeRun = 0;
-        f.cooldown = Math.max(f.cooldown, 0.18);
-      }
-      this.useThings(f, input, useHeld, newUse);
-      const trait = (input.buttons & BTN.trait) !== 0;
-      if (trait && !f.traitPressed) useTrait(this, f);
-      f.traitPressed = trait;
-    }
-
-    const x0 = f.body.x;
-    const z0 = f.body.z;
-    stepBody(f.body, input, this.arena, f.traits, this.limits(f));
-    if (!alive) {
-      // Bouncing off a pad counts as landing: only a pad can send a glider up.
-      if (f.body.grounded || f.body.climbing || f.body.vy > 0) f.setLife("alive");
-      return;
-    }
-    if (heldWeapon(f.inv).id === "hammer" && f.body.grounded) {
-      f.chargeRun = Math.min(SHOCK.chargeDistance, f.chargeRun + hypot(f.body.x - x0, f.body.z - z0));
-    }
-    this.autoPickup(f);
-    this.fight(f, input);
-  }
-
-  private landable(p: { x: number; y: number; z: number }): { x: number; y: number; z: number } {
-    if (this.arena.spec.inside(p.x, p.z)) return p;
-    // The ride ended over open air: everyone still on it falls on the nearest part of the patient.
-    let best = this.nav.cells[0];
-    let bestD = Infinity;
-    for (const c of this.nav.cells) {
-      const d = hypot(c.x - p.x, c.z - p.z);
-      if (d < bestD) {
-        bestD = d;
-        best = c;
-      }
-    }
-    return { x: best.x, y: p.y, z: best.z };
+    if (f.life !== "alive") return;
+    const trait = (input.buttons & BTN.trait) !== 0;
+    // Hitting out ends the protection: it is for getting away, not for a free first shot.
+    const struck = f.attacks;
+    if (trait && !f.traitPressed && useTrait(this, f) && f.def.trait.hostile) f.safeUntil = Math.min(f.safeUntil, this.tickNo);
+    f.traitPressed = trait;
+    fight(this, f, (input.buttons & BTN.attack) !== 0);
+    if (f.firing || f.attacks !== struck) f.safeUntil = Math.min(f.safeUntil, this.tickNo);
+    const before = f.where;
+    stepBody(f.body, input, this.space, this.limits(f));
+    if (before !== f.where) f.reviveT = 0;
+    this.take(f);
+    this.wake(f);
   }
 
   limits(f: Fighter): Limits {
-    const slow = f.slowedUntil > this.tickNo ? 0.55 : 1;
-    const busy = f.healT > 0 ? 0.5 : f.feeding || f.reviving || f.infecting !== null ? 0.15 : 1;
-    const trait = f.cloaked ? TRAIT.coat.speed : f.germ === "amoeba" && f.traitT > 0 ? 0.6 : 1;
-    return { speed: slow * busy * trait, rooted: f.rootedUntil > this.tickNo, gliding: f.life === "falling" };
+    const slow = this.tickNo < f.slowedUntil ? 0.6 : 1;
+    const wrapped = f.engulfing ? 0.6 : 1;
+    const coat = f.cloaked ? TRAIT.coat.speed : 1;
+    return { speed: f.def.speed * slow * wrapped * coat, rooted: this.tickNo < f.rootedUntil };
   }
 
-  // ---------- Holding the use button: revive, infect, swap, feed ----------
+  // ---------- Infecting ----------
 
-  sporeNear(f: Fighter): Fighter | null {
-    for (const o of this.fighters) {
-      if (o.life === "spore" && o.team === f.team && hypot(o.body.x - f.body.x, o.body.z - f.body.z) < REACH && Math.abs(o.body.y - f.body.y) < 3) return o;
+  private infect(): void {
+    const inside = new Map<number, Fighter[]>();
+    for (const f of this.fighters) {
+      if (f.life !== "alive" || f.where < 0 || f.body.crossT > 0) continue;
+      const list = inside.get(f.where);
+      if (list) list.push(f);
+      else inside.set(f.where, [f]);
     }
-    return null;
+    for (const [cell, list] of inside) {
+      const s = this.sick.get(cell);
+      const by = s && list.includes(s.by) ? s.by : list[0];
+      // Whoever was first goes on, with teammates helping. An intruder has to drive them out, or gets blown out with the cell.
+      const helpers = list.filter((f) => f.team === by.team).length;
+      // Under the hands of a killer T cell nothing grows any more. There is still time to get out.
+      const pace = this.immune.condemned(cell) ? 0 : 1 + 0.5 * (helpers - 1);
+      const progress = (s?.progress ?? 0) + (DT / INFECT_SECONDS) * pace;
+      if (progress >= 1) this.lysis(cell, by, list);
+      else this.sick.set(cell, { by, progress });
+    }
+    for (const [cell, s] of this.sick) {
+      if (inside.has(cell)) continue;
+      // Leaving for a moment does not start it over.
+      s.progress -= (DT / INFECT_SECONDS) * 0.35;
+      if (s.progress <= 0) this.sick.delete(cell);
+    }
   }
-  cellNear(f: Fighter): number | null {
-    const i = this.arena.hostCells.findIndex((c, k) => !this.infected.has(k) && hypot(c.x - f.body.x, c.z - f.body.z) < 1.75 * c.scale + 1.9 && Math.abs(c.y - f.body.y) < 5);
-    return i < 0 ? null : i;
-  }
-  /** Bare tissue under the feet, not a prop and not blood. */
-  canFeed(f: Fighter): boolean {
-    const { x, y, z, grounded } = f.body;
-    return grounded && Math.abs(y - this.arena.groundAt(x, z)) < 0.15 && !this.arena.isFluid(x, z);
-  }
-
-  private useThings(f: Fighter, input: Input, held: boolean, pressed: boolean): void {
-    const wasFeeding = f.feeding;
-    f.feeding = f.reviving = false;
-    const spore = held ? this.sporeNear(f) : null;
-    f.reviveT = spore ? f.reviveT + DT : 0;
-    const cell = held && !spore ? this.cellNear(f) : null;
-    f.infectT = cell !== null && cell === f.infecting ? f.infectT + DT : 0;
-    f.infecting = cell;
-    if (spore) {
-      f.reviving = true;
-      if (f.reviveT >= REVIVE_SECONDS) {
-        f.reviveT = 0;
-        this.revive(f, spore);
-      }
-    } else if (cell !== null) {
-      if (f.infectT >= INFECT_SECONDS) this.burstCell(f, cell);
-    } else {
-      const item = pressed ? this.nearestWeapon(f) : null;
-      if (item) this.swapWeapon(f, item);
-      else if (held && (wasFeeding || pressed) && f.health < f.traits.health && this.canFeed(f)) {
-        f.feeding = true;
-        f.health = Math.min(f.traits.health, f.health + FEED_PER_SEC * f.traits.feed * DT);
-        this.fever.add(f.body.x, f.body.z, 7 * DT);
-        this.notice(f, 7 * DT);
+  private open(cell: number): V3 {
+    const c = this.world.data.cells[cell];
+    this.space.burst[cell] = 1;
+    this.sick.delete(cell);
+    for (const f of this.fighters) {
+      if (f.body.where !== cell && f.body.to !== cell) continue;
+      if (f.body.where === cell) f.body.where = TISSUE;
+      f.body.crossT = 0;
+      f.body.to = f.body.where;
+      if (!this.space.settle(f.body.where, f.body, 0.95, 20)) {
+        const spot = this.nav.spots[this.nav.nearest(f.body, TISSUE)];
+        Object.assign(f.body, { x: spot.x, y: spot.y, z: spot.z });
       }
     }
-    if ((input.buttons & BTN.heal) !== 0 && f.healT === 0 && f.inv.sugar > 0 && f.health < f.traits.health) f.healT = DT;
-    if (f.healT > 0) {
-      f.healT += DT;
-      if (f.healT >= SUGAR_SECONDS) {
-        f.healT = 0;
-        f.inv.sugar--;
-        f.invDirty = true;
-        f.health = Math.min(f.traits.health, f.health + SUGAR_HEAL);
+    const loose = [...this.items.values()].filter((i) => i.where === cell);
+    for (const i of loose) {
+      i.where = TISSUE;
+      // Some cells stand in the wall of the organ. What lay in that part has to come where someone can get at it.
+      if (!this.space.settle(TISSUE, i, 1.3, 20)) {
+        const { x, y, z } = this.nav.spots[this.nav.nearest(i, TISSUE)];
+        Object.assign(i, { x, y, z });
       }
     }
+    if (loose.length > 0) this.emit({ e: "items", list: loose.map((i) => ({ ...i })) });
+    this.immune.release(cell);
+    for (const s of [...this.shots.list, ...this.shots.clouds]) if (s.where === cell) s.where = TISSUE;
+    return { x: c.p[0], y: c.p[1], z: c.p[2] };
   }
-
-  /** An infected cell bursts, and everything inside it spills out. */
-  private burstCell(f: Fighter, index: number): void {
-    const c = this.arena.hostCells[index];
-    this.infected.add(index);
-    f.infecting = null;
-    f.infectT = 0;
-    f.infected++;
-    this.emit({ e: "infect", by: f.id, cell: index });
-    const weapon = () => LOOT_WEIGHTS[Math.floor(this.rng() * 7)][0];
-    const extra: LootKind = this.rng() < 0.5 ? "sugar" : "membrane";
-    this.scatterLoot(c.x, c.y + 0.5, c.z, 1.75 * c.scale + 1.2, [{ kind: weapon(), tier: this.rng() < 0.3 ? 2 : 1 }, { kind: this.rollLoot(), tier: 1 }, { kind: extra, tier: 0 }]);
-    this.fever.add(c.x, c.z, 32);
-    this.notice(f, 28);
-  }
-
-  // ---------- Fighting ----------
-
-  private fight(f: Fighter, input: Input): void {
-    f.inv.throwable = input.alt ? "clot" : "histamine";
-    const throwing = (input.buttons & BTN.throw) !== 0;
-    if (throwing && !f.throwPressed && f.cooldown <= 0 && f.inv[f.inv.throwable] > 0) {
-      f.inv[f.inv.throwable]--;
-      f.invDirty = true;
-      f.attacks++;
-      f.cooldown = 0.5;
-      f.healT = 0;
-      this.shots.throwItem(f, f.inv.throwable);
-      this.notice(f, 3);
+  private lysis(cell: number, by: Fighter, inside: Fighter[]): void {
+    const p = this.open(cell);
+    for (const f of inside) if (f.team === by.team) this.heal(f, INFECT_HEAL);
+    by.infected++;
+    const level = Math.floor(strain(by.infected));
+    if (level > by.level) {
+      by.level = level;
+      this.heal(by, LEVEL.health);
     }
-    f.throwPressed = throwing;
-    if ((input.buttons & BTN.attack) === 0 || f.cooldown > 0 || f.windup > 0) return;
-    const { id } = heldWeapon(f.inv);
-    if (id === "antibody" && f.boomerangOut) return;
-    const def = WEAPONS[id];
-    f.healT = 0;
-    f.feeding = false;
-    // Attacking gives a cloaked parasite away.
-    if (f.cloaked) f.traitT = 0;
-    f.attacks++;
-    f.cooldown = def.cooldown;
-    f.windup = def.windup;
+    this.emit({ e: "burst", cell, by: by.id, count: by.infected });
+    for (const t of this.foesNear(by, p, BURST_RADIUS + 3, TISSUE)) this.strike(t, BURST_DMG, by, "burst", this.away(p, t), 16);
+    this.spill([{ kind: this.rollItem() }, { kind: this.rng() < 0.5 ? "sugar" : this.rollItem() }], p, TISSUE);
+    this.notice(by, 20);
+  }
+  /** A killer T cell has put a sick cell down, with whoever is in it. */
+  execute(cell: number): void {
+    const inside = this.fighters.filter((f) => f.life === "alive" && f.where === cell);
+    const p = this.open(cell);
+    this.emit({ e: "burst", cell, by: null, count: 0 });
+    for (const f of inside) this.strike(f, EXECUTE.dmg, null, "tcell", this.away(p, f), 12);
   }
 
-  /** The moment a swing lands or a throw leaves the hand. */
-  private release(f: Fighter): void {
-    f.windup = 0;
-    if (f.life !== "alive") return;
-    const { id, tier } = heldWeapon(f.inv);
-    const def = WEAPONS[id];
-    const mult = TIERS[tier].mult;
-    if (def.kind === "melee") {
-      this.swing(f, def, mult);
+  // ---------- Damage ----------
+
+  heal(f: Fighter, amount: number): void {
+    f.health = Math.min(f.maxHealth, f.health + amount);
+  }
+  hold(t: Prey, seconds: number): void {
+    const until = this.tickNo + Math.round(seconds * TICK_HZ);
+    if ("germ" in t) {
+      if (!t.engulfing) t.rootedUntil = Math.max(t.rootedUntil, until);
+    } else t.heldUntil = Math.max(t.heldUntil, until);
+  }
+  slow(t: Prey, seconds: number): void {
+    if ("germ" in t) t.slowedUntil = this.tickNo + Math.round(seconds * TICK_HZ);
+  }
+  shove(t: Prey, dir: V3, speed: number): void {
+    if (!("germ" in t)) return;
+    t.body.kx += dir.x * speed;
+    t.body.ky += dir.y * speed;
+    t.body.kz += dir.z * speed;
+  }
+
+  strike(t: Prey, amount: number, by: Fighter | null, w: DeathCause, dir: V3 | null, knock: number): void {
+    if (!("germ" in t)) {
+      this.immune.hurt(t, amount, by, w);
       return;
     }
-    this.shots.fire(f, def, mult);
-    this.fever.add(f.body.x, f.body.z, def.heat * 0.3);
-    this.notice(f, 1.5);
-    const slot = f.inv.active;
-    const carried = slot === 2 ? null : f.inv.slots[slot];
-    if (carried && slot !== 2 && def.ammo !== null) {
-      carried.ammo--;
-      if (carried.ammo <= 0) f.inv.slots[slot] = null;
-      f.invDirty = true;
-    }
-  }
-
-  private swing(f: Fighter, def: MeleeDef, mult: number): void {
-    const weapon = heldWeapon(f.inv).id;
-    const { x, y, z } = f.body;
-    const inReach = (px: number, py: number, pz: number, r: number, h: number) => {
-      const d = hypot(px - x, pz - z);
-      if (d > def.range + r || py > y + 2.4 || py + h < y - 0.7) return false;
-      if (d > r + 0.7 && Math.abs(angleDelta(f.yaw, yawTo(px - x, pz - z))) > def.arc + Math.atan2(r * 0.5, d)) return false;
-      return this.arena.lineClear(x, y + 1, z, px, py + 1, pz);
+    const { x, y, z } = t.body;
+    const ambient = w === "fever" || w === "medicine";
+    // The fever hurts a little in every tick. It is told once a second, with what that second cost.
+    const tell = () => {
+      if (!ambient || this.tickNo % TICK_HZ === 0) this.emit({ e: "hit", by: by?.id ?? null, to: t.id, dmg: Math.max(1, Math.round(ambient ? amount * TICK_HZ : amount)), w, x, y, z });
     };
-    let first: { x: number; y: number; z: number } | null = null;
-    for (const o of this.fighters) {
-      if (o.team === f.team || (o.life !== "alive" && o.life !== "spore")) continue;
-      const p = f.mind ? o.body : o.at(f.seenTick, this.tickNo);
-      if (!inReach(p.x, p.y, p.z, BODY_R, BODY_H)) continue;
-      const l = hypot(p.x - x, p.z - z) || 1;
-      this.hurt(o, def.dmg * mult, f, weapon, ((p.x - x) / l) * def.knock, ((p.z - z) / l) * def.knock, def.lift);
-      first ??= { x: p.x, y: p.y, z: p.z };
-    }
-    for (const c of [...this.immune.cells]) {
-      if (c.team === f.team || !inReach(c.x, c.y, c.z, CELLS[c.kind].r, CELLS[c.kind].h)) continue;
-      const l = hypot(c.x - x, c.z - z) || 1;
-      this.immune.hurt(c, def.dmg * mult, f, ((c.x - x) / l) * def.knock, ((c.z - z) / l) * def.knock);
-      first ??= { x: c.x, y: c.y, z: c.z };
-    }
-    if (first) {
-      this.fever.add(x, z, def.heat);
-      this.notice(f, 4);
-      if (weapon === "hammer" && f.chargeRun >= SHOCK.chargeDistance) this.shock(f, first);
-    }
-    if (weapon === "hammer") f.chargeRun = 0;
-  }
-
-  /** A charged nerve hammer fires like a nerve: from the first target on to the next ones. */
-  private shock(f: Fighter, from: { x: number; y: number; z: number }): void {
-    const pts = [f.body.x, f.body.y + 1, f.body.z, from.x, from.y + 1, from.z];
-    const near = (x: number, z: number) => hypot(x - from.x, z - from.z) < SHOCK.reach;
-    let left = SHOCK.targets;
-    for (const o of this.fighters) {
-      if (left === 0 || o.team === f.team || o.life !== "alive" || !near(o.body.x, o.body.z)) continue;
-      left--;
-      pts.push(o.body.x, o.body.y + 1, o.body.z);
-      this.hurt(o, SHOCK.dmg, f, "hammer", 0, 0, 3);
-    }
-    for (const c of [...this.immune.cells]) {
-      if (left === 0 || c.team === f.team || !near(c.x, c.z)) continue;
-      left--;
-      pts.push(c.x, c.y + 1, c.z);
-      this.immune.hurt(c, SHOCK.dmg, f, 0, 0);
-    }
-    this.emit({ e: "zap", pts });
-  }
-
-  hurt(o: Fighter, amount: number, by: Fighter | null, w: DeathCause, kx: number, kz: number, lift: number): void {
-    const { x, y, z } = o.body;
-    if (o.life === "spore") {
-      o.sporeHealth -= amount;
-      this.emit({ e: "hit", by: by?.id ?? 255, to: o.id, dmg: Math.round(amount), w, x, y: y + 0.6, z });
-      if (o.sporeHealth <= 0) this.finish(o);
+    if (t.life === "spore") {
+      t.sporeHealth -= amount;
+      tell();
+      if (t.sporeHealth <= 0) this.finish(t);
       return;
     }
-    if (o.life !== "alive") return;
+    if (t.life !== "alive") return;
     if (by?.mind) amount *= BOT_DAMAGE;
-    const ambient = w === "fever" || w === "acidpool";
-    if (o.germ === "amoeba" && o.traitT > 0 && !ambient) {
-      o.absorbed += amount;
+    if (!ambient && this.tickNo < t.safeUntil) return;
+    if (t.engulfing && !ambient) {
+      t.absorbed += amount;
       return;
     }
-    const soaked = ambient ? 0 : Math.min(o.membrane, amount);
-    o.membrane -= soaked;
-    o.health -= amount - soaked;
-    if (!ambient) {
-      o.healT = 0;
-      o.reviveT = 0;
-      o.infectT = 0;
-      o.feeding = false;
-      if (o.cloaked) o.traitT = 0;
-    }
-    o.body.kx += kx;
-    o.body.kz += kz;
-    if (lift > 0) {
-      o.body.vy = Math.max(o.body.vy, lift);
-      o.body.grounded = false;
-      o.body.climbing = false;
-    }
+    const soaked = ambient ? 0 : Math.min(t.membrane, amount);
+    t.membrane -= soaked;
+    t.health -= amount - soaked;
+    t.calmT = 0;
+    if (!ambient && t.cloaked) t.traitT = 0;
+    if (dir) this.shove(t, dir, knock);
     if (by) {
-      o.lastHit = { by: by.id, w, tick: this.tickNo };
-      o.mind?.wasHit(this, by);
+      t.lastHit = { by: by.id, w, tick: this.tickNo };
+      t.mind?.wasHit(this, by);
     }
-    if (!ambient || this.tickNo % TICK_HZ === 0) {
-      const shown = ambient ? amount * TICK_HZ : amount;
-      this.emit({ e: "hit", by: by?.id ?? 255, to: o.id, dmg: Math.max(1, Math.round(shown)), w, x, y: y + BODY_H * 0.6, z });
-    }
-    if (o.health <= 0) this.fall(o, w);
+    tell();
+    if (t.health <= 0) this.fall(t, w);
   }
 
-  /** Out of health: become a spore if a teammate can still revive it, else die. */
+  /** Out of health: become a spore if a teammate can still wake it, else die. */
   private fall(o: Fighter, w: DeathCause): void {
     o.health = 0;
     const credit = o.lastHit && this.tickNo - o.lastHit.tick < 10 * TICK_HZ ? o.lastHit.by : null;
     if (credit !== null) {
       this.fighters[credit].kills++;
-      this.notice(this.fighters[credit], 18);
+      this.notice(this.fighters[credit], 12);
     }
     const spore = this.fighters.some((m) => m !== o && m.team === o.team && m.inPlay);
     this.emit({ e: "kill", by: credit, to: o.id, w, spore });
-    this.dropCarried(o, o.inv.slots.filter((s) => s !== null));
-    const extras = (["sugar", "histamine", "clot"] as const).filter((k) => o.inv[k] > 0);
-    this.scatterLoot(o.body.x, o.body.y, o.body.z, 1.1, extras.map((kind) => ({ kind, tier: 0 })));
-    o.inv.slots = [null, null];
-    o.inv.sugar = o.inv.histamine = o.inv.clot = 0;
-    o.inv.active = 2;
-    o.invDirty = true;
+    const loot: { kind: ItemKind; charges?: number }[] = [{ kind: "sugar" }];
+    if (o.weapon) loot.push({ kind: o.weapon.id, charges: o.weapon.charges });
+    if (o.level > 0) loot.push({ kind: "membrane" });
+    this.spill(loot, o.body, o.where);
+    o.weapon = null;
     o.traitT = 0;
-    o.infecting = null;
+    o.lunge = null;
+    o.firing = false;
     if (spore) {
       o.setLife("spore");
       o.sporeTick = this.tickNo;
       o.sporeHealth = SPORE_HEALTH;
-      o.body.y = this.arena.floorAt(o.body.x, o.body.z, o.body.y, 0.5);
+      o.body = newBody(o.body.x, o.body.y, o.body.z, o.where);
     } else {
       o.setLife("dead");
       this.closeTeam(o.team);
     }
     this.lastLost = o.team;
   }
-
   private finish(o: Fighter): void {
     if (o.life !== "spore") return;
     o.setLife("dead");
     this.emit({ e: "gone", id: o.id });
   }
-  private revive(by: Fighter, o: Fighter): void {
-    o.setLife("alive");
-    o.health = REVIVED_HEALTH;
-    o.membrane = 0;
-    o.alert = 0;
-    o.taggedUntil = 0;
-    o.body = newBody(o.body.x, o.body.y + 0.2, o.body.z);
-    o.inv.sugar = 1;
-    o.invDirty = true;
-    o.lastHit = null;
-    this.emit({ e: "revive", by: by.id, id: o.id });
+  /** Being near a teammate's spore is all it takes to wake it. */
+  private wake(f: Fighter): void {
+    const s = this.fighters.find((o) => o.team === f.team && o.life === "spore" && o.where === f.where && gap(o.body, f.body) < REVIVE_REACH);
+    f.reviving = s !== undefined;
+    if (!s) {
+      f.reviveT = 0;
+      return;
+    }
+    f.reviveT += DT;
+    if (f.reviveT < REVIVE_SECONDS) return;
+    f.reviveT = 0;
+    s.setLife("alive");
+    s.health = REVIVED_HEALTH;
+    s.membrane = 0;
+    s.lastHit = null;
+    reset(s, this.tickNo);
+    this.emit({ e: "revive", by: f.id, id: s.id });
   }
 
   /** When the last germ of a team drops, its spores go cold and the team gets its place. */
@@ -633,44 +558,27 @@ export class Match {
     }
   }
 
-  // ---------- What the body does to everyone ----------
-
-  private applyBody(): void {
-    const circle = feverAt(this.fever.state, this.tickNo);
-    const dps = FEVER_PHASES[this.fever.state.phase].dps;
+  /** What the fever and the medicine do to everyone. */
+  private burn(): void {
     for (const f of this.fighters) {
       if (f.life !== "alive" && f.life !== "spore") continue;
-      const { x, y, z } = f.body;
-      if (hypot(x - circle.x, z - circle.z) > circle.r) this.hurt(f, dps * DT, null, "fever", 0, 0, 0);
-      if (f.life === "alive" && f.body.grounded && this.arena.spec.isAcid(x, z) && this.arena.isFluid(x, z)) this.hurt(f, ACID_DPS * DT, null, "acidpool", 0, 0, 0);
-      if (f.life !== "alive") continue;
-      const jab = this.fever.needleOn(this.tickNo, f.id, x, z);
-      if (jab === "prick" && y - this.arena.groundAt(x, z) < 14) this.hurt(f, NEEDLE.dmg, null, "needle", 0, 0, NEEDLE.lift);
-      else if (jab === "drug" && f.body.grounded && this.tickNo % 15 === 0) this.hurt(f, NEEDLE.drugDps / 2, null, "needle", 0, 0, 0);
-    }
-    // A needle does not ask whose cell it is.
-    if (this.fever.needle?.hitTick === this.tickNo) {
-      const { x, z } = this.fever.needle;
-      for (const c of [...this.immune.cells]) if (hypot(c.x - x, c.z - z) < NEEDLE.radius) this.immune.hurt(c, NEEDLE.dmg, null, 0, 0);
+      const dps = feverDps(this.fever, this.world, f.body, this.tickNo);
+      // In the vessels of an organ that has closed one is already on the way out, and the stream takes its time.
+      const leaving = f.where === TUBE && this.space.shut[this.organOf(f.body)] === 1;
+      if (dps > 0) this.strike(f, dps * (leaving ? FEVER.inBlood : 1) * DT, null, "fever", null, 0);
+      const wave = f.life === "alive" ? this.medicineOn(f) : -1;
+      if (wave >= 0) this.strike(f, (MEDICINE.dps + MEDICINE.more * wave) * DT, null, "medicine", null, 0);
     }
   }
-
-  private updatePill(): void {
-    const { phase, startTick, x1, z1, r1 } = this.fever.state;
-    if (!this.pill && this.pillsSent < 3 && phase === this.pillsSent + 1 && this.tickNo > startTick - 15 * TICK_HZ) {
-      const p = this.nav.randomIn(this.rng, x1, z1, Math.max(8, r1));
-      if (!p) throw new Error("No walkable ground for the pill");
-      this.pillsSent++;
-      this.pill = { x: p.x, z: p.z, y: this.arena.groundAt(p.x, p.z), landTick: this.tickNo + 5 * TICK_HZ };
-      this.emit({ e: "pill", ...this.pill });
-    }
-    if (this.pill && this.tickNo >= this.pill.landTick) {
-      const { x, y, z } = this.pill;
-      this.pill = null;
-      const weapons = LOOT_WEIGHTS.map(([k]) => k).filter(isWeapon);
-      const one = () => ({ kind: weapons[Math.floor(this.rng() * weapons.length)] as LootKind, tier: 2 });
-      this.scatterLoot(x, y + 1, z, 2.2, [one(), one(), { kind: "sugar", tier: 0 }, { kind: "membrane", tier: 0 }, { kind: "membrane", tier: 0 }]);
-    }
+  /** The wave of medicine a fighter is in, or -1. */
+  private medicineOn(f: Fighter): number {
+    if (f.where !== TUBE) return -1;
+    this.world.tube(f.body.x, f.body.y, f.body.z);
+    const t = this.world.nearTube;
+    return t >= 0 && this.world.data.tubes[t].kind === "trunk" ? medicineAt(this.medicine, this.tickNo, this.world.nearAlong, this.loop) : -1;
+  }
+  get circle(): V3 & { r: number } {
+    return circleAt(this.fever, this.tickNo);
   }
 
   private checkEnd(): void {
@@ -686,7 +594,7 @@ export class Match {
     const teams = new Map<number, Standing>();
     for (const f of this.fighters) {
       const s = teams.get(f.team) ?? { team: f.team, place: f.place, members: [] };
-      s.members.push({ id: f.id, name: f.name, bot: f.mind !== null, kills: f.kills, cells: f.cellsKilled, infected: f.infected });
+      s.members.push({ id: f.id, name: f.name, germ: f.germ, bot: f.mind !== null, kills: f.kills, cells: f.cellsKilled, infected: f.infected });
       teams.set(f.team, s);
     }
     return [...teams.values()].sort((a, b) => a.place - b.place);
@@ -694,64 +602,69 @@ export class Match {
 
   // ---------- People coming and going ----------
 
-  /** Hands a living bot to a person, on `nearTeam` when that team has one. `kept` are waiting for their owner. */
   takeOver(who: Omit<Entrant, "team">, nearTeam: number | null, kept: ReadonlySet<Fighter>): Fighter | null {
     const bots = this.fighters.filter((f) => f.mind && f.inPlay && !kept.has(f));
     const f = bots.find((b) => b.team === nearTeam) ?? bots[Math.floor(this.rng() * bots.length)];
     if (!f) return null;
     // The germ stays what it was: everyone nearby has already seen it.
-    f.mind = null;
     f.name = who.name;
-    f.queue = [];
-    f.ack = 0;
-    f.invDirty = true;
-    this.emit({ e: "swap", id: f.id, name: f.name, bot: false });
+    f.touch = who.touch;
+    f.safeUntil = this.tickNo + BITE.safe * TICK_HZ;
+    // Whatever the bot was in the middle of is over.
+    f.lunge = null;
+    f.rayOn = null;
+    this.giveBack(f);
     return f;
   }
-  /** Gives a fighter back to someone whose connection dropped. */
   giveBack(f: Fighter): void {
     const wasBot = f.mind !== null;
     f.mind = null;
     f.queue = [];
     f.ack = 0;
-    f.invDirty = true;
-    if (wasBot) this.emit({ e: "swap", id: f.id, name: f.name, bot: false });
+    if (wasBot) this.emit({ e: "swap", id: f.id, name: f.name, germ: f.germ, tint: f.tint, bot: false });
   }
-  /** Lets a bot play on for someone who left. */
   leaveToBot(f: Fighter): void {
     f.mind = new BotMind(this.rng);
     f.queue = [];
-    this.emit({ e: "swap", id: f.id, name: f.name, bot: true });
+    this.emit({ e: "swap", id: f.id, name: f.name, germ: f.germ, tint: f.tint, bot: true });
   }
 
-  // ---------- What clients see ----------
+  // ---------- What each client gets ----------
 
-  view(): Pick<Snapshot, "tick" | "fighters" | "cells" | "shots"> {
-    return { tick: this.tickNo, fighters: this.fighters.filter((f) => f.life !== "dead").map((f) => this.snap(f)), cells: this.immune.view(), shots: this.shots.view() };
+  /** `me` is the client's own fighter, `eyes` the one it looks through: itself, or whoever it watches. */
+  view(me: Fighter | null, eyes: Fighter): Snapshot {
+    const near = (p: V3) => gap(p, eyes.body) < VIEW;
+    const alive = this.fighters.filter((f) => f.inPlay);
+    const team = me?.team ?? eyes.team;
+    return {
+      tick: this.tickNo,
+      teams: new Set(alive.map((f) => f.team)).size,
+      alive: alive.length,
+      eye: eyes.id,
+      self: me && me.life !== "dead" ? this.self(me) : null,
+      fighters: this.fighters.filter((f) => f.life !== "dead" && near(f.body)).map((f) => this.snap(f)),
+      mates: this.fighters.filter((f) => f.team === team && f !== me && f.life !== "dead").map((f) => ({ id: f.id, life: f.life, x: f.body.x, y: f.body.y, z: f.body.z, health: (100 * f.health) / f.maxHealth })),
+      immune: this.immune.snaps().filter(near),
+      shots: this.shots.snaps().filter(near).slice(0, 200),
+      sick: [...this.sick].filter(([cell]) => near({ x: this.world.data.cells[cell].p[0], y: this.world.data.cells[cell].p[1], z: this.world.data.cells[cell].p[2] })).slice(0, 60).map(([cell, s]) => ({ cell, by: s.by.id, progress: s.progress })),
+    };
   }
   private snap(f: Fighter): FighterSnap {
-    const { x, y, z, grounded, climbing, dashT } = f.body;
-    const held = heldWeapon(f.inv);
-    const now = this.tickNo;
-    const flags =
-      (grounded ? FLAG.grounded : 0) | (climbing ? FLAG.climbing : 0) | (f.feeding ? FLAG.feeding : 0) | (f.healT > 0 ? FLAG.healing : 0) |
-      (f.rootedUntil > now ? FLAG.rooted : 0) | (f.slowedUntil > now ? FLAG.slowed : 0) | (f.chargeRun >= SHOCK.chargeDistance ? FLAG.charged : 0) |
-      (f.reviving ? FLAG.reviving : 0) | (dashT > 0 ? FLAG.dashing : 0) | (grounded && this.arena.isFluid(x, z) ? FLAG.fluid : 0) |
-      (f.traitT > 0 ? FLAG.trait : 0) | (f.taggedUntil > now ? FLAG.tagged : 0) | (f.infecting !== null ? FLAG.infecting : 0);
+    const b = f.body;
+    const t = this.tickNo;
     return {
-      id: f.id, life: f.life, x, y, z, yaw: f.yaw, pitch: f.pitch, health: f.life === "spore" ? f.sporeHealth : f.health, membrane: f.membrane,
-      weapon: held.id, tier: held.tier, flags, attacks: f.attacks,
+      id: f.id, life: f.life, x: b.x, y: b.y, z: b.z, where: b.where, yaw: f.yaw, pitch: f.pitch, health: f.life === "spore" ? f.sporeHealth : f.health, maxHealth: f.life === "spore" ? SPORE_HEALTH : f.maxHealth,
+      membrane: f.membrane, level: f.level, weapon: f.weapon?.id ?? null, attacks: f.attacks, aim: f.rayOn && f.firing ? f.rayOn.id : 255,
+      flags: (b.dashT > 0 ? FLAG.dashing : 0) | (b.crossT > 0 ? FLAG.crossing : 0) | (t < f.rootedUntil ? FLAG.rooted : 0) | (t < f.slowedUntil ? FLAG.slowed : 0) | (f.traitT > 0 || f.lunge?.cause === "trait" ? FLAG.trait : 0)
+        | (t < f.safeUntil ? FLAG.safe : 0) | (f.reviving ? FLAG.reviving : 0) | (f.where >= 0 && this.sick.has(f.where) ? FLAG.infecting : 0) | (f.firing ? FLAG.firing : 0),
     };
   }
   self(f: Fighter): SelfSnap {
     const lim = this.limits(f);
-    const progress = f.healT > 0 ? f.healT / SUGAR_SECONDS : f.infectT > 0 ? f.infectT / INFECT_SECONDS : f.reviveT / REVIVE_SECONDS;
-    return { ack: f.ack, body: f.body, speed: lim.speed, rooted: lim.rooted, progress, charge: f.chargeRun / SHOCK.chargeDistance, alert: f.alert, traitIn: f.traitCd };
+    return {
+      ack: f.ack, body: f.body, speed: lim.speed, rooted: lim.rooted, weapon: f.weapon, alert: f.alert, traitIn: f.traitCd,
+      progress: f.where >= 0 ? (this.sick.get(f.where)?.progress ?? 0) : f.reviveT / REVIVE_SECONDS, way: f.life === "alive" ? f.way : null,
+    };
   }
 }
 
-export const aimDir = (yaw: number, pitch: number) => ({
-  x: forwardX(yaw) * Math.cos(pitch),
-  y: Math.sin(pitch),
-  z: forwardZ(yaw) * Math.cos(pitch),
-});

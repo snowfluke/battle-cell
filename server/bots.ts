@@ -1,446 +1,390 @@
+import { canSee } from "../shared/aim.ts";
 import { BTN, type Input } from "../shared/body.ts";
-import { heldWeapon, isWeapon, WEAPONS, type Loot, type WeaponDef } from "../shared/items.ts";
-import { angleDelta, clamp, forwardX, forwardZ, hypot, pick, yawTo, type Rng } from "../shared/math.ts";
-import { feverAt } from "../shared/protocol.ts";
-import { CELLS, DT, MAX_MEMBRANE, TICK_HZ, TRAIT } from "../shared/rules.ts";
+import { feverDps, organStatus } from "../shared/fever.ts";
+import { WEAPONS, isWeapon, takes, type Item } from "../shared/items.ts";
+import { angleDelta, clamp, gap, len3, pitchOf, yawOf, type Rng, type V3 } from "../shared/math.ts";
+import { DT, MAX_MEMBRANE, TICK_HZ, TRAIT } from "../shared/rules.ts";
+import { ORGANS, TISSUE, TUBE, type Where } from "../shared/world.ts";
 import type { Fighter } from "./fighter.ts";
-import type { Cell } from "./immune.ts";
 import type { Match } from "./match.ts";
-import type { Point } from "./nav.ts";
+import { swimKeys } from "./nav.ts";
 
-const NAMES = [
-  "Sneezy Rider", "Typhoid Barry", "Flu Fighter", "Mumps Daisy", "Bad Cough Bob", "Achoo Norris", "Cough Medley", "Itchy Scratchy", "Sir Sniffles",
-  "Phlegm Fatale", "Runny Dave", "Gastro Gary", "Rash Decision", "Chill Phil", "Fever Pitch", "Swab the Deck", "Snot Rocket", "Germ Warfare",
-  "Septic Hank", "Lurgy Lou", "Plague Ground", "Mucus Finch", "Pox Populi", "Wheezy F", "Bile High Club", "Croup Dogg", "Hacking Cough",
-  "Vomit Comet", "Ty Fuss", "Al Lergy", "Sal Monella", "Nora Virus", "Colin Fection", "Barb Iturate", "Ma Laria", "Polly O", "Anna Phylaxis", "Dee Zeese",
+export const BOT_NAMES = [
+  "Sneezy Rider", "Typhoid Barry", "Flu Fighter", "Mumps Daisy", "Bad Cough Bob", "Achoo Norris", "Cough Medley", "Sir Sniffles", "Germy Clarkson", "Colin Fever",
+  "Petri Dishy", "Sick Jagger", "Ill Smith", "Pox Populi", "Rash Decision", "Miss Phlegm", "Snot Reynolds", "Vomit Kermit", "Fever Pitch", "Spore Losers",
+  "Mould Trafford", "Viral Lynn", "Patient Hero", "Lurgy Bergman", "Infecto Patronum", "Hacking Cough", "Wheezy Jet", "Shingle Bells",
 ];
-export function botName(rng: Rng, taken: Set<string>): string {
-  const free = NAMES.filter((n) => !taken.has(n));
-  const name = pick(rng, free.length > 0 ? free : NAMES);
-  taken.add(name);
-  return name;
-}
 
-const THINK_EVERY = 6;
-type Plan = "roam" | "loot" | "infect" | "fight" | "cool" | "dodge" | "revive" | "feed" | "heal";
+type Plan =
+  | { do: "roam"; goal: number }
+  | { do: "travel"; organ: number; goal: number }
+  | { do: "infect"; cell: number; goal: number }
+  | { do: "take"; item: Item; goal: number }
+  | { do: "wake"; mate: Fighter; goal: number }
+  | { do: "hide"; goal: number };
 
-/** Drives one fighter by producing the same inputs a player would. */
+/** Middle of the loop of great vessels. */
+const LOOP_Z = 600;
+/** How near each germ likes to fight. */
+const DISTANCE = { shots: 17, cloud: 8, lash: 8, lunge: 9, beam: 14 } as const;
+
+/** Plays one germ through the same inputs a person has. */
 export class BotMind {
-  /** 0.25 clumsy to 0.95 sharp. */
-  private readonly skill: number;
-  private readonly jumpAt: number;
-  private plan: Plan = "roam";
-  private goal: Point | null = null;
-  private path: Point[] = [];
-  private pathGoal: Point | null = null;
-  private repathAt = 0;
-  private target: Fighter | null = null;
-  /** An immune cell that is close enough to be the more urgent problem. */
-  private cell: Cell | null = null;
-  private sawTargetAt = 0;
-  private lootGoal: Loot | null = null;
-  private strafe = 1;
-  private aimNoise = 0;
+  private plan: Plan | null = null;
+  private path: number[] = [];
+  private planT = 0;
+  private foe: Fighter | null = null;
+  private seenT = 0;
+  /** Seconds before it reacts to a new enemy. */
+  private react = 0;
   private yaw = 0;
-  private noticedNeedle = 0;
-  private dodges = true;
+  private pitch = 0;
+  private strafeT = 0;
+  private sx = 0;
+  private sy = 0;
+  private burst = 0;
+  private rest = 0;
   private stuckT = 0;
-  private lastX = 0;
-  private lastZ = 0;
-  private readonly offset: number;
+  private last: V3 = { x: 0, y: 0, z: 0 };
+  private dodgeT = 0;
+  private dodge: V3 = { x: 0, y: 0, z: 0 };
+  private readonly skill: number;
+  /** When it leaves the needle, as a share of the way down. Above 1 it stays in and goes into the blood. */
+  private readonly leaveAt: number;
+  private readonly wander: number;
 
   constructor(private readonly rng: Rng) {
-    this.skill = 0.25 + rng() * 0.7;
-    this.jumpAt = 0.12 + rng() * 0.7;
-    this.offset = Math.floor(rng() * THINK_EVERY);
+    this.skill = 0.25 + rng() * 0.75;
+    this.leaveAt = 0.3 + rng() * 1.5;
+    this.wander = rng();
+    this.yaw = rng() * 6.28;
   }
 
   wasHit(match: Match, by: Fighter): void {
-    if (by.life !== "alive" || (this.target && this.rng() < 0.6)) return;
-    this.target = by;
-    this.sawTargetAt = match.tickNo;
+    if (this.foe || match.quiet) return;
+    this.foe = by;
+    this.seenT = 0;
+    this.react = 0.25 + (1 - this.skill) * 0.5;
   }
 
-  think(match: Match, me: Fighter): Input {
-    const input: Input = { seq: 0, mx: 0, mz: 0, yaw: this.yaw, pitch: 0, buttons: 0, slot: me.inv.active, seenTick: match.tickNo, alt: false };
-    if (me.life === "riding") {
-      if (match.tickNo > match.rideTicks * this.jumpAt) input.buttons |= BTN.jump;
-      return input;
+  think(match: Match, f: Fighter): Input {
+    if (f.life === "riding") {
+      this.yaw += DT * 0.4;
+      return this.input(match, 0, 0, 0, match.depth > this.leaveAt ? BTN.leave : 0);
     }
-    if (me.life === "falling") {
-      this.goal ??= match.nav.randomIn(this.rng, me.body.x, me.body.z, 70);
-      if (this.goal) this.walkStraight(input, me, this.goal);
-      return input;
+    this.planT -= DT;
+    this.watch(match, f);
+    if ((this.planT <= 0 || !this.plan || this.done(match, f)) && match.searches > 0) {
+      match.searches--;
+      this.choose(match, f);
     }
-    if ((match.tickNo + this.offset) % THINK_EVERY === 0) this.decide(match, me);
-    input.slot = this.chooseSlot(me);
-    switch (this.plan) {
-      case "fight":
-        this.fight(match, me, input);
-        break;
-      case "revive":
-        if (match.sporeNear(me)) input.buttons |= BTN.use;
-        else this.follow(match, me, input);
-        break;
-      case "infect":
-        if (match.cellNear(me) !== null) input.buttons |= BTN.use;
-        else this.follow(match, me, input);
-        break;
-      case "feed":
-        input.buttons |= BTN.use;
-        break;
-      case "heal":
-        input.buttons |= BTN.heal;
-        this.follow(match, me, input);
-        break;
-      case "loot":
-        this.follow(match, me, input);
-        if (this.lootGoal && hypot(this.lootGoal.x - me.body.x, this.lootGoal.z - me.body.z) < 2 && this.rng() < 0.2) input.buttons |= BTN.use;
-        break;
-      default:
-        this.follow(match, me, input);
+    this.unstick(f);
+
+    let buttons = 0;
+    if (this.foe && this.react <= 0) {
+      const p = this.foe.body;
+      const seen = this.foe.where === f.where && this.seenT < 0.3;
+      if (seen && !this.fleeing(match, f) && !this.leaving(match, f)) return this.fightFoe(match, f, this.foe);
+      if (seen && f.body.dashCd === 0 && gap(p, f.body) < 14) buttons |= BTN.dash;
     }
-    this.useTrait(match, me, input);
-    return input;
+    if (this.useTraitNow(match, f)) buttons |= BTN.trait;
+    const goal = this.steer(match, f);
+    if (!goal) return this.input(match, 0, 0, 0, buttons);
+    const dx = goal.x - f.body.x;
+    const dy = goal.y - f.body.y;
+    const dz = goal.z - f.body.z;
+    const d = len3(dx, dy, dz) || 1;
+    if (d > 0.6) this.turn(yawOf(dx, dz), pitchOf(dx, dy, dz), 9);
+    if (this.plan?.do === "travel" && d > 25 && f.where === TISSUE && f.body.dashCd === 0 && this.rng() < 0.02) buttons |= BTN.dash;
+    return this.input(match, dx / d, dy / d, dz / d, buttons);
+  }
+
+  private input(match: Match, dx: number, dy: number, dz: number, buttons: number): Input {
+    if (this.dodgeT > 0) {
+      dx = this.dodge.x;
+      dy = this.dodge.y;
+      dz = this.dodge.z;
+    }
+    const k = swimKeys(dx, dy, dz, this.yaw, this.pitch);
+    return { seq: 0, mx: k.mx, mz: k.mz, yaw: this.yaw, pitch: this.pitch, buttons: buttons | (k.up > 0.3 ? BTN.up : k.up < -0.3 ? BTN.down : 0), seenTick: match.tickNo };
+  }
+  private turn(yaw: number, pitch: number, rate: number): void {
+    const k = Math.min(1, rate * DT);
+    this.yaw += angleDelta(this.yaw, yaw) * k;
+    this.pitch = clamp(this.pitch + (pitch - this.pitch) * k, -1.3, 1.3);
+  }
+
+  // ---------- Seeing ----------
+
+  private watch(match: Match, f: Fighter): void {
+    this.react = Math.max(0, this.react - DT);
+    if (this.foe) {
+      const o = this.foe;
+      this.seenT += DT;
+      if (o.life !== "alive" || o.cloaked || this.seenT > 3 || gap(o.body, f.body) > 62) this.foe = null;
+      else if ((match.tickNo + f.id) % 4 === 0 && o.where === f.where && canSee(f.body, { x: o.body.x, y: o.body.y, z: o.body.z, where: o.where, r: 1 }, match.space)) this.seenT = 0;
+    }
+    if ((match.tickNo + f.id) % 9 !== 0 || match.quiet) return;
+    let best: Fighter | null = null;
+    let bestD = 24 + this.skill * 22;
+    for (const o of match.fighters) {
+      if (o.team === f.team || o.where !== f.where || !match.canBeHit(o) || o.life !== "alive" || o.cloaked) continue;
+      // People are not picked out of a crowd: bots prefer each other a little.
+      const d = gap(o.body, f.body) * (o.mind ? 1 : 1.25);
+      if (d < bestD && canSee(f.body, { x: o.body.x, y: o.body.y, z: o.body.z, where: o.where, r: 1 }, match.space)) {
+        best = o;
+        bestD = d;
+      }
+    }
+    if (!best || best === this.foe) return;
+    if (!this.foe) this.react = 0.35 + (1 - this.skill) * 0.7;
+    this.foe = best;
+    this.seenT = 0;
+  }
+  private fleeing(match: Match, f: Fighter): boolean {
+    if (this.plan?.do === "hide") return true;
+    return f.health + f.membrane < f.maxHealth * (0.36 - this.skill * 0.14) || feverDps(match.fever, match.world, f.body, match.tickNo) > 0;
+  }
+
+  /** On the way out of a closing organ, or in the great vessels: whoever stops to fight there misses the exit. */
+  private leaving(match: Match, f: Fighter): boolean {
+    if (this.plan?.do !== "travel") return false;
+    const here = match.organOf(f.body);
+    return here < 0 || (here !== match.fever.order[4] && match.fever.at[match.fever.order.indexOf(here)] - match.tickNo < 30 * TICK_HZ);
+  }
+
+  private fightFoe(match: Match, f: Fighter, o: Fighter): Input {
+    const p = o.body;
+    const b = f.body;
+    const dx = p.x - b.x;
+    const dy = p.y - b.y;
+    const dz = p.z - b.z;
+    const d = len3(dx, dy, dz) || 1;
+    // Aim lags behind a moving target and wanders, more so for the clumsy ones.
+    const sway = (1 - this.skill) * 0.16;
+    this.turn(yawOf(dx, dz) + Math.sin(match.tickNo * 0.07 + this.wander * 40) * sway, pitchOf(dx, dy, dz) + Math.cos(match.tickNo * 0.09 + this.wander * 30) * sway * 0.6, 5 + this.skill * 6);
+    this.strafeT -= DT;
+    if (this.strafeT <= 0) {
+      this.strafeT = 0.6 + this.rng() * 1.1;
+      this.sx = this.rng() * 2 - 1;
+      this.sy = (this.rng() * 2 - 1) * 0.7;
+    }
+    const like = f.weapon ? WEAPONS[f.weapon.id].range * 0.5 : DISTANCE[f.def.attack.kind];
+    const push = clamp((d - like) / 5, -1, 1);
+    const side = { x: -dz / d, z: dx / d };
+    const mx = (dx / d) * push + side.x * this.sx * 0.8;
+    const my = (dy / d) * push + this.sy * 0.7;
+    const mz = (dz / d) * push + side.z * this.sx * 0.8;
+    const range = f.weapon ? WEAPONS[f.weapon.id].range : f.def.attack.range;
+    this.burst -= DT;
+    if (this.burst < -this.rest) {
+      this.burst = 0.9 + this.rng() * 1.6;
+      this.rest = (1 - this.skill) * 0.9 + 0.15;
+    }
+    const aimed = Math.abs(angleDelta(this.yaw, yawOf(dx, dz))) < 0.5;
+    let buttons = d < range && aimed && this.burst > 0 ? BTN.attack : 0;
+    if (this.useTraitNow(match, f)) buttons |= BTN.trait;
+    if (b.dashCd === 0 && (d > range * 0.9 || f.calmT < 0.2) && this.rng() < 0.015 + this.skill * 0.03) buttons |= BTN.dash;
+    return this.input(match, mx, my, mz, buttons);
+  }
+
+  private useTraitNow(match: Match, f: Fighter): boolean {
+    if (f.traitCd > 0 || this.rng() > 0.02 + this.skill * 0.06) return false;
+    const o = this.foe;
+    const d = o && o.where === f.where && this.seenT < 0.4 ? gap(o.body, f.body) : 1e9;
+    switch (f.germ) {
+      case "virus": return d < TRAIT.inject.reach * 0.8;
+      case "bacterium": return d < 30;
+      case "fungus": return d < TRAIT.sprout.radius * 0.85;
+      case "amoeba": return d < 25 && f.calmT < 0.5;
+      case "parasite": return f.health < f.maxHealth * 0.55 && f.calmT < 1.5;
+      case "prion": return match.immune.cells.some((c) => c.team !== f.team && c.kind !== "twin" && c.mood !== "calm" && gap(c, f.body) < TRAIT.convert.reach);
+    }
   }
 
   // ---------- Deciding ----------
 
-  private decide(match: Match, me: Fighter): void {
-    const { x, z } = me.body;
-    const { fever, tickNo, nav } = match;
-    if (this.target && (this.target.life !== "alive" || hypot(this.target.body.x - x, this.target.body.z - z) > 42)) this.target = null;
-
-    const { needle } = fever;
-    if (needle && fever.needleNear(x, z, 1)) {
-      if (this.noticedNeedle !== needle.hitTick) {
-        this.noticedNeedle = needle.hitTick;
-        this.dodges = this.rng() < 0.3 + this.skill * 0.5;
-      }
-      if (this.dodges) {
-        const d = hypot(x - needle.x, z - needle.z) || 1;
-        const out = { x: needle.x + ((x - needle.x) / d) * 16, z: needle.z + ((z - needle.z) / d) * 16 };
-        this.setPlan("dodge", nav.walkable(out.x, out.z) ? out : nav.randomIn(this.rng, out.x, out.z, 12));
-        return;
-      }
-    }
-    this.cell = this.nearCell(match, me);
-
-    const now = feverAt(fever.state, tickNo);
-    const next = { x: fever.state.x1, z: fever.state.z1, r: fever.state.r1 };
-    const outNow = hypot(x - now.x, z - now.z) > now.r - 3;
-    const outSoon = hypot(x - next.x, z - next.z) > next.r && fever.state.startTick - tickNo < (6 + this.skill * 12) * TICK_HZ;
-    if (outNow || (outSoon && !this.target)) {
-      if (this.plan !== "cool" || !this.goal || hypot(this.goal.x - next.x, this.goal.z - next.z) > next.r + 1) {
-        this.setPlan("cool", nav.randomIn(this.rng, next.x, next.z, Math.max(2, next.r * 0.7)));
-      }
-      return;
-    }
-
-    const spore = match.fighters.find((f) => f.life === "spore" && f.team === me.team && hypot(f.body.x - x, f.body.z - z) < 60);
-    const threat = this.findTarget(match, me);
-    if (spore && (!threat || hypot(threat.body.x - x, threat.body.z - z) > 14)) {
-      this.setPlan("revive", spore.body);
-      return;
-    }
-    const near = threat ? hypot(threat.body.x - x, threat.body.z - z) : Infinity;
-    if (me.health < 45 && me.inv.sugar > 0 && near > 9) {
-      this.setPlan("heal", threat ? this.awayFrom(match, me, threat.body) : { x, z });
-      return;
-    }
-    // Attacking would give a cloaked parasite away. The point is to be somewhere else when it wears off.
-    if (me.cloaked && (threat || this.cell)) {
-      this.setPlan("roam", this.awayFrom(match, me, threat ? threat.body : (this.cell as Cell)));
-      return;
-    }
-    if (threat && me.health < 32 && near > 5) {
-      this.setPlan("roam", this.awayFrom(match, me, threat.body));
-      return;
-    }
-    // A macrophage is slow. Walking away beats trading blows with it, unless the bot can throw things.
-    const armed = WEAPONS[heldWeapon(me.inv).id].kind !== "melee";
-    if (this.cell?.kind === "macrophage" && !threat && (me.health < 65 || !armed)) {
-      this.setPlan("roam", this.awayFrom(match, me, this.cell));
-      return;
-    }
-    if (threat || this.cell) {
-      this.setPlan("fight", threat ? threat.body : this.cell);
-      return;
-    }
-    if (me.health < 60 && !this.cell && near > 26 && match.canFeed(me)) {
-      this.setPlan("feed", null);
-      return;
-    }
-    const body = this.findCell(match, me);
-    if (body) {
-      this.setPlan("infect", body);
-      return;
-    }
-    const item = this.findLoot(match, me);
-    if (item) {
-      this.lootGoal = item;
-      this.setPlan("loot", item);
-      return;
-    }
-    const leader = this.leader(match, me);
-    if (leader && hypot(leader.body.x - x, leader.body.z - z) > 11) {
-      this.setPlan("roam", { x: leader.body.x + (this.rng() - 0.5) * 8, z: leader.body.z + (this.rng() - 0.5) * 8 });
-      return;
-    }
-    if (this.plan !== "roam" || !this.goal || hypot(this.goal.x - x, this.goal.z - z) < 4) {
-      this.setPlan("roam", nav.randomIn(this.rng, next.x, next.z, Math.max(5, next.r * 0.9)));
+  private done(match: Match, f: Fighter): boolean {
+    const p = this.plan;
+    if (!p) return true;
+    switch (p.do) {
+      case "infect": return match.space.burst[p.cell] === 1;
+      case "take": return !match.items.has(p.item.id);
+      case "wake": return p.mate.life !== "spore";
+      case "travel": return match.organOf(f.body) === p.organ && f.where !== TUBE;
+      default: return this.path.length === 0;
     }
   }
 
-  private setPlan(plan: Plan, goal: Point | null): void {
-    this.plan = plan;
-    this.goal = goal;
-  }
+  private choose(match: Match, f: Fighter): void {
+    this.planT = 5 + this.rng() * 4;
+    const { nav, fever, tickNo } = match;
+    const here = match.organOf(f.body);
+    const status = here >= 0 ? organStatus(fever, here, tickNo) : null;
+    const last = fever.order[fever.order.length - 1];
+    const mate = match.fighters.find((o) => o.team === f.team && o.life === "spore" && match.organOf(o.body) === here);
+    if (mate && this.go(match, f, { do: "wake", mate, goal: nav.nearest(mate.body, mate.where) })) return;
 
-  /** People lead; a bot follows a human teammate first, else the lowest id. */
-  private leader(match: Match, me: Fighter): Fighter | null {
-    const mates = match.fighters.filter((f) => f.team === me.team && f.life === "alive");
-    const lead = mates.find((f) => !f.mind) ?? mates[0];
-    return lead && lead !== me ? lead : null;
-  }
-
-  /**
-   * How far away a bot will pick a fight. Short after landing, so people get time to loot, and
-   * longer as the circle closes, so the end is not a hiding contest.
-   */
-  private temper(match: Match): number {
-    const seconds = (match.tickNo - match.rideTicks) / TICK_HZ;
-    return 3.5 + clamp((seconds - 50) / 170, 0, 1) * 28 + this.skill * 3;
-  }
-
-  private nearCell(match: Match, me: Fighter): Cell | null {
-    let best: Cell | null = null;
-    let bestD = 9;
-    for (const c of match.immune.cells) {
-      if (c.team === me.team || (c.target !== me && c.kind !== "twin")) continue;
-      const d = hypot(c.x - me.body.x, c.z - me.body.z) - CELLS[c.kind].r;
-      if (d < bestD) {
-        bestD = d;
-        best = c;
+    const burning = feverDps(fever, match.world, f.body, tickNo) > 0;
+    const left = here >= 0 && here !== last ? (fever.at[fever.order.indexOf(here)] - tickNo) / TICK_HZ : Infinity;
+    if (here < 0 || status === "closed" || (status === "closing" && left < 22 + this.wander * 9 + match.world.data.organs[here].wall * 6) || (this.plan === null && f.where === TUBE && this.leaveAt > 1)) {
+      // Somewhere that stays open for a while; often the last one, sometimes wherever.
+      const open = ORGANS.map((_, i) => i).filter((i) => i !== here && (i === last || (fever.at[fever.order.indexOf(i)] - tickNo) / TICK_HZ > 58));
+      // Once only one will be left there is no point in going anywhere else.
+      const late = tickNo > fever.at[2] - 34 * TICK_HZ;
+      const organ = late || open.length === 0 ? last : open[Math.floor(this.rng() * open.length)];
+      const goal = nav.random(nav.tissue[organ], this.rng);
+      this.planT = 30;
+      if (this.go(match, f, { do: "travel", organ, goal: nav.nearest(goal, TISSUE) })) return;
+    }
+    if (here === last && tickNo > fever.at[4] - 8 * TICK_HZ) {
+      const c = match.circle;
+      if (burning || gap(c, f.body) > c.r * 0.75) {
+        const spots = nav.tissue[last].filter((id) => gap(nav.spots[id], c) < Math.max(10, c.r * 0.6));
+        if (spots.length > 0 && this.go(match, f, { do: "roam", goal: spots[Math.floor(this.rng() * spots.length)] })) return;
       }
     }
-    return best;
-  }
-  /** A healthy cell worth the walk: closer when the bot still has an empty hand. */
-  private findCell(match: Match, me: Fighter): Point | null {
-    let best: Point | null = null;
-    let bestD = me.inv.slots.includes(null) ? 34 : 13;
-    match.arena.hostCells.forEach((c, i) => {
-      const d = hypot(c.x - me.body.x, c.z - me.body.z);
-      if (d < bestD && !match.infected.has(i)) {
-        bestD = d;
-        best = c;
+
+    const weak = f.health < f.maxHealth * 0.5;
+    const threat = this.foe !== null && this.seenT < 1.5;
+    const near = (p: V3) => gap(p, f.body);
+    if (!threat || weak) {
+      let item: Item | null = null;
+      let worth = 0;
+      for (const i of match.items.values()) {
+        const d = near(i);
+        if (d > 45 || i.where !== TISSUE || !takes(f, i)) continue;
+        const w = (isWeapon(i.kind) ? (f.weapon ? 0.3 : 1.6) : i.kind === "sugar" ? (weak ? 2.4 : 0) : f.membrane < MAX_MEMBRANE - 15 ? 1.2 : 0) / (8 + d);
+        if (w > worth) {
+          worth = w;
+          item = i;
+        }
       }
+      if (item && this.rng() < 0.75 && this.go(match, f, { do: "take", item, goal: nav.nearest(item, TISSUE) })) return;
+    }
+    // A cell is food, a shelter and a level.
+    if (f.level < 5 || weak || threat) {
+      let cell = -1;
+      let best = threat ? 26 : 52;
+      for (const [c, id] of nav.cellSpot) {
+        const s = nav.spots[id];
+        const d = near(s) * (0.8 + this.rng() * 0.4);
+        if (d >= best || match.space.burst[c] || s.organ !== here || (match.sick.has(c) && match.sick.get(c)?.by.team !== f.team)) continue;
+        best = d;
+        cell = c;
+      }
+      if (cell >= 0 && (weak || this.rng() < 0.8) && this.go(match, f, { do: "infect", cell, goal: nav.cellSpot.get(cell) as number })) return;
+    }
+    const roam = nav.random(nav.tissue[here < 0 ? last : here], this.rng);
+    if (!this.go(match, f, { do: "roam", goal: nav.nearest(roam, TISSUE) })) {
+      this.plan = null;
+      this.planT = 0.5;
+    }
+  }
+
+  private go(match: Match, f: Fighter, plan: Plan): boolean {
+    const { nav } = match;
+    if (!nav.spots[plan.goal]) return false;
+    const path = nav.travel(nav.nearest(f.body, f.where), plan.goal, (id) => {
+      const s = nav.spots[id];
+      // A burst cell is a hole: the way through it is free.
+      if (s.where >= 0) return match.space.burst[s.where] || id === plan.goal ? 0 : 1.2;
+      // Blood is quick but hard to leave at the right spot, so it is for journeys, not for the way next door.
+      if (s.where === TUBE && plan.do !== "travel") return 1.2;
+      return 0;
     });
-    return best;
+    if (!path) return false;
+    this.plan = plan;
+    this.path = path;
+    return true;
   }
 
-  private useTrait(match: Match, me: Fighter, input: Input): void {
-    if (me.traitCd > 0 || me.traitT > 0 || this.rng() > 0.03 + this.skill * 0.05) return;
-    const d = this.target ? hypot(this.target.body.x - me.body.x, this.target.body.z - me.body.z) : Infinity;
-    const cell = this.cell !== null;
-    const hurt = me.health < me.traits.health * 0.5;
-    const now = {
-      virus: d > 3 && d < 8,
-      bacterium: d < 14 || cell,
-      fungus: d < TRAIT.sprout.radius - 1,
-      amoeba: hurt && (d < 12 || cell),
-      parasite: hurt && (d < 16 || cell),
-      prion: d < 20 || cell,
-    }[me.germ];
-    if (now) input.buttons |= BTN.trait;
-  }
+  // ---------- Moving ----------
 
-  private findTarget(match: Match, me: Fighter): Fighter | null {
-    const { x, y, z } = me.body;
-    let best: Fighter | null = null;
-    let bestScore = this.temper(match);
-    for (const f of match.fighters) {
-      if (f.team === me.team || f.life !== "alive" || f.cloaked) continue;
-      const d = hypot(f.body.x - x, f.body.z - z);
-      const score = d + Math.abs(f.body.y - y) * 2 + f.health * 0.05 - (f === this.target ? 9 : 0);
-      if (score >= bestScore || !match.arena.lineClear(x, y + 1.2, z, f.body.x, f.body.y + 1.2, f.body.z)) continue;
-      bestScore = score;
-      best = f;
+  /** The point to swim to right now. */
+  private steer(match: Match, f: Fighter): V3 | null {
+    const { nav, space, world } = match;
+    const b = f.body;
+    if (this.plan?.do === "infect" && f.where === this.plan.cell) {
+      // Inside: drift about until it bursts.
+      const s = nav.spots[this.plan.goal];
+      return gap(s, b) > 2.5 ? s : null;
     }
-    if (best && best !== this.target) this.sawTargetAt = match.tickNo;
-    this.target = best;
-    return best;
-  }
-
-  private findLoot(match: Match, me: Fighter): Loot | null {
-    const { x, y, z } = me.body;
-    const { inv } = me;
-    const empty = inv.slots.filter((s) => s === null).length;
-    let best: Loot | null = null;
-    let bestD = 46;
-    for (const item of match.loot.values()) {
-      let want: number;
-      if (isWeapon(item.kind)) {
-        const worst = Math.min(...inv.slots.map((s) => s?.tier ?? -1));
-        want = empty > 0 ? 1.7 : item.tier > worst && !inv.slots.some((s) => s?.id === item.kind) ? 0.7 : 0;
-      } else if (item.kind === "sugar") want = inv.sugar < 3 ? 1 : 0;
-      else if (item.kind === "membrane") want = me.membrane < MAX_MEMBRANE ? 1 : 0;
-      else want = inv[item.kind] < 2 ? 0.7 : 0;
-      if (want === 0 || Math.abs(item.y - match.arena.groundAt(item.x, item.z)) > 1.2 || !match.nav.walkable(item.x, item.z)) continue;
-      const d = (hypot(item.x - x, item.z - z) + Math.abs(item.y - y)) / want;
-      if (d < bestD) {
-        bestD = d;
-        best = item;
+    if (this.plan?.do === "take" && f.where === this.plan.item.where && gap(this.plan.item, b) < 16) return this.plan.item;
+    if (this.plan?.do === "wake" && f.where === this.plan.mate.where && gap(this.plan.mate.body, b) < 12) return gap(this.plan.mate.body, b) > 2.5 ? this.plan.mate.body : null;
+    if (f.where === TUBE) {
+      world.tube(b.x, b.y, b.z);
+      if (world.nearTube >= 0 && world.data.tubes[world.nearTube].kind === "trunk") {
+        if (this.plan?.do === "travel" && space.shut[this.plan.organ]) {
+          // It closed while we were on the way.
+          this.planT = 0;
+          return null;
+        }
+        // At this speed only what lies ahead counts: look for the branch to take, else ride.
+        const flow = space.flow(b, { x: 0, y: 0, z: 0 });
+        const target = this.plan ? nav.spots[this.plan.goal].organ : -1;
+        for (let i = 0; i < this.path.length; i++) {
+          const s = nav.spots[this.path[i]];
+          const ahead = (s.x - b.x) * flow.x + (s.y - b.y) * flow.y + (s.z - b.z) * flow.z;
+          // The route still holds the way out of the last organ. That is behind us.
+          if (s.organ !== target) continue;
+          // Two and a half seconds ahead: time enough to cross the stream.
+          if (gap(s, b) > 380) break;
+          if (ahead < -20 * len3(flow.x, flow.y, flow.z)) continue;
+          this.path.splice(0, i);
+          return s;
+        }
+        // Openings pull in whatever passes close by, and they are all on the inside of the loop. So ride on the outside.
+        const side = len3(b.x, 0, b.z - LOOP_Z) || 1;
+        const c = nav.spots[nav.nearest(b, TUBE)];
+        return { x: c.x + flow.x * 0.4 + (b.x / side) * 18, y: c.y + flow.y * 0.4, z: c.z + flow.z * 0.4 + ((b.z - LOOP_Z) / side) * 18 };
       }
     }
-    return best;
+    const place = (w: Where): Where => (w >= 0 && space.burst[w] ? TISSUE : w);
+    for (;;) {
+      const next = this.path[0];
+      if (next === undefined) return null;
+      const s = nav.spots[next];
+      if (gap(s, b) > 70) {
+        // Swept off course: think again.
+        this.path = [];
+        this.planT = 0;
+        return null;
+      }
+      const reach = s.where === TUBE ? 6 : 3;
+      if (place(s.where) === f.where && gap(s, b) < reach) {
+        this.path.shift();
+        continue;
+      }
+      const after = this.path[1];
+      if (after !== undefined && (match.tickNo + f.id) % 5 === 0) {
+        const t = nav.spots[after];
+        if (place(t.where) === f.where && gap(t, b) < 34 && space.reach(f.where as Where, b, t, 0.85) >= 1) {
+          this.path.shift();
+          continue;
+        }
+      }
+      return s;
+    }
   }
 
-  private awayFrom(match: Match, me: Fighter, threat: Point): Point {
-    const dx = me.body.x - threat.x;
-    const dz = me.body.z - threat.z;
-    const l = hypot(dx, dz) || 1;
-    const p = { x: me.body.x + (dx / l) * 16, z: me.body.z + (dz / l) * 16 };
-    return match.nav.walkable(p.x, p.z) ? p : (match.nav.randomIn(this.rng, p.x, p.z, 14) ?? me.body);
-  }
-
-  private chooseSlot(me: Fighter): 0 | 1 | 2 {
-    const { slots } = me.inv;
-    if (!slots[0] && !slots[1]) return 2;
-    const d = this.target ? hypot(this.target.body.x - me.body.x, this.target.body.z - me.body.z) : 12;
-    const score = (i: 0 | 1) => {
-      const s = slots[i];
-      if (!s) return -1;
-      if (s.id === "antibody" && me.boomerangOut) return 0.1;
-      return s.tier * 0.3 + (WEAPONS[s.id].kind === "melee" ? (d < 6 ? 2 : 0.5) : d < 6 ? 1 : 2);
-    };
-    const [a, b] = [score(0), score(1)];
-    // Stay with the current weapon unless the other is clearly better, or bots flicker between slots.
-    if (me.inv.active === 0 && a >= b - 0.4 && a > 0) return 0;
-    if (me.inv.active === 1 && b >= a - 0.4 && b > 0) return 1;
-    return a >= b ? 0 : 1;
-  }
-
-  // ---------- Doing ----------
-
-  private fight(match: Match, me: Fighter, input: Input): void {
-    const { x, y, z } = me.body;
-    const t = this.quarry(me);
-    if (!t) return;
-    const dx = t.x - x;
-    const dz = t.z - z;
-    const d = hypot(dx, dz) || 1;
-    const def: WeaponDef = WEAPONS[heldWeapon(me.inv).id];
-    if (this.rng() < 0.04) this.strafe = -this.strafe;
-    if (this.rng() < 0.12) this.aimNoise = (this.rng() - 0.5) * (1.15 - this.skill) * 0.6;
-
-    const lead = def.kind === "melee" ? 0 : clamp(d / def.speed, 0, 1) * this.skill;
-    const aimX = dx + t.vx * lead;
-    const aimZ = dz + t.vz * lead;
-    this.turn(yawTo(aimX, aimZ) + this.aimNoise, 0.2 + this.skill * 0.25);
-    input.yaw = this.yaw;
-    const rise = t.y - y;
-    if (def.kind === "glob") input.pitch = clamp(this.lob(d, rise, def.speed, def.gravity) - 0.16, -1.2, 1);
-    else input.pitch = Math.atan2(rise - 0.1, d);
-
-    const melee = def.kind === "melee";
-    const want = melee ? def.range * 0.7 : def.kind === "swarm" ? 12 : def.kind === "boomerang" ? 13 : 15;
-    const reach = melee ? def.range : def.kind === "glob" ? 27 : def.kind === "disc" ? 34 : 24;
-    const ready = match.tickNo - this.sawTargetAt > (0.65 - this.skill * 0.45) * TICK_HZ;
-    const aimed = Math.abs(angleDelta(this.yaw, yawTo(aimX, aimZ) + this.aimNoise)) < 0.25;
-    if (ready && aimed && d < reach && Math.abs(rise) < (melee ? 2.2 : 12) && this.rng() < 0.035 + this.skill * 0.09) input.buttons |= BTN.attack;
-
-    const blocked = !match.arena.lineClear(x, y + 1, z, t.x, t.y + 1, t.z);
-    if (blocked || d > want + 7) {
-      const yaw = this.yaw;
-      this.goal = t;
-      this.follow(match, me, input);
-      if (!blocked) this.faceKeeping(input, yaw);
+  /** Notices when it does not get anywhere, and tries something else. */
+  private unstick(f: Fighter): void {
+    this.dodgeT = Math.max(0, this.dodgeT - DT);
+    const waiting = f.body.crossT > 0 || (this.plan?.do === "infect" && f.where === this.plan.cell) || this.plan?.do === "wake" || (this.foe !== null && this.seenT < 0.5);
+    if (waiting || gap(f.body, this.last) > 2.2) {
+      this.last = { x: f.body.x, y: f.body.y, z: f.body.z };
+      this.stuckT = 0;
       return;
     }
-    const forward = clamp((d - want) * 0.5, -0.8, 1);
-    input.mz = forward;
-    input.mx = this.strafe * (melee ? 0.45 : 0.8);
-    if (!this.safeStep(match, me, input)) this.strafe = -this.strafe;
-    if (this.rng() < 0.012 + (melee ? 0.008 : 0)) input.buttons |= BTN.jump;
-    if (melee && d > want + 2.5 && d < 10 && this.rng() < 0.05 * this.skill) input.buttons |= BTN.dash;
-    if (me.inv.clot > 0 && d > 6 && d < 18 && this.rng() < 0.012) {
-      input.alt = true;
-      input.buttons |= BTN.throw;
-    } else if (me.inv.histamine > 0 && d > 12 && d < 22 && this.rng() < 0.008) input.buttons |= BTN.throw;
-  }
-
-  /** Who to hit now: the germ in sight, unless an immune cell is already on top of the bot. */
-  private quarry(me: Fighter): { x: number; y: number; z: number; vx: number; vz: number } | null {
-    const { cell, target } = this;
-    const d = target ? hypot(target.body.x - me.body.x, target.body.z - me.body.z) : Infinity;
-    if (cell && cell.health > 0 && hypot(cell.x - me.body.x, cell.z - me.body.z) < d) return { x: cell.x, y: cell.y, z: cell.z, vx: 0, vz: 0 };
-    return target ? target.body : null;
-  }
-
-  /** Launch angle that drops a glob on a point `d` away and `rise` up. */
-  private lob(d: number, rise: number, speed: number, g: number): number {
-    const s2 = speed * speed;
-    const disc = s2 * s2 - g * (g * d * d + 2 * rise * s2);
-    return disc < 0 ? 0.75 : Math.atan((s2 - Math.sqrt(disc)) / (g * d));
-  }
-
-  private safeStep(match: Match, me: Fighter, input: Input): boolean {
-    const wx = forwardX(input.yaw) * input.mz - forwardZ(input.yaw) * input.mx;
-    const wz = forwardZ(input.yaw) * input.mz + forwardX(input.yaw) * input.mx;
-    if (match.nav.walkable(me.body.x + wx * 2.5, me.body.z + wz * 2.5)) return true;
-    input.mx = -input.mx;
-    return false;
-  }
-
-  /** Keeps the walking direction but looks along `yaw`. */
-  private faceKeeping(input: Input, yaw: number): void {
-    const wx = forwardX(input.yaw) * input.mz;
-    const wz = forwardZ(input.yaw) * input.mz;
-    input.yaw = this.yaw = yaw;
-    input.mz = wx * forwardX(yaw) + wz * forwardZ(yaw);
-    input.mx = -wx * forwardZ(yaw) + wz * forwardX(yaw);
-  }
-
-  private turn(to: number, rate: number): void {
-    this.yaw += angleDelta(this.yaw, to) * rate;
-  }
-
-  private walkStraight(input: Input, me: Fighter, to: Point): number {
-    const dx = to.x - me.body.x;
-    const dz = to.z - me.body.z;
-    this.turn(yawTo(dx, dz), 0.35);
-    input.yaw = this.yaw;
-    const d = hypot(dx, dz);
-    input.mz = d < 0.8 ? 0 : 1;
-    return d;
-  }
-
-  /** Walks the path to the goal, planning again when the goal moves or it gets stuck. */
-  private follow(match: Match, me: Fighter, input: Input): void {
-    const { goal } = this;
-    if (!goal) return;
-    const { x, z } = me.body;
-    if (hypot(goal.x - x, goal.z - z) < 1.2) return;
-    const moved = !this.pathGoal || hypot(this.pathGoal.x - goal.x, this.pathGoal.z - goal.z) > 5;
-    const stuck = this.stuckT > 0.7;
-    if (((this.path.length === 0 || moved) && match.tickNo >= this.repathAt) || stuck) {
-      this.path = match.nav.path(me.body, goal);
-      this.pathGoal = { x: goal.x, z: goal.z };
-      this.repathAt = match.tickNo + 20 + Math.floor(this.rng() * 20);
-      if (stuck) {
-        input.buttons |= BTN.jump;
-        this.stuckT = 0;
-      }
-    }
-    if (this.path.length > 0 && hypot(this.path[0].x - x, this.path[0].z - z) < 1.6) this.path.shift();
-    const hurry = this.plan === "dodge" || this.plan === "cool";
-    this.walkStraight(input, me, this.path[0] ?? goal);
-    if (hurry && this.rng() < 0.03 + this.skill * 0.05) input.buttons |= BTN.dash;
-    this.stuckT = hypot(x - this.lastX, z - this.lastZ) < 2 * DT ? this.stuckT + DT : Math.max(0, this.stuckT - DT);
-    this.lastX = x;
-    this.lastZ = z;
-    if (me.body.climbing && this.stuckT > 0.3) input.buttons |= BTN.jump;
+    this.stuckT += DT;
+    if (this.stuckT < 1.1) return;
+    this.stuckT = 0;
+    this.planT = 0.55;
+    this.dodgeT = 0.5;
+    const a = this.rng() * 6.28;
+    const u = this.rng() * 2 - 1;
+    const c = Math.sqrt(1 - u * u);
+    this.dodge = { x: Math.cos(a) * c, y: u, z: Math.sin(a) * c };
   }
 }

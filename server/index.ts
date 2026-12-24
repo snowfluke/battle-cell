@@ -1,27 +1,36 @@
 import { networkInterfaces } from "node:os";
+import { join } from "node:path";
+import { DIST } from "../scripts/build.ts";
 import { decodeInput, type ServerMsg } from "../shared/protocol.ts";
 import { DT } from "../shared/rules.ts";
 import { Assets } from "./assets.ts";
+import { loadBody } from "./body-file.ts";
 import { Lobby } from "./lobby.ts";
 import { parseClientMsg } from "./parse.ts";
 import type { Room, Socket } from "./room.ts";
 
 const dev = process.argv.includes("--dev");
 const port = Number(process.env.PORT ?? 3000);
-/** A phone sends 30 inputs a second. Several times that is not a phone. */
-const MAX_MESSAGES_PER_SECOND = 150;
+/** A phone sends 30 inputs a second. After a dead spot it sends all it saved up at once, and that is no attack either. */
+const MESSAGES_PER_SECOND = 150;
+const MESSAGES_AT_ONCE = 1200;
+/** Wrong room codes before the line is cut, so nobody can try them all. */
+const MAX_WRONG_CODES = 5;
 const MAX_BACKLOG_BYTES = 256 * 1024;
 
 interface Session {
   room: Room | null;
   socket: Socket | null;
   clientId: number;
-  windowStart: number;
-  count: number;
+  /** Messages it may still send at once, and when that was last worked out. */
+  credit: number;
+  creditAt: number;
+  wrongCodes: number;
 }
 
-const lobby = new Lobby();
+// In this order: loading the assets builds the client first in dev mode, and the body is read from that build.
 const assets = await Assets.load(dev);
+const lobby = new Lobby(await loadBody(join(DIST, "world")));
 
 const server = Bun.serve<Session>({
   port,
@@ -29,7 +38,7 @@ const server = Bun.serve<Session>({
   async fetch(req, srv) {
     const { pathname } = new URL(req.url);
     if (pathname === "/ws") {
-      const ok = srv.upgrade(req, { data: { room: null, socket: null, clientId: 0, windowStart: 0, count: 0 } });
+      const ok = srv.upgrade(req, { data: { room: null, socket: null, clientId: 0, credit: MESSAGES_AT_ONCE, creditAt: performance.now(), wrongCodes: 0 } });
       return ok ? undefined : new Response("Expected a WebSocket", { status: 426 });
     }
     if (pathname === "/healthz") return Response.json({ ok: true, rooms: lobby.rooms.size });
@@ -41,11 +50,9 @@ const server = Bun.serve<Session>({
     message(ws, raw) {
       const s = ws.data;
       const now = performance.now();
-      if (now - s.windowStart > 1000) {
-        s.windowStart = now;
-        s.count = 0;
-      }
-      if (++s.count > MAX_MESSAGES_PER_SECOND) {
+      s.credit = Math.min(MESSAGES_AT_ONCE, s.credit + ((now - s.creditAt) / 1000) * MESSAGES_PER_SECOND) - 1;
+      s.creditAt = now;
+      if (s.credit < 0) {
         ws.close(1008, "Too many messages");
         return;
       }
@@ -65,6 +72,7 @@ const server = Bun.serve<Session>({
       const room = lobby.find(msg);
       if (typeof room === "string") {
         fail(room);
+        if (msg.code && ++s.wrongCodes >= MAX_WRONG_CODES) ws.close(1008, "Too many wrong codes");
         return;
       }
       const socket: Socket = {

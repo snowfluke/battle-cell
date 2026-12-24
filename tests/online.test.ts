@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { join } from "node:path";
 import { BTN, stepBody, type Body, type Input } from "../shared/body.ts";
-import { getBody } from "../shared/human.ts";
-import { decodeInput, decodeSnapshot, encodeInput, type JoinMsg, type MatchMsg, type RoomMsg, type ServerMsg, type Snapshot } from "../shared/protocol.ts";
-import { TRAITS } from "../shared/rules.ts";
+import { ROOM_CODE, decodeInput, decodeSnapshot, encodeInput, type JoinMsg, type MatchMsg, type RoomMsg, type ServerMsg, type Snapshot } from "../shared/protocol.ts";
+import { GERM } from "../shared/rules.ts";
+import { Space, World, type WorldData } from "../shared/world.ts";
 
 const PORT = 3977;
 let server: Bun.Subprocess;
@@ -11,7 +11,7 @@ let server: Bun.Subprocess;
 beforeAll(async () => {
   if (!(await Bun.file(join(import.meta.dir, "../dist/index.html")).exists())) throw new Error('Run "bun run build" before the online tests');
   server = Bun.spawn(["bun", join(import.meta.dir, "../server/index.ts")], { env: { ...process.env, PORT: String(PORT) }, stdout: "ignore", stderr: "inherit" });
-  for (let i = 0; i < 50; i++) {
+  for (let i = 0; i < 80; i++) {
     const up = await fetch(`http://localhost:${PORT}/healthz`).then((r) => r.ok, () => false);
     if (up) return;
     await Bun.sleep(60);
@@ -30,7 +30,7 @@ class Peer {
   readonly ws = new WebSocket(`ws://localhost:${PORT}/ws`);
   constructor(join: Partial<JoinMsg>) {
     this.ws.binaryType = "arraybuffer";
-    const msg: JoinMsg = { t: "join", name: "Peer", germ: "bacterium", tint: 0, code: null, mode: "duo", private: true, key: null, ...join };
+    const msg: JoinMsg = { t: "join", name: "Peer", germ: "bacterium", tint: 0, code: null, mode: "duo", private: true, key: null, touch: false, ...join };
     this.ws.onopen = () => this.ws.send(JSON.stringify(msg));
     this.ws.onmessage = (e: MessageEvent<string | ArrayBuffer>) => {
       if (typeof e.data !== "string") {
@@ -57,7 +57,7 @@ test("friends join by code, land on one team, play, and a late friend takes over
   const a = new Peer({ name: "Ana" });
   await a.until("room", () => a.room !== null);
   const code = a.room?.code ?? "";
-  expect(code).toMatch(/^[A-Z]{4}$/);
+  expect(code).toMatch(ROOM_CODE);
   const b = new Peer({ name: "Ben", code });
   await b.until("room", () => b.room?.players.length === 2);
   expect(b.room?.players.map((p) => p.team)).toEqual([0, 0]);
@@ -68,6 +68,10 @@ test("friends join by code, land on one team, play, and a late friend takes over
   expect(a.match).toBeNull();
   a.ws.send(JSON.stringify({ t: "start" }));
   await a.until("match", () => a.match !== null && b.match !== null && a.snaps.length > 2);
+  // Only one of them has seen enough, so the film goes on.
+  a.ws.send(JSON.stringify({ t: "skip" }));
+  await Bun.sleep(150);
+  expect(a.snaps[a.snaps.length - 1].tick).toBeLessThan(60);
   expect(a.match?.fighters).toHaveLength(24);
   expect(a.match?.fighters.filter((f) => f.bot)).toHaveLength(22);
 
@@ -98,9 +102,9 @@ test("friends join by code, land on one team, play, and a late friend takes over
 }, 15_000);
 
 test("a wrong code gives a reason, and garbage does not take the server down", async () => {
-  const p = new Peer({ code: "ZZZZ" });
+  const p = new Peer({ code: "ZZZZZ" });
   await p.until("error", () => p.error !== null);
-  expect(p.error).toContain("ZZZZ");
+  expect(p.error).toContain("ZZZZZ");
   const raw = new WebSocket(`ws://localhost:${PORT}/ws`);
   await new Promise((r) => (raw.onopen = r));
   raw.send("{");
@@ -112,49 +116,60 @@ test("a wrong code gives a reason, and garbage does not take the server down", a
   p.ws.close();
 });
 
-test("the client's prediction matches the server while walking, jumping and dashing", async () => {
-  const p = new Peer({ mode: "solo", name: "Pat", germ: "virus" });
+test("the opening ends early when everyone has seen enough, and the client's prediction matches the server", async () => {
+  const p = new Peer({ mode: "solo", name: "Pat", germ: "bacterium" });
   await p.until("room", () => p.room !== null);
   p.ws.send(JSON.stringify({ t: "start" }));
   await p.until("match", () => p.match !== null && p.snaps.length > 0);
-  const arena = getBody();
+  const match = p.match as MatchMsg;
+  const last = () => p.snaps[p.snaps.length - 1];
+  expect(last().tick).toBeLessThan(match.downTick - 60);
+  p.ws.send(JSON.stringify({ t: "skip" }));
+  await p.until("the needle", () => last().tick >= match.downTick - 31, 1500);
+
+  const world = new World((await Bun.file(new URL("../public/world/world.json", import.meta.url)).json()) as WorldData);
+  const space = new Space(world);
   let seq = 0;
   const send = (i: Partial<Input>): Input => {
-    const wire = encodeInput({ seq: ++seq, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0, slot: 2, seenTick: 0, alt: false, ...i });
+    const wire = encodeInput({ seq: ++seq, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0, seenTick: 0, ...i });
     p.ws.send(wire);
     const input = decodeInput(wire);
     if (!input) throw new Error("bad input");
     return input;
   };
-  const me = () => p.snaps[p.snaps.length - 1].fighters.find((f) => f.id === p.match?.you);
-  // Leave the ride, then wait to land.
-  const pacer = setInterval(() => send({ buttons: seq % 10 < 5 ? BTN.jump : 0 }), 33);
-  await p.until("landing", () => me()?.life === "alive" && p.snaps[p.snaps.length - 1].self?.body.grounded === true, 14_000);
+  const me = () => last().fighters.find((f) => f.id === match.you);
+  const pacer = setInterval(() => send({ yaw: 1, buttons: BTN.leave }), 33);
+  await p.until("leaving the needle", () => me()?.life === "alive", 5000);
   clearInterval(pacer);
-  await p.until("all inputs played", () => p.snaps[p.snaps.length - 1].self?.ack === seq);
+  await p.until("all inputs played", () => last().self?.ack === seq);
+  // The push out of the needle fades within a second.
+  await Bun.sleep(900);
+  await p.until("a still start", () => last().self !== null);
 
-  const start = p.snaps[p.snaps.length - 1].self;
+  const start = last().self;
   if (!start) throw new Error("no self");
   const body: Body = { ...start.body };
   const at = new Map<number, Body>();
-  for (let i = 0; i < 90; i++) {
-    const input = send({ mz: 1, mx: Math.sin(i / 9), yaw: i / 25, buttons: (i % 30 === 5 ? BTN.jump : 0) | (i === 50 ? BTN.dash : 0) });
-    stepBody(body, input, arena, TRAITS.virus, { speed: 1, rooted: false, gliding: false });
+  for (let i = 0; i < 100; i++) {
+    const input = send({ mz: 1, mx: Math.sin(i / 9), yaw: 1 + i / 25, pitch: Math.sin(i / 14) * 0.8, buttons: i === 50 ? BTN.dash : 0 });
+    stepBody(body, input, space, { speed: GERM.bacterium.speed, rooted: false });
     at.set(input.seq, { ...body });
     await Bun.sleep(33);
   }
-  // Compare every acknowledged step. Hits from bots would move the germ, so skip any after damage.
+  await Bun.sleep(150);
   let compared = 0;
   let worst = 0;
+  const places = new Set<number>();
   for (const s of p.snaps) {
-    const mine = s.fighters.find((f) => f.id === p.match?.you);
     const guess = s.self ? at.get(s.self.ack) : undefined;
     if (!s.self || !guess) continue;
-    if (!mine || mine.health < 85 || s.self.speed !== 1) break;
+    // A bursting cell nearby or a hit moves the germ; nothing does that in the quiet start.
     compared++;
+    places.add(s.self.body.where);
     worst = Math.max(worst, Math.hypot(guess.x - s.self.body.x, guess.y - s.self.body.y, guess.z - s.self.body.z));
   }
-  expect(compared).toBeGreaterThan(5);
+  console.log(`compared ${compared} snapshots in ${places.size} kinds of place, worst difference ${worst.toFixed(3)}`);
+  expect(compared).toBeGreaterThan(20);
   expect(worst).toBeLessThan(0.05);
   p.ws.close();
 }, 25_000);

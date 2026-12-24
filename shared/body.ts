@@ -1,255 +1,214 @@
-import { penetration, pushOut, type Arena, type Collider } from "./arena.ts";
-import { clamp, forwardX, forwardZ, hypot } from "./math.ts";
-import { DT, type Traits } from "./rules.ts";
+import { clamp, len3, lookDir, type V3 } from "./math.ts";
+import { DT } from "./rules.ts";
+import { TISSUE, TUBE, type Space, type Where } from "./world.ts";
 
-export const BODY_R = 0.62;
-export const BODY_H = 1.7;
-const RUN = 9.6;
-const GRAVITY = 28;
-const JUMP = 11;
-const CLIMB = 5.4;
-const STEP = 0.6;
-/** Rise over run that feet can still walk up. */
-const MAX_SLOPE = 1.75;
-export const DASH_SECONDS = 0.2;
+/** A germ is a ball for the walls, whatever it looks like: 2.3 micrometres across. */
+export const BODY_R = 0.95;
+/** Units per second. In micrometres that is about what a fast bacterium swims. */
+const SWIM = 14;
+/** At this size water is like honey: you start and stop almost at once. */
+const ACCEL = 95;
+export const DASH_SECONDS = 0.22;
 export const DASH_COOLDOWN = 2;
-const DASH_SPEED = 25;
+const DASH_SPEED = 44;
+/** Seconds it takes to squeeze through a wall once it gives way. */
+export const CROSS_SECONDS = 0.34;
+/** After getting into a vessel its walls hold this long. It is only a few germs wide, and most people keep pressing ahead. */
+const VESSEL_HOLDS = 1.1;
 
-export const BTN = { jump: 1, dash: 2, attack: 4, use: 8, heal: 16, throw: 32, trait: 64 } as const;
+export const BTN = { up: 1, down: 2, dash: 4, attack: 8, trait: 16, leave: 32 } as const;
 
 export interface Input {
   seq: number;
-  /** Strafe and forward, -1..1, relative to yaw. */
+  /** Right and forward, -1..1, relative to the view. */
   mx: number;
   mz: number;
   yaw: number;
   pitch: number;
   buttons: number;
-  slot: 0 | 1 | 2;
-  /** Server tick the player was looking at, for fair melee. */
+  /** Server tick the player was looking at, so a hit counts where it was seen. */
   seenTick: number;
-  /** Throw the second throwable instead of the first. */
-  alt: boolean;
 }
 
-export interface Body {
-  x: number;
-  y: number;
-  z: number;
+export interface Body extends V3 {
+  /** Own swimming. */
   vx: number;
   vy: number;
   vz: number;
   /** Shove from hits. Fades on its own and cannot be steered. */
   kx: number;
+  ky: number;
   kz: number;
-  grounded: boolean;
-  climbing: boolean;
-  jumpHeld: boolean;
-  dashHeld: boolean;
-  stamina: number;
+  where: Where;
+  /** Seconds spent pushing against a wall that gives way. Negative while the wall does not give way yet. */
+  push: number;
+  /** Squeezing through a wall: seconds left, and where it ends. */
+  crossT: number;
+  tx: number;
+  ty: number;
+  tz: number;
+  to: Where;
   dashT: number;
   dashCd: number;
   dashX: number;
+  dashY: number;
   dashZ: number;
-  /** Seconds spent pushing against something climbable. */
-  pushT: number;
+  dashHeld: boolean;
 }
 
 export interface Limits {
+  /** 1 is normal. */
   speed: number;
+  /** Held in place, even in a stream. */
   rooted: boolean;
-  /** Gliding down from the ride. */
-  gliding: boolean;
 }
 
-export const newBody = (x: number, y: number, z: number): Body => ({
-  x, y, z, vx: 0, vy: 0, vz: 0, kx: 0, kz: 0, grounded: false, climbing: false, jumpHeld: false, dashHeld: false,
-  stamina: 100, dashT: 0, dashCd: 0, dashX: 0, dashZ: 0, pushT: 0,
+export const newBody = (x: number, y: number, z: number, where: Where = TISSUE): Body => ({
+  x, y, z, vx: 0, vy: 0, vz: 0, kx: 0, ky: 0, kz: 0, where, push: 0, crossT: 0, tx: 0, ty: 0, tz: 0, to: where,
+  dashT: 0, dashCd: 0, dashX: 0, dashY: 0, dashZ: 0, dashHeld: false,
 });
 
-const approach = (v: number, target: number, by: number) => (v < target ? Math.min(v + by, target) : Math.max(v - by, target));
+const stream: V3 = { x: 0, y: 0, z: 0 };
 
-/** Moves one body by one tick. The server and the predicting client both run this. */
-export function stepBody(b: Body, input: Input, arena: Arena, traits: Traits, lim: Limits): void {
-  const fx = forwardX(input.yaw);
-  const fz = forwardZ(input.yaw);
-  let wx = fx * input.mz - fz * input.mx;
-  let wz = fz * input.mz + fx * input.mx;
-  const wl = hypot(wx, wz);
+/** Moves one germ by one tick. The server and the predicting client both run this. */
+export function stepBody(b: Body, input: Input, space: Space, lim: Limits): void {
+  const f = lookDir(input.yaw, input.pitch);
+  const up = ((input.buttons & BTN.up) !== 0 ? 1 : 0) - ((input.buttons & BTN.down) !== 0 ? 1 : 0);
+  let wx = f.x * input.mz + Math.cos(input.yaw) * input.mx;
+  let wy = f.y * input.mz + up;
+  let wz = f.z * input.mz - Math.sin(input.yaw) * input.mx;
+  const wl = len3(wx, wy, wz);
   if (wl > 1) {
     wx /= wl;
+    wy /= wl;
     wz /= wl;
   }
-  if (lim.rooted) wx = wz = 0;
-  const pushing = hypot(wx, wz) > 0.25;
+  if (lim.rooted) wx = wy = wz = 0;
 
-  const jump = (input.buttons & BTN.jump) !== 0;
-  const jumpPressed = jump && !b.jumpHeld && !lim.rooted;
-  b.jumpHeld = jump;
   const dash = (input.buttons & BTN.dash) !== 0;
-  const dashPressed = dash && !b.dashHeld;
+  const pressed = dash && !b.dashHeld;
   b.dashHeld = dash;
-
   b.dashCd = Math.max(0, b.dashCd - DT);
-  if (dashPressed && b.dashCd === 0 && !lim.rooted && !lim.gliding) {
-    if (b.climbing) b.climbing = false;
-    const l = pushing ? hypot(wx, wz) : 1;
-    b.dashX = pushing ? wx / l : fx;
-    b.dashZ = pushing ? wz / l : fz;
+
+  if (b.crossT > 0) {
+    // The end point is fixed when the squeeze begins, so nothing can go wrong half way through a wall.
+    const k = Math.min(1, DT / b.crossT);
+    b.x += (b.tx - b.x) * k;
+    b.y += (b.ty - b.y) * k;
+    b.z += (b.tz - b.z) * k;
+    b.crossT = Math.max(0, b.crossT - DT);
+    if (b.crossT < DT * 0.5) {
+      b.crossT = 0;
+      b.where = b.to;
+      b.vx = b.vy = b.vz = 0;
+      b.push = b.where === TUBE ? -VESSEL_HOLDS : 0;
+    }
+    return;
+  }
+
+  if (pressed && b.dashCd === 0 && !lim.rooted) {
+    const still = wl < 0.2;
+    const l = still ? 1 : len3(wx, wy, wz);
+    b.dashX = still ? f.x : wx / l;
+    b.dashY = still ? f.y : wy / l;
+    b.dashZ = still ? f.z : wz / l;
     b.dashT = DASH_SECONDS;
     b.dashCd = DASH_COOLDOWN;
   }
 
-  const inFluid = b.grounded && arena.isFluid(b.x, b.z);
-  const speed = (lim.gliding ? 17 : RUN * traits.speed) * lim.speed * (inFluid ? 0.75 : 1);
+  const inTube = b.where === TUBE;
+  let trunk = false;
+  if (inTube) {
+    space.flow(b, stream);
+    space.world.tube(b.x, b.y, b.z);
+    const t = space.world.nearTube;
+    trunk = t >= 0 && space.world.data.tubes[t].kind === "trunk";
+  } else stream.x = stream.y = stream.z = 0;
+
+  // What holds a germ also stops one that is already on its way.
+  if (lim.rooted) b.dashT = 0;
   if (b.dashT > 0) {
     b.dashT = Math.max(0, b.dashT - DT);
-    b.vx = b.dashX * DASH_SPEED * lim.speed;
-    b.vz = b.dashZ * DASH_SPEED * lim.speed;
-    b.vy = Math.max(b.vy, 0);
-    if (b.dashT === 0) {
-      b.vx *= 0.45;
-      b.vz *= 0.45;
-    }
+    const s = DASH_SPEED * lim.speed * (trunk ? 1.6 : 1);
+    b.vx = b.dashX * s;
+    b.vy = b.dashY * s;
+    b.vz = b.dashZ * s;
   } else {
-    const accel = (b.grounded ? 95 : 42) * DT;
-    b.vx = approach(b.vx, wx * speed, accel);
-    b.vz = approach(b.vz, wz * speed, accel);
+    // The great vessels are wide and quick, so steering across them has to be quick too.
+    const s = SWIM * lim.speed * (trunk ? 3.2 : b.where >= 0 ? 0.85 : 1);
+    const dx = wx * s - b.vx;
+    const dy = wy * s - b.vy;
+    const dz = wz * s - b.vz;
+    const d = len3(dx, dy, dz);
+    const k = d > 0 ? Math.min(1, (ACCEL * (trunk ? 2 : 1) * DT) / d) : 0;
+    b.vx += dx * k;
+    b.vy += dy * k;
+    b.vz += dz * k;
   }
 
-  if (b.climbing) stepClimb(b, arena, traits, jumpPressed, wx, wz);
-  else if (jumpPressed && b.grounded) {
-    b.vy = JUMP * traits.jump;
-    b.grounded = false;
-  }
-  if (!b.climbing && !b.grounded && b.dashT === 0) {
-    b.vy -= GRAVITY * DT;
-    b.vy = Math.max(b.vy, lim.gliding ? -17 : -42);
-  }
-
-  // The bloodstream carries whatever stands in it.
-  const flow = inFluid && !lim.rooted ? arena.flowAt(b.x, b.z) : null;
-  const mx = (b.climbing ? 0 : b.vx) + b.kx + (flow ? flow.x * traits.swim : 0);
-  const mz = (b.climbing ? 0 : b.vz) + b.kz + (flow ? flow.z * traits.swim : 0);
-  const fade = Math.max(0, 1 - (b.grounded ? 6 : 2.2) * DT);
+  const drift = lim.rooted ? 0 : 1;
+  const mx = b.vx + b.kx + stream.x * drift;
+  const my = b.vy + b.ky + stream.y * drift;
+  const mz = b.vz + b.kz + stream.z * drift;
+  const fade = Math.max(0, 1 - 7 * DT);
   b.kx *= fade;
+  b.ky *= fade;
   b.kz *= fade;
-  if (hypot(b.kx, b.kz) < 0.2) b.kx = b.kz = 0;
-  // Two half steps keep a dash from skipping through a thin wall.
-  moveFlat(b, arena, mx * DT * 0.5, mz * DT * 0.5);
-  const wall = moveFlat(b, arena, mx * DT * 0.5, mz * DT * 0.5);
-  b.y += b.vy * DT;
+  if (len3(b.kx, b.ky, b.kz) < 0.3) b.kx = b.ky = b.kz = 0;
 
-  if (!b.climbing && !lim.rooted) startClimb(b, wall, wx, wz);
-  land(b, arena);
-}
-
-/** Moves on the ground plane, stopping at steep ground, the map edge and colliders. */
-function moveFlat(b: Body, arena: Arena, dx: number, dz: number): { c: Collider; nx: number; nz: number } | null {
-  const free = (x: number, z: number) => {
-    if (!arena.spec.inside(x, z)) return false;
-    const rise = arena.groundAt(x, z) - Math.max(b.y, arena.groundAt(b.x, b.z));
-    return rise <= hypot(x - b.x, z - b.z) * MAX_SLOPE + 0.02;
-  };
-  if (free(b.x + dx, b.z + dz)) {
-    b.x += dx;
-    b.z += dz;
-  } else if (free(b.x + dx, b.z)) b.x += dx;
-  else if (free(b.x, b.z + dz)) b.z += dz;
-
-  let touched: { c: Collider; nx: number; nz: number } | null = null;
-  arena.eachNear(b.x, b.z, BODY_R + 0.2, (c) => {
-    if (b.y >= c.y1 - (b.grounded ? STEP : 0.12) || b.y + BODY_H <= c.y0) return;
-    const n = pushOut(c, b, BODY_R);
-    if (n) touched = { c, ...n };
-  });
-  return touched;
-}
-
-function startClimb(b: Body, wall: { c: Collider; nx: number; nz: number } | null, wx: number, wz: number): void {
-  const into = wall ? -(wx * wall.nx + wz * wall.nz) : 0;
-  if (!wall || into < 0.55 || b.y >= wall.c.climbTo - 0.05 || b.stamina < 5) {
-    b.pushT = 0;
-    return;
-  }
-  b.pushT += DT;
-  // Low ledges are mantled at once. Tall things need a deliberate push, so brushing past them does not grab hold.
-  const low = wall.c.climbTo - b.y < 1.7;
-  if (b.pushT >= (low ? DT : 0.16)) {
-    b.climbing = true;
-    b.grounded = false;
-    b.pushT = 0;
-    b.vy = 0;
-  }
-}
-
-function stepClimb(b: Body, arena: Arena, traits: Traits, jumpPressed: boolean, wx: number, wz: number): void {
-  let hold: Collider | null = null;
-  let best = 0;
-  arena.eachNear(b.x, b.z, BODY_R + 0.4, (c) => {
-    if (b.y >= c.y1 || b.y + BODY_H <= c.y0) return;
-    const p = penetration(c, b.x, b.z, BODY_R + 0.3);
-    if (p > best) {
-      best = p;
-      hold = c;
-    }
-  });
-  const c = hold as Collider | null;
-  if (!c || b.stamina <= 0 || hypot(b.kx, b.kz) > 6) {
-    b.climbing = false;
-    return;
-  }
-  const l = hypot(b.x - c.x, b.z - c.z) || 1;
-  const nx = (b.x - c.x) / l;
-  const nz = (b.z - c.z) / l;
-  if (jumpPressed) {
-    b.climbing = false;
-    b.vy = JUMP * 0.95 * traits.jump;
-    const away = wx * nx + wz * nz > 0.1;
-    b.vx = (away ? wx : nx) * 10;
-    b.vz = (away ? wz : nz) * 10;
-    return;
-  }
-  const into = -(wx * nx + wz * nz);
-  const up = into > 0.25 ? 1 : into < -0.4 ? -1.3 : 0;
-  b.vy = up * CLIMB * traits.climb;
-  b.stamina = Math.max(0, b.stamina - (up > 0 ? 13 : 4) * DT);
-  if (b.y + b.vy * DT >= c.climbTo) {
-    if (c.climbTo >= c.y1) {
-      // Over the lip and on to the top.
-      b.climbing = false;
-      b.y = c.y1 + 0.05;
-      b.vy = 2;
-      b.x -= nx * 0.5;
-      b.z -= nz * 0.5;
-      b.vx = wx * 6;
-      b.vz = wz * 6;
-    } else b.vy = 0;
-  }
-}
-
-function land(b: Body, arena: Arena): void {
-  for (const p of arena.pads) {
-    if (b.vy <= 0 && b.y < p.y && b.y > p.y - 4 && hypot(b.x - p.x, b.z - p.z) < p.r * 0.95) {
-      b.vy = p.power;
-      b.grounded = false;
-      b.climbing = false;
-      return;
+  // Short steps, so nothing fast can skip through a wall.
+  const far = len3(mx, my, mz) * DT;
+  const steps = clamp(Math.ceil(far / 0.6), 1, 12);
+  let wall: number | null = null;
+  let nx = 0;
+  let ny = 0;
+  let nz = 0;
+  let facing = 0;
+  for (let i = 0; i < steps; i++) {
+    b.x += (mx * DT) / steps;
+    b.y += (my * DT) / steps;
+    b.z += (mz * DT) / steps;
+    for (let round = 0; round < 3; round++) {
+      let hit = false;
+      space.contacts(b.where, b, BODY_R, (c) => {
+        hit = true;
+        b.x += c.nx * c.depth;
+        b.y += c.ny * c.depth;
+        b.z += c.nz * c.depth;
+        const into = -(wx * c.nx + wy * c.ny + wz * c.nz);
+        if (into > 0.5 && into > facing) {
+          const seconds = space.crossSeconds(c, b, b.where);
+          if (seconds !== null) {
+            facing = into;
+            wall = seconds;
+            nx = c.nx;
+            ny = c.ny;
+            nz = c.nz;
+          }
+        }
+      });
+      if (!hit) break;
     }
   }
-  const floor = arena.floorAt(b.x, b.z, b.y, b.grounded ? STEP : 0.35);
-  const stick = b.grounded && b.vy <= 0 ? 0.45 : 0;
-  // Climbing down reaches the ground; holding on at ground level does not count as standing.
-  if (b.y <= floor + stick && (b.climbing ? b.vy < 0 : b.vy <= 0.01)) {
-    b.y = floor;
-    b.vy = 0;
-    b.grounded = true;
-    b.climbing = false;
-    b.stamina = Math.min(100, b.stamina + 34 * DT);
-  } else if (b.y < floor) {
-    b.y = floor;
-  } else {
-    b.grounded = false;
+
+  if (b.push < 0) {
+    b.push = Math.min(0, b.push + DT);
+    return;
   }
-  b.stamina = clamp(b.stamina, 0, 100);
+  if (wall === null || lim.rooted) {
+    // A bumpy wall breaks contact for a tick now and then. That should not start the push over.
+    b.push = Math.max(0, b.push - DT * 2);
+    return;
+  }
+  b.push += DT * (b.dashT > 0 ? 3 : 1);
+  if (b.push < wall) return;
+  const far2 = space.beyond(b.where, b, nx, ny, nz, BODY_R);
+  b.push = 0;
+  if (!far2) return;
+  b.crossT = CROSS_SECONDS;
+  b.tx = far2.p.x;
+  b.ty = far2.p.y;
+  b.tz = far2.p.z;
+  b.to = far2.where;
+  b.dashT = 0;
 }

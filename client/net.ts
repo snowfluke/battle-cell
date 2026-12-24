@@ -65,6 +65,8 @@ export class Net {
   }
 
   send(m: Exclude<ClientMsg, JoinMsg>): void {
+    // Whoever comes back after losing the signal comes back as what they last chose.
+    if (m.t === "germ") Object.assign(this.join, { germ: m.germ, tint: m.tint });
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(m));
   }
   sendInput(bytes: ArrayBuffer): void {

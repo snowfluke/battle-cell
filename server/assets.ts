@@ -27,7 +27,7 @@ export class Assets {
     for await (const name of new Bun.Glob("**/*").scan({ cwd: DIST })) {
       const file = Bun.file(join(DIST, name));
       const body = new Uint8Array(await file.arrayBuffer());
-      const packed = /\.(html|js|css|json|glb|svg|webmanifest)$/.test(name) ? Bun.gzipSync(body) : null;
+      const packed = /\.(html|js|css|json|glb|bin|svg|webmanifest)$/.test(name) ? Bun.gzipSync(body) : null;
       files.set(`/${name}`, { body, gzip: packed, type: file.type, etag: `"${Bun.hash(body).toString(36)}"` });
     }
     this.files = files;

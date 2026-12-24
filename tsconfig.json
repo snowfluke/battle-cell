@@ -13,5 +13,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["shared", "server", "client", "tests", "scripts"]
+  "include": ["shared", "server", "client", "tests", "scripts", "assets-src/world"]
 }

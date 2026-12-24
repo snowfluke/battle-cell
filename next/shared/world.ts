@@ -574,7 +574,8 @@ export class Space {
     if (w.tube(x, y, z) < -r) return TUBE;
     let cell = -1;
     w.eachCell(x, y, z, (i) => {
-      if (!this.burst[i] && w.cellDistance(i, x, y, z) < -r) cell = i;
+      // Where two cells press into each other, the one that can be entered counts.
+      if (!this.burst[i] && w.cellDistance(i, x, y, z) < -r && (cell < 0 || w.data.cells[i].enter)) cell = i;
     });
     if (cell >= 0) return w.data.cells[cell].enter ? cell : null;
     return this.clearance(TISSUE, x, y, z) > r ? TISSUE : null;
@@ -591,7 +592,9 @@ export class Space {
     const t = this.world.data.tubes[c.id];
     if (!t || t.kind === "trunk" || t.kind === "artery") return null;
     const organ = this.world.organAt(at.x, at.y, at.z);
-    return organ < 0 ? null : this.world.data.organs[organ].wall;
+    if (organ < 0) return null;
+    // From the blood of a burning organ nobody gets back into the fire: whoever keeps swimming ahead would, right through the far wall.
+    return where === TUBE && this.shut[organ] ? null : this.world.data.organs[organ].wall;
   }
 
   /** The other side of a wall: the first place along -n with room for a ball of radius r. */

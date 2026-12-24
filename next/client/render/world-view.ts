@@ -1,12 +1,13 @@
 import * as THREE from "three";
 import { ORGANS, TISSUE, TUBE, type OrganId, type Space, type Where } from "../../shared/world.ts";
+import { ball } from "./ball.ts";
 import { BloodView, TorrentView } from "./blood-view.ts";
 import { CellRoom } from "./cell-room.ts";
 import { CellsView } from "./cells-view.ts";
 import { LOOKS } from "./looks/index.ts";
 import { BLOOD, LINING, type Air, type OrganLook } from "./looks/look.ts";
 import { readMeshFile, type MeshPart } from "./mesh-file.ts";
-import { LINING_FRAG, LINING_VERT, RING_FRAG, RING_VERT, SHEET_FRAG, THREAD_FRAG, THREAD_VERT, env, lin, makeLining, makeNoise, shader } from "./shaders.ts";
+import { DOME_FRAG, DOME_VERT, LINING_FRAG, LINING_VERT, RING_FRAG, RING_VERT, SHEET_FRAG, THREAD_FRAG, THREAD_VERT, env, lin, makeLining, makeNoise, shader } from "./shaders.ts";
 
 export interface Quality {
   /** How far scenery is drawn, in units. */
@@ -35,6 +36,8 @@ export class WorldView {
   private readonly loading = new Map<string, Promise<void>>();
   private trunk: { group: THREE.Group; torrent: TorrentView } | null = null;
   private readonly room = new CellRoom(GLOW);
+  private readonly dome = new THREE.Mesh(ball(10), shader(DOME_VERT, DOME_FRAG, {}, { transparent: true, depthWrite: false, premultipliedAlpha: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, side: THREE.DoubleSide }));
+  private domeOn = false;
   private readonly rings: { group: THREE.Group; on: { value: number }; color: { value: THREE.Color } }[] = [];
   private readonly tile = makeLining();
   private readonly frustum = new THREE.Frustum();
@@ -55,7 +58,9 @@ export class WorldView {
     ));
     sky.renderOrder = -10;
     sky.frustumCulled = false;
-    this.scene.add(sky, this.room.group);
+    this.dome.visible = false;
+    this.dome.renderOrder = 7;
+    this.scene.add(sky, this.room.group, this.dome);
     for (const [organ, o] of space.world.data.organs.entries()) this.rings.push(this.ring(organ, o.mouth));
   }
 
@@ -78,6 +83,13 @@ export class WorldView {
     group.renderOrder = 6;
     this.scene.add(group);
     return { group, on, color };
+  }
+  /** The last circle, once the fever closes in on it. */
+  setDome(c: { x: number; y: number; z: number; r: number } | null): void {
+    this.domeOn = c !== null;
+    if (!c) return;
+    this.dome.position.set(c.x, c.y, c.z);
+    this.dome.scale.setScalar(c.r);
   }
   /** `state` per organ: open, closing or closed. */
   setRings(state: (organ: number) => "open" | "closing" | "closed"): void {
@@ -209,6 +221,7 @@ export class WorldView {
 
     this.lensOut = where >= 0 && world.cellDistance(where, cam.x, cam.y, cam.z) > 0;
     const { range } = this.quality;
+    this.dome.visible = this.domeOn && (where === TISSUE || this.lensOut);
     for (const r of this.rings) r.group.visible = where === TUBE && r.on.value > 0 && r.group.position.distanceTo(cam) < 420;
     if (this.trunk) {
       this.trunk.group.visible = where === TUBE;

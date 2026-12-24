@@ -132,6 +132,8 @@ function autopilot(stay: boolean): void {
       hold("Space", performance.now() - start > 4500 && !stay);
       return;
     }
+    // Outside the needle this key means "up".
+    hold("Space", false);
     const pick = (kind: string) => s.markers.filter((m) => m.kind === kind).sort((a, b) => a.dist - b.dist)[0];
     const foe = pick("foe");
     const target = s.place.in === "trunk" ? s.markers.filter((m) => m.kind === "exit" && !m.closed && !m.closing).sort((a, b) => a.dist - b.dist)[0] : pick("way") ?? (foe && foe.dist < 34 ? foe : undefined) ?? pick("item") ?? pick("cell") ?? foe;

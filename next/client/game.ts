@@ -6,9 +6,8 @@ import { WEAPONS, itemName, isWeapon, type Item } from "../shared/items.ts";
 import { angleDelta, clamp, gap, lookDir, pitchOf, yawOf, type V3 } from "../shared/math.ts";
 import { riderAt } from "../shared/needle.ts";
 import { FLAG, encodeInput, type DeathCause, type FighterInfo, type GameEvent, type MatchMsg, type Snapshot } from "../shared/protocol.ts";
-import { ASSIST, CELLS_FOR, DT, FEVER, GERM, IMMUNE, ORGAN_TEXT, TICK_HZ, strain, type Germ } from "../shared/rules.ts";
+import { ASSIST, CELLS_FOR, DT, FEVER, GERM, IMMUNE, ORGAN_TEXT, SPORE_SECONDS, TICK_HZ, strain, type Germ } from "../shared/rules.ts";
 import { ORGANS, TISSUE, TUBE, type OrganId, type Space, type Where } from "../shared/world.ts";
-import { wayOut } from "../shared/wayout.ts";
 import { Sounds } from "./audio.ts";
 import type { ChaseCamera } from "./camera.ts";
 import { Coach, TRUNK_CARD, immuneCard, organCard } from "./coach.ts";
@@ -69,11 +68,11 @@ export class Game {
   private where: Where = TISSUE;
   private travel = 0;
   private temperature = 37;
-  private way: V3 | null = null;
-  private wayT = 0;
   private over = false;
   /** When this germ left the needle. */
   private outAt = Infinity;
+  /** Until when a teammate can still wake this germ. */
+  private sporeUntil = 0;
   private skipped = false;
   private cue = 0;
   private readonly pings: { by: string; at: V3; /** In the same place, so a sign can point at it. */ near: boolean; until: number }[] = [];
@@ -196,6 +195,7 @@ export class Game {
             sounds.play("death", { at: dead });
           }
           if (e.to === you) hud.banner(by && by.id !== you ? `Killed by ${by.name}` : `Killed by ${this.how(e.w, null)}`, "bad", 4);
+          if (e.spore && e.to === you) this.sporeUntil = this.line.clock + SPORE_SECONDS * TICK_HZ;
           else if (e.spore && this.side(e.to) === "mate") hud.banner(`${victim.name} left a spore. Get to it to wake them`, "bad", 3);
           break;
         }
@@ -350,11 +350,14 @@ export class Game {
       const st = organStatus(this.m.fever, organ, this.line.clock);
       return st === "closed" || st === "closing" ? st : "open";
     });
+    // The edge of the last circle is a wall of heat one can see.
+    const circle = circleAt(this.m.fever, this.line.clock);
+    s.world.setDome(this.line.clock >= this.m.fever.at[4] && circle.r > 0 ? circle : null);
     const germs = this.germStates(fighters, own?.id ?? null, dt, riding, depth);
     const immune = this.immuneStates();
     const items: ItemState[] = [...this.items.values()].filter((i) => gap(i, this.at) < 130 && this.visible(i.where));
     const shots: ShotState[] = this.line.shots().filter((x) => this.visible(x.where)).map((x) => ({ id: x.id, kind: x.kind, side: this.side(x.owner), x: x.x, y: x.y, z: x.z, dir: x.dir, where: x.where }));
-    s.germs.update(s.chase.inside && alive ? germs.filter((g) => g.side !== "me") : germs, dt, now);
+    s.germs.update(s.chase.inside && !riding ? germs.filter((g) => g.side !== "me") : germs, dt, now);
     s.germs.updateTwins(immune.filter((c) => c.kind === "twin"));
     s.immune.update(immune.filter((c) => c.kind !== "twin"), dt, now);
     s.items.update(items, now);
@@ -437,6 +440,19 @@ export class Game {
     this.net.send({ t: "ping", ...at });
   }
 
+  /**
+   * Which way "ahead" is. The camera looks past the germ's shoulder, so straight ahead passes two units beside whatever the crosshair is on,
+   * which is as much as a gap between two cells. Whoever swims at a sign is taken right to it.
+   */
+  private course(): { yaw: number; pitch: number } {
+    const { controls } = this.s;
+    const to = this.signs.under;
+    const b = this.me.body;
+    if (!to || gap(to, b) < 1.5) return controls;
+    const yaw = yawOf(to.x - b.x, to.z - b.z);
+    const pitch = pitchOf(to.x - b.x, to.y - b.y, to.z - b.z);
+    return Math.hypot(angleDelta(controls.yaw, yaw), pitch - controls.pitch) < 0.75 ? { yaw, pitch } : controls;
+  }
   private swims = false;
   private input(dt: number, alive: boolean): void {
     const { controls } = this.s;
@@ -446,9 +462,10 @@ export class Game {
       const c = controls.sample();
       let { buttons } = c;
       this.swims = Math.abs(c.mx) + Math.abs(c.mz) > 0.3;
+      const { yaw, pitch } = alive && c.mz > 0.6 && Math.abs(c.mx) < 0.4 && (buttons & (BTN.attack | BTN.trait)) === 0 ? this.course() : controls;
       // On a phone the marked target is attacked by itself, if the player wants that.
       if (alive && this.auto && controls.touch && (this.target.germ !== null || this.target.immune !== null)) buttons |= BTN.attack;
-      const input: Input = { seq: ++this.seq, mx: c.mx, mz: c.mz, yaw: controls.yaw, pitch: controls.pitch, buttons, seenTick: this.line.shown };
+      const input: Input = { seq: ++this.seq, mx: c.mx, mz: c.mz, yaw, pitch, buttons, seenTick: this.line.shown };
       // The server gets the rounded numbers, so the prediction has to use them too.
       const wire = encodeInput(input);
       this.net.sendInput(wire);
@@ -596,13 +613,6 @@ export class Game {
     const closing = status === "closing" || status === "closed";
     const burning = own?.life === "alive" ? (this.where === TUBE && here < 0 && medicineAt(this.m.medicine, tick, this.along(), this.loop) >= 0 ? "medicine" : feverDps(fever, world, this.at, tick) > 0 ? "fever" : null) : null;
 
-    this.wayT -= dt;
-    if (!(closing && this.where === TISSUE && own?.life === "alive")) this.way = null;
-    else if (this.wayT <= 0) {
-      this.wayT = 0.5;
-      this.way = wayOut(space, this.at);
-    }
-
     const closed = closedCount(fever, tick);
     const circle = circleAt(fever, tick);
     const started = tick >= fever.at[4];
@@ -614,13 +624,13 @@ export class Game {
     const next: HudState["next"] = upcoming >= 0
       ? { text: status === "closing" ? `Get out. ${ORGAN_TEXT[ORGANS[here]].name} burns in` : `${names(upcoming)} burn in`, seconds: seconds(fever.at[upcoming]), urgent: status === "closing" }
       : !started ? { text: "The last circle shrinks in", seconds: seconds(fever.at[4]), urgent: status === "closed" }
-        : { text: gap(circle, this.at) > circle.r ? "Get into the circle" : "The circle shrinks", seconds: seconds(fever.endTick), urgent: gap(circle, this.at) > circle.r };
+        : { text: status !== "last" ? `Get to the ${ORGAN_TEXT[ORGANS[fever.order[4]]].name.toLowerCase()}` : gap(circle, this.at) > circle.r ? "Get into the circle" : "The circle shrinks", seconds: seconds(fever.endTick), urgent: status !== "last" || gap(circle, this.at) > circle.r };
 
     const marked = this.target.germ !== null;
     const full = self !== null && own !== undefined && own.level >= 5 && own.health >= own.maxHealth;
     const markers = this.signs.build(chase.camera, {
-      eye: this.at, where: this.where, germs, immune, items, sick: l.sick, mates: l.mates, nameOf: (id) => this.info[id].name, meId: this.m.you, locked: this.target, hungry: own?.life === "alive" && !full && !closing,
-      way: this.way, pings: this.pings.filter((p) => p.near && p.until > tick), tag: riding || (own?.life === "alive" && tick < this.outAt + 5 * TICK_HZ) ? this.at : null, tick: Math.round(tick), fever,
+      eye: this.at, where: this.where, germs, immune, items, sick: l.sick, mates: l.mates, nameOf: (id) => this.info[id].name, meId: this.m.you, locked: this.target, alive: own?.life === "alive", hungry: own?.life === "alive" && !full && !closing,
+      way: self?.way ?? null, pings: this.pings.filter((p) => p.near && p.until > tick), tag: riding || (own?.life === "alive" && tick < this.outAt + 5 * TICK_HZ) ? this.at : null, tick: Math.round(tick), fever,
     });
     const inCell = this.where >= 0;
     const condemned = inCell && l.immune.some((c) => c.kind === "tcell" && c.mood === "striking" && c.target === this.m.you);
@@ -628,7 +638,7 @@ export class Game {
     const wall = here >= 0 && !inCell ? world.data.organs[here].wall : 0;
     const squeeze = wall >= 0.5 && this.me.body.push > 0.12 ? clamp(this.me.body.push / wall, 0, 1) : 0;
     return {
-      self: self && own ? {
+      self: self && own && own.life !== "spore" ? {
         germ: this.info[own.id].germ, health: own.health, maxHealth: own.maxHealth, membrane: own.membrane, strain: Math.max(own.level, strain(this.cells)), alert: self.alert, hunted: l.immune.some((c) => c.target === this.m.you && (c.mood === "hunting" || c.mood === "striking")),
         traitIn: self.traitIn, dashIn: this.me.body.dashCd, weapon: self.weapon, progress: self.progress > 0 ? self.progress : squeeze, progressText: condemned ? "Get out!" : inCell ? "Infecting" : self.progress > 0 ? "Waking" : squeeze > 0 ? "Squeezing through" : "", safe: (own.flags & FLAG.safe) !== 0,
       } : null,
@@ -642,8 +652,10 @@ export class Game {
       },
       markers,
       body: own?.life === "alive" ? this.s.chase.spot(this.at, 1.7) : null,
-      hint: this.s.world.missing ? `Loading the ${ORGAN_TEXT[this.s.world.missing].name.toLowerCase()}` : own?.life === "alive" || riding ? coach.hint({ place, closing, condemned, foeMarked: marked, touch: controls.touch, trait: self && self.traitIn === 0 && own && this.traitFits(this.info[own.id].germ, germs) ? this.info[own.id].germ : null }) : null,
-      spectating: watching,
+      hint: this.s.world.missing ? `Loading the ${ORGAN_TEXT[this.s.world.missing].name.toLowerCase()}` : own?.life === "alive" || riding ? coach.hint({ place, closing: status === "closing", burning: status === "closed", condemned, foeMarked: marked, cellMarked: markers.some((m) => m.kind === "cell"), touch: controls.touch, trait: self && self.traitIn === 0 && own && this.traitFits(this.info[own.id].germ, germs) ? this.info[own.id].germ : null }) : null,
+      out: self && own?.life !== "spore" ? null : own?.life === "spore"
+        ? { title: "You are a spore", text: `A teammate next to you wakes you.${this.sporeUntil > tick ? ` ${Math.ceil((this.sporeUntil - tick) / TICK_HZ)} s left` : ""}`, again: false }
+        : { title: "You are out", text: watching === null ? "" : `Watching ${watching}`, again: true },
     };
   }
   /** Someone is near enough to use the trait on. */

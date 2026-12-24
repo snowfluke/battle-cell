@@ -94,8 +94,8 @@ export type Marker = { x: number; y: number; dist: number; edge: boolean } & (
   | { kind: "you" }
   | { kind: "sick"; progress: number; mine: boolean }
   | { kind: "exit"; organ: OrganId; closing: boolean; closed: boolean }
-  /** The nearest vessel out of a closing organ. */
-  | { kind: "way" }
+  /** The next spot on the way out of a burning organ (`into` false) or into the last circle. */
+  | { kind: "way"; into: boolean }
   | { kind: "spore"; name: string }
   | { kind: "ping"; name: string }
 );
@@ -144,7 +144,8 @@ export interface HudState {
   body: { x: number; y: number; r: number } | null;
   /** One line of help, or null. */
   hint: string | null;
-  spectating: string | null;
+  /** Set while not playing: what happened, and whom one looks at. `again` offers another match. */
+  out: { title: string; text: string; again: boolean } | null;
 }
 /** `loop` is 0..1 along the large vessels, starting at the heart. `u` and `v` (-1..1) are the place inside the organ. */
 export type MapSpot = { organ: OrganId; u: number; v: number } | { organ: null; loop: number };

@@ -242,7 +242,7 @@ export class MarkerLayer {
       case "cell": return this.cell(p);
       case "sick": return this.sick(p, m);
       case "exit": return this.exit(p, m, next, fleeing);
-      case "way": return this.way(p);
+      case "way": return this.way(p, m);
       case "spore": return this.spore(p, m.name);
       case "ping": return this.ping(p, m.name);
     }
@@ -505,8 +505,8 @@ export class MarkerLayer {
   }
 
   /** The nearest vessel out of an organ that is about to burn. */
-  private way(p: Placed): void {
-    this.plate(p, "Way out", "closing", true);
+  private way(p: Placed, m: Extract<Marker, { kind: "way" }>): void {
+    this.plate(p, m.into ? "To the circle" : "Way out", "closing", true);
   }
 
   private plate(p: Placed, label: string, state: "open" | "closing" | "closed", pulse: boolean): void {

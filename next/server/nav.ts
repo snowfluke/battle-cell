@@ -8,6 +8,8 @@ const SPACING = 13;
 const LINK = 25;
 /** A bit slimmer than a germ, so a link stays usable for one that hugs the wall. */
 const FIT = BODY_R * 0.9;
+/** How far behind a vessel's wall the sign of a way out stands. */
+const DOOR_DEPTH = 2.5;
 
 export interface Spot extends V3 {
   where: Where;
@@ -142,7 +144,8 @@ export class Nav {
       const tries = Math.round((volume / SPACING) ** 3 * 2.2);
       for (let i = 0; i < tries; i++) {
         const p = { x: o.c[0] + (rng() - 0.5) * volume, y: o.c[1] + (rng() - 0.5) * volume, z: o.c[2] + (rng() - 0.5) * volume };
-        if (space.clearance(TISSUE, p.x, p.y, p.z) < BODY_R + 0.35) continue;
+        // The corners of the search box reach into the neighbours.
+        if (this.world.organAt(p.x, p.y, p.z) !== organ || space.clearance(TISSUE, p.x, p.y, p.z) < BODY_R + 0.35) continue;
         let free = true;
         this.near(p, SPACING * 0.72, (id) => {
           if (this.spots[id].where === TISSUE) free = false;
@@ -195,8 +198,10 @@ export class Nav {
         const t = this.world.nearTube;
         if (d < 6.5 && t >= 0 && (data.tubes[t].kind === "capillary" || data.tubes[t].kind === "vein")) {
           this.world.tubeNormal(p.x, p.y, p.z, n);
-          const hit = space.beyond(TISSUE, { x: p.x - n.x * (d - 1), y: p.y - n.y * (d - 1), z: p.z - n.z * (d - 1) }, n.x, n.y, n.z, BODY_R);
-          if (hit?.where === TUBE) {
+          const wall = { x: p.x - n.x * (d - 1), y: p.y - n.y * (d - 1), z: p.z - n.z * (d - 1) };
+          const hit = space.beyond(TISSUE, wall, n.x, n.y, n.z, BODY_R);
+          // Some vessels lie too deep in the edge of the organ to swim up to.
+          if (hit?.where === TUBE && space.reach(TISSUE, p, wall, FIT) * gap(p, wall) > gap(p, wall) - 0.5) {
             let best = -1;
             let bestD = 16;
             this.near(hit.p, 16, (id, e) => {
@@ -206,9 +211,9 @@ export class Nav {
               }
             });
             if (best >= 0) {
-              const wall = data.organs[p.organ].wall + 0.5;
-              this.link(a, best, (d + bestD) / SWIM + wall);
-              this.link(best, a, (d + bestD) / SWIM + wall);
+              const push = data.organs[p.organ].wall + 0.5;
+              this.link(a, best, (d + bestD) / SWIM + push);
+              this.link(best, a, (d + bestD) / SWIM + push);
             }
           }
         }
@@ -268,11 +273,13 @@ export class Nav {
    */
   path(from: number, goal: number, extra: (id: number) => number = () => 0): number[] | null {
     if (from < 0 || goal < 0) return null;
-    this.run++;
     const target = this.spots[goal];
     // A guess that is sometimes too high finds good ways instead of the very best, and looks at a tenth of the spots.
     const pace = this.spots[from].organ !== target.organ ? 90 : 20;
-    const guess = (id: number) => gap(this.spots[id], target) / pace;
+    return this.search(from, (id) => id === goal, (id) => gap(this.spots[id], target) / pace, extra);
+  }
+  private search(from: number, found: (id: number) => boolean, guess: (id: number) => number, extra: (id: number) => number): number[] | null {
+    this.run++;
     const heap = this.heap;
     heap.clear();
     this.g[from] = 0;
@@ -281,9 +288,9 @@ export class Nav {
     heap.push(from, guess(from));
     for (let steps = 0; heap.size > 0 && steps < 30000; steps++) {
       const at = heap.pop();
-      if (at === goal) {
-        const out = [goal];
-        for (let k = this.came[goal]; k >= 0; k = this.came[k]) out.push(k);
+      if (found(at)) {
+        const out = [at];
+        for (let k = this.came[at]; k >= 0; k = this.came[k]) out.push(k);
         return out.reverse();
       }
       const base = this.g[at];
@@ -299,6 +306,48 @@ export class Nav {
       }
     }
     return null;
+  }
+
+  /**
+   * Where to swim next on the way from somewhere in the tissue, or in a cell, to the nearest spot that will do: the farthest point of that way
+   * that can be reached in a straight line. The sign on the screen goes there, so whoever simply follows it gets there. Null when there is no way.
+   */
+  guide(space: Space, from: V3, where: Where, goal: (s: Spot) => boolean): V3 | null {
+    const start = this.startOf(space, from, where);
+    if (start < 0) return null;
+    // Through a cell is slow and a last resort. One that has burst is no longer there.
+    const extra = (id: number) => (this.spots[id].where < 0 ? 0 : space.burst[this.spots[id].where] ? Infinity : 2.5);
+    const path = this.search(start, (id) => goal(this.spots[id]), () => 0, extra);
+    if (!path) return null;
+    if (where !== TISSUE) return this.spots[path.find((id) => this.spots[id].where !== where) ?? path[0]];
+    for (let i = path.length - 1; i > 0; i--) {
+      const last = this.spots[path[i - 1]];
+      const s = this.spots[path[i]].where === TUBE && last.where === TISSUE ? this.door(last) : this.spots[path[i]];
+      const k = space.reach(TISSUE, from, s, FIT);
+      if (k >= 1) return s;
+      // A vessel or a cell counts when the straight line ends at its wall: there one pushes through.
+      const end = { x: from.x + (s.x - from.x) * k, y: from.y + (s.y - from.y) * k, z: from.z + (s.z - from.z) * k };
+      if (s.where === TUBE ? gap(end, s) < DOOR_DEPTH + BODY_R + 1 : s.where >= 0 && this.world.cellDistance(s.where, end.x, end.y, end.z) < BODY_R + 0.6) return s;
+    }
+    // Nothing further is in plain sight. Whoever has reached the first spot goes on to the second all the same: the links between spots are sound.
+    return this.spots[path[path.length > 1 && gap(from, this.spots[path[0]]) < 2.5 ? 1 : 0]];
+  }
+  /** Straight through the vessel wall from a spot in the tissue that is linked to it. Pushing at a slant, or somewhere else, may meet a wall that holds. */
+  private door(p: Spot): Spot {
+    const n: V3 = { x: 0, y: 0, z: 0 };
+    const d = this.world.tube(p.x, p.y, p.z) + DOOR_DEPTH;
+    this.world.tubeNormal(p.x, p.y, p.z, n);
+    return { x: p.x - n.x * d, y: p.y - n.y * d, z: p.z - n.z * d, where: TUBE, organ: p.organ };
+  }
+  /** The spot to start from: the nearest one that is not behind something. */
+  private startOf(space: Space, from: V3, where: Where): number {
+    if (where !== TISSUE) return this.nearest(from, where);
+    const near: { id: number; d: number }[] = [];
+    this.near(from, 24, (id, d) => {
+      if (this.spots[id].where === TISSUE) near.push({ id, d });
+    });
+    near.sort((a, b) => a.d - b.d);
+    return near.find(({ id }) => space.reach(TISSUE, from, this.spots[id], FIT) >= 1)?.id ?? this.nearest(from, where);
   }
 
   /**

@@ -41,6 +41,8 @@ export class Fighter {
   firing = false;
   /** A prion's ray: who it is on, and for how long. */
   rayOn: Fighter | null = null;
+  /** People only: where to swim next to get out of a burning organ, or into the last circle. */
+  way: V3 | null = null;
   rayT = 0;
   /** A drill or an injection under way: seconds left and who it is for. */
   lungeT = 0;

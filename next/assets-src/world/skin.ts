@@ -2,6 +2,11 @@ import { mesh, prune, solveFlow, spread, tree, wind, type Net, type Recipe } fro
 import { add, cross, dist, mix, norm, quatTo, rope, spline, sub, type P, type PR } from "./vec.ts";
 
 const HALF: P = [140, 62, 120];
+/**
+ * Height of the membrane the epidermis stands on. Germs live below it: the lowest cells bulge through and can be entered from there, the
+ * layers above are only seen while the needle passes. A space between those would be a maze under a ceiling, with nothing in it to find.
+ */
+const MEMBRANE = 35;
 
 /**
  * The inner forearm where the mosquito bites. Living epidermis on top, two to three cells deep, over the loose dermis:
@@ -15,7 +20,7 @@ export const skin: Recipe = {
   radius: 215,
   wall: 0.3,
   build(b) {
-    b.boxRoom([0, 0, 0], HALF);
+    b.boxRoom([0, (MEMBRANE - HALF[1]) / 2, 0], [HALF[0], (MEMBRANE + HALF[1]) / 2, HALF[2]]);
     /** Underside of the epidermis: pegs of cells reach down between the tips of the dermis. */
     const under = (x: number, z: number) => 19 + 7 * Math.sin(x * 0.047 + 1.1) * Math.cos(z * 0.055) + 4 * Math.sin(x * 0.09 - z * 0.07);
 
@@ -59,11 +64,10 @@ export const skin: Recipe = {
           const z = (k + (layer % 2) * 0.4) * step * 0.9 + b.range(-1.2, 1.2);
           if (Math.abs(x) > HALF[0] - 8 || Math.abs(z) > HALF[2] - 8) continue;
           const y = under(x, z) + 11.5 + layer * 18.5 - (layer === 2 ? 2 : 0);
-          // They go on into the ceiling, as skin does: a gap above the last layer would be an attic to get lost in.
           if (y - flat > HALF[1] - 1) continue;
           const p: P = [x, y, z];
           if (!clearOfNeedle(p, 11)) continue;
-          b.cell({ type: layer === 2 ? "flatcell" : "skincell", p, r: [10.4, flat, 9.6], q: quatTo([b.range(-0.12, 0.12), b.range(-0.1, 0.1), 1], b.range(-0.1, 0.1)), box: true, enter: layer < 2 && y < HALF[1] - 4 });
+          b.cell({ type: layer === 2 ? "flatcell" : "skincell", p, r: [10.4, flat, 9.6], q: quatTo([b.range(-0.12, 0.12), b.range(-0.1, 0.1), 1], b.range(-0.1, 0.1)), box: true, enter: y - flat < MEMBRANE - 2.5 });
         }
       }
     }

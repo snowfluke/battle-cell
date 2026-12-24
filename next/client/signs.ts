@@ -25,9 +25,11 @@ export interface Seen {
   meId: number | null;
   /** Id of the marked target, germ or immune cell. */
   locked: { germ: number | null; immune: number | null };
+  /** False for a spore and for someone who only watches: nothing here is for them to fetch. */
+  alive: boolean;
   /** Whether the player still gets something out of infecting. */
   hungry: boolean;
-  /** The vessel wall to swim to when this organ closes. */
+  /** Where to swim next to get out of a burning organ, or into the last circle. */
   way: V3 | null;
   pings: { by: string; at: V3 }[];
   /** Point out the player's own germ. */
@@ -41,6 +43,8 @@ export class Signs {
   private readonly v = new THREE.Vector3();
   /** The one cell that carries the sign, kept until it is gone, so the sign does not jump about. */
   private cell = -1;
+  /** The place of the sign the crosshair is on, if it is one to swim to. */
+  under: V3 | null = null;
   constructor(private readonly space: Space) {}
 
   project(camera: THREE.PerspectiveCamera, p: V3, lift = 0): { x: number; y: number; behind: boolean } {
@@ -75,6 +79,15 @@ export class Signs {
   build(camera: THREE.PerspectiveCamera, s: Seen): Marker[] {
     const out: Marker[] = [];
     const { world } = this.space;
+    this.under = null;
+    // About seven degrees round the crosshair.
+    let reach = innerHeight * 0.11;
+    const swimTo = (p: { x: number; y: number; edge: boolean }, at: V3) => {
+      const d = Math.hypot(p.x - innerWidth / 2, p.y - innerHeight / 2);
+      if (p.edge || d > reach) return;
+      reach = d;
+      this.under = at;
+    };
     const trunk = s.where === TUBE && world.organAt(s.eye.x, s.eye.y, s.eye.z) < 0;
     const here = world.organAt(s.eye.x, s.eye.y, s.eye.z);
 
@@ -87,7 +100,10 @@ export class Signs {
       if (g.life === "spore") {
         if (g.side !== "mate") continue;
         const p = this.spot(camera, g, 1.8, d, true);
-        if (p) out.push({ ...p, kind: "spore", name: g.name });
+        if (p) {
+          out.push({ ...p, kind: "spore", name: g.name });
+          swimTo(p, g);
+        }
         continue;
       }
       if (g.side === "mate" || d > SHOW.foe) continue;
@@ -122,7 +138,7 @@ export class Signs {
       const p = this.spot(camera, c, IMMUNE[c.kind].r * 1.05 + 0.8, d, after);
       if (p) out.push({ ...p, kind: "immune", name: IMMUNE[c.kind].name, mood: c.mood, onMe: c.onMe, health: c.health, friendly: c.side !== "foe" });
     }
-    s.items
+    if (s.alive) s.items
       .filter((i) => i.where === s.where)
       .map((i) => ({ i, d: gap(i, s.eye) }))
       .filter((x) => x.d < SHOW.item)
@@ -130,7 +146,9 @@ export class Signs {
       .slice(0, MOST_ITEMS)
       .forEach(({ i, d }) => {
         const p = this.spot(camera, i, 0, d, false);
-        if (p) out.push({ ...p, kind: "item", item: i.kind });
+        if (!p) return;
+        out.push({ ...p, kind: "item", item: i.kind });
+        swimTo(p, i);
       });
     for (const c of s.sick) {
       const [x, y, z] = world.data.cells[c.cell].p;
@@ -147,7 +165,10 @@ export class Signs {
         const [x, y, z] = world.data.cells[cell].p;
         const d = Math.max(0, world.cellDistance(cell, s.eye.x, s.eye.y, s.eye.z));
         const p = this.spot(camera, { x, y, z }, 0, d, true);
-        if (p) out.push({ ...p, kind: "cell" });
+        if (p) {
+          out.push({ ...p, kind: "cell" });
+          swimTo(p, { x, y, z });
+        }
       }
     } else this.cell = -1;
     if (trunk) {
@@ -163,12 +184,17 @@ export class Signs {
         .forEach(({ i, at, d }) => {
           const p = this.spot(camera, at, 0, d, true);
           const st = organStatus(s.fever, i, s.tick);
-          if (p) out.push({ ...p, kind: "exit", organ: ORGANS[i], closing: st === "closing", closed: st === "closed" });
+          if (!p) return;
+          out.push({ ...p, kind: "exit", organ: ORGANS[i], closing: st === "closing", closed: st === "closed" });
+          swimTo(p, at);
         });
     }
-    if (s.way && s.where === TISSUE) {
+    if (s.way) {
       const p = this.spot(camera, s.way, 0, gap(s.way, s.eye), true);
-      if (p) out.push({ ...p, kind: "way" });
+      if (p) {
+        out.push({ ...p, kind: "way", into: organStatus(s.fever, here, s.tick) === "last" });
+        swimTo(p, s.way);
+      }
     }
     if (s.tag) {
       const p = this.spot(camera, s.tag, 2.3, 0, false);
@@ -176,7 +202,10 @@ export class Signs {
     }
     for (const g of s.pings) {
       const p = this.spot(camera, g.at, 0, gap(g.at, s.eye), true);
-      if (p) out.push({ ...p, kind: "ping", name: g.by });
+      if (p) {
+        out.push({ ...p, kind: "ping", name: g.by });
+        swimTo(p, g.at);
+      }
     }
     return out;
   }

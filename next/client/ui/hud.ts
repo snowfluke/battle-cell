@@ -202,7 +202,11 @@ export class Hud {
       setText(this.progress.lastElementChild as HTMLElement, me.progressText);
     }
     show(this.watch, me === null);
-    if (me === null) setText(this.watchName, s.spectating === null ? "" : `Watching ${s.spectating}`);
+    if (s.out) {
+      setText(byId("watch-note"), s.out.title);
+      setText(this.watchName, s.out.text);
+      show(byId("watch-again"), s.out.again);
+    }
 
     this.age(dt);
     this.measure(dt);

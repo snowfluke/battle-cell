@@ -6,7 +6,6 @@ import { gap, yawOf, pitchOf, type V3 } from "../shared/math.ts";
 import { decodeInput, decodeSnapshot, encodeInput, encodeSnapshot } from "../shared/protocol.ts";
 import { GERM, GERMS, INFECT_SECONDS, REVIVE_SECONDS, TICK_HZ, type Germ, type Mode } from "../shared/rules.ts";
 import { ORGANS, TISSUE, TUBE, type World } from "../shared/world.ts";
-import { wayOut } from "../shared/wayout.ts";
 import { loadBody } from "../server/body-file.ts";
 import type { Fighter } from "../server/fighter.ts";
 import { Match } from "../server/match.ts";
@@ -390,21 +389,63 @@ test("organs close in pairs, never the skin first, and the last circle shrinks t
   }
 });
 
-test("from anywhere in an organ there is a vessel to swim to", () => {
-  const m = quiet(["virus"]);
-  for (let organ = 0; organ < 5; organ++) {
-    let straight = 0;
-    const list = nav.tissue[organ].filter((_, i) => i % 40 === 0);
-    for (const id of list) {
-      const p = nav.spots[id];
-      const way = wayOut(m.space, p);
-      expect(way).not.toBeNull();
-      if (way && m.space.reach(TISSUE, p, way, 0.8) * gap(p, way) > gap(p, way) - 3) straight++;
+/** Swims straight at a point, as someone would who only follows the sign. */
+const towards = (f: Fighter, p: V3): Partial<Input> => ({ ...look(f.body, p), mz: 1 });
+
+test("whoever simply follows the sign gets out of a burning organ", () => {
+  for (const [organ, id] of ORGANS.entries()) {
+    const m = quiet(["virus", "virus"]);
+    const [me, other] = m.fighters;
+    put(other, nav.spots[nav.tissue[(organ + 1) % 5][0]]);
+    // The order of closing is made up so that this one is on its last seconds.
+    m.fever.order = [organ, ...m.fever.order.filter((o) => o !== organ)];
+    const starts = nav.tissue[organ].filter((_, i, all) => i % Math.ceil(all.length / 36) === 0);
+    const times: number[] = [];
+    for (const start of starts) {
+      m.tickNo = m.fever.at[0] - 20 * TICK_HZ;
+      put(me, nav.spots[start]);
+      me.health = other.health = 1e6;
+      me.way = null;
+      const t = run(m, 40, () => m.receive(me, still(me.way ? towards(me, me.way) : {})), () => me.where === TUBE);
+      times.push(t ?? Infinity);
     }
-    console.log(`${ORGANS[organ]}: straight way out from ${Math.round((100 * straight) / list.length)}% of the places`);
-    expect(straight / list.length).toBeGreaterThan(0.5);
+    times.sort((a, b) => a - b);
+    const out = times.filter((t) => t < Infinity).length;
+    console.log(`${id}: ${out} of ${times.length} get out, half within ${times[times.length >> 1].toFixed(1)} s, nine in ten within ${times[Math.floor(times.length * 0.9)].toFixed(1)} s`);
+    expect(out / times.length, id).toBeGreaterThan(0.94);
+  }
+}, 30_000);
+
+test("whoever is in the blood of a burning organ stays in it, even when swimming ahead", () => {
+  const m = quiet(["virus"]);
+  for (const organ of [0, 2, 4]) {
+    m.space.shut.fill(0);
+    m.space.shut[organ] = 1;
+    for (const id of nav.vessels[organ].filter((_, i, all) => i % Math.ceil(all.length / 12) === 0)) {
+      const b = newBody(nav.spots[id].x, nav.spots[id].y, nav.spots[id].z, TUBE);
+      for (let t = 0; t < 20 * TICK_HZ; t++) stepBody(b, still({ mz: 1, yaw: id, pitch: (id % 5) / 5 - 0.4 }), m.space, { speed: 1, rooted: false });
+      expect(b.where).toBe(TUBE);
+    }
   }
 });
+
+test("the sign also leads into the last circle", () => {
+  const m = quiet(["virus", "virus"]);
+  const [me, other] = m.fighters;
+  const last = m.fever.order[4];
+  put(other, nav.spots[nav.tissue[(last + 1) % 5][0]]);
+  let arrived = 0;
+  const starts = nav.tissue[last].filter((_, i, all) => i % Math.ceil(all.length / 24) === 0);
+  for (const start of starts) {
+    m.tickNo = m.fever.at[4] + 20 * TICK_HZ;
+    put(me, nav.spots[start]);
+    me.health = other.health = 1e6;
+    const t = run(m, 40, () => m.receive(me, still(me.way ? towards(me, me.way) : {})), () => gap(me.body, m.circle) < m.circle.r);
+    if (t !== null) arrived++;
+  }
+  console.log(`last circle: ${arrived} of ${starts.length} get there`);
+  expect(arrived / starts.length).toBeGreaterThan(0.85);
+}, 30_000);
 
 test("a teammate's spore wakes when someone stays with it", () => {
   const m = quiet(["virus", "fungus", "amoeba"], "duo", [0, 0, 1]);

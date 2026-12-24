@@ -1,5 +1,5 @@
 import { newBody, stepBody, BTN, type Input, type Limits } from "../shared/body.ts";
-import { circleAt, closedCount, feverDps, medicineAt, shutOrgans } from "../shared/fever.ts";
+import { circleAt, closedCount, feverDps, medicineAt, organStatus, shutOrgans } from "../shared/fever.ts";
 import { ITEM_WEIGHTS, MEMBRANE_PIECE, SUGAR_HEAL, TAKE_REACH, WEAPONS, isWeapon, type Item, type ItemKind } from "../shared/items.ts";
 import { clamp, gap, lookDir, makeRng, type Rng, type V3 } from "../shared/math.ts";
 import { NEEDLE_R, needleTip, riderAt } from "../shared/needle.ts";
@@ -24,6 +24,8 @@ export interface Entrant {
   team: number;
   touch: boolean;
 }
+/** Ticks between two looks for the way out. */
+const GUIDE_EVERY = 8;
 const MAX_QUEUE = 12;
 /** Inputs that may wait their turn, to even out a line that delivers in bursts. */
 const KEEP_QUEUED = 2;
@@ -226,7 +228,10 @@ export class Match {
         continue;
       }
       if (f.mind) this.play(f, f.mind.think(this, f));
-      else this.playQueued(f);
+      else {
+        this.playQueued(f);
+        if ((this.tickNo + f.id) % GUIDE_EVERY === 0) f.way = this.wayFor(f);
+      }
       if (f.life !== "alive") continue;
       f.cooldown = count(f.cooldown);
       tickTrait(this, f);
@@ -242,6 +247,18 @@ export class Match {
     if (this.tickNo > this.emptyTick && this.tickNo % (22 * TICK_HZ) === 0) this.emit({ e: "say", text: PATIENT_LINES[Math.floor(this.rng() * PATIENT_LINES.length)] });
     for (const f of this.fighters) f.remember(this.tickNo);
     this.checkEnd();
+  }
+
+  /** Where someone has to swim next who must get out of a burning organ, or into the last circle. */
+  private wayFor(f: Fighter): V3 | null {
+    const organ = this.organOf(f.body);
+    if (f.life !== "alive" || organ < 0) return null;
+    const status = organStatus(this.fever, organ, this.tickNo);
+    if (status === "closing" || status === "closed") return f.where === TUBE ? null : this.nav.guide(this.space, f.body, f.where, (s) => s.where === TUBE);
+    if (status !== "last" || this.tickNo < this.fever.at[4]) return null;
+    const c = this.circle;
+    if (gap(f.body, c) < c.r * 0.8) return null;
+    return this.nav.guide(this.space, f.body, f.where, (s) => s.where === TISSUE && gap(s, c) < Math.max(8, c.r * 0.6)) ?? c;
   }
 
   /** The immune system notices noise. */
@@ -649,7 +666,7 @@ export class Match {
     const lim = this.limits(f);
     return {
       ack: f.ack, body: f.body, speed: lim.speed, rooted: lim.rooted, weapon: f.weapon, alert: f.alert, traitIn: f.traitCd,
-      progress: f.where >= 0 ? (this.sick.get(f.where)?.progress ?? 0) : f.reviveT / REVIVE_SECONDS,
+      progress: f.where >= 0 ? (this.sick.get(f.where)?.progress ?? 0) : f.reviveT / REVIVE_SECONDS, way: f.life === "alive" ? f.way : null,
     };
   }
 }

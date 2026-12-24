@@ -6,7 +6,6 @@ import { angleDelta, clamp, gap, len3, makeRng, pitchOf, yawOf, type Rng, type V
 import type { GameEvent } from "../shared/protocol.ts";
 import { ASSIST, GERMS, TICK_HZ, type Mode } from "../shared/rules.ts";
 import { ORGANS, TISSUE, TUBE } from "../shared/world.ts";
-import { wayOut } from "../shared/wayout.ts";
 import { preyOf } from "../server/combat.ts";
 import type { Fighter } from "../server/fighter.ts";
 import { Match } from "../server/match.ts";
@@ -74,7 +73,6 @@ class Newcomer {
     return input(f.where >= 0 ? 0 : seen.foe && d < range * 0.5 ? 0 : 1, buttons);
   }
   private markedFor = 0;
-  private exit: V3 | null = null;
 
   private want(m: Match, f: Fighter): { p: V3; foe: boolean } {
     const b = f.body;
@@ -110,11 +108,7 @@ class Newcomer {
     // Tissue. Danger first, as the screen shouts about it: into the nearest vessel.
     const s = here >= 0 ? organStatus(m.fever, here, m.tickNo) : "open";
     const left = here >= 0 ? (m.fever.at[m.fever.order.indexOf(here)] - m.tickNo) / TICK_HZ : 99;
-    if (s === "closed" || (s === "closing" && left < 20)) {
-      if (m.tickNo % 20 === 0 || !this.exit) this.exit = wayOut(m.space, b);
-      if (this.exit) return { p: this.exit, foe: false };
-    }
-    if (s === "last" && feverDps(m.fever, world, b, m.tickNo) > 0) return { p: m.circle, foe: false };
+    if (f.way && (s === "closed" || (s === "closing" && left < 20) || (s === "last" && feverDps(m.fever, world, b, m.tickNo) > 0))) return { p: f.way, foe: false };
     let best: { p: V3; foe: boolean } | null = null;
     let bestD = 1e9;
     for (const o of m.fighters) {

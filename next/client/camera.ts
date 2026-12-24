@@ -52,7 +52,7 @@ export class ChaseCamera {
       return where === TUBE ? world.tube(x, y, z) < OUTSIDE.tube : world.cellDistance(where, x, y, z) < OUTSIDE.cell;
     };
     // With the edge of the organ right behind the player it comes all the way in. Outside the edge there is nothing to see.
-    let k = 0;
+    let k = far === undefined ? 0 : 1;
     while (k < 1 && free(k + 0.05)) k += 0.05;
     const arm = Math.min(1, k) * want;
     // In quickly, out slowly. A distance set by hand counts at once.

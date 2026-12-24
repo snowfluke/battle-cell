@@ -249,6 +249,20 @@ void main() {
   frag = vec4(tone(foggy(col, vWorld)), 1.0);
 }`;
 
+/** The edge of the last circle: a ball of heat around what is still safe. */
+export const DOME_VERT = /* glsl */ `out vec3 vWorld; out vec3 vN; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vWorld = w.xyz; vN = position; gl_Position = projectionMatrix * viewMatrix * w; }`;
+export const DOME_FRAG = /* glsl */ `
+in vec3 vWorld; in vec3 vN; out vec4 frag;
+void main() {
+  float d = distance(uCam, vWorld);
+  float rim = 1.0 - abs(dot(normalize(vN), normalize(uCam - vWorld)));
+  // Heat that rises: slow tongues, brighter along their edges.
+  float n = textureLod(uNoise, vWorld * vec3(0.016, 0.010, 0.016) - vec3(0.0, uTime * 0.035, 0.0), 0.0).g;
+  float tongue = smoothstep(0.46, 0.56, n) - 0.6 * smoothstep(0.58, 0.74, n);
+  float a = (0.10 + 0.42 * tongue + 0.4 * rim * rim) * (1.0 - 0.7 * hazeAt(d * 0.7)) * smoothstep(1.0, 7.0, d);
+  frag = vec4(mix(vec3(1.0, 0.30, 0.08), vec3(1.0, 0.72, 0.34), tongue) * a, a * 0.55);
+}`;
+
 /** The lit opening of a branch that leads to an organ. */
 export const RING_VERT = /* glsl */ `out vec3 vWorld; out vec2 vUv; void main(){ vUv = uv; vec4 w = modelMatrix * vec4(position, 1.0); vWorld = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`;
 export const RING_FRAG = /* glsl */ `

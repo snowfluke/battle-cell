@@ -49,7 +49,7 @@ loop. Organs are built by `assets-src/world/<organ>.ts` and dressed by `client/r
    says what happens to those who stay. A closed organ's vessels
    clamp shut, so the blood carries nobody into the fire. From the warning on, its vessel walls let germs in but not back out, blood
    runs 1.7 times faster there (fever widens vessels), and the view turns with the stream: whoever follows the "Way out" sign and just keeps swimming ahead gets out. The sign goes to the next spot in plain
-   sight on a way that exists (`Nav.guide`), and it also leads into the last circle. In the blood the fever does half its damage.
+   sight on a way that exists (`Nav.guide`), and it also leads into the safe zone of the last organ. In the blood the fever does half its damage.
    With one organ left, all blood goes there. Waves of medicine run through the great vessels, each stronger than the last.
 5. **Last organ.** Its fever closes in on one spot. Last team alive wins. About four minutes in all.
 
@@ -92,11 +92,13 @@ colour, shape and marker; markers are drawn on top of everything at a fixed size
 | Sick cell | glows lime for your team, magenta for an enemy | ring that fills, "Enemy inside" |
 | Way out of the blood | a ring of light in the opening | sign with the organ's name |
 | Way out of a burning organ | - | orange sign "Way out", at the vessel wall to push through |
-| Edge of the last circle | a wall of heat | "To the circle" for whoever is outside |
+| Edge of the last safe zone | a wall of heat | "Safe zone" for whoever is outside |
 
 A sign at the border of the screen has an arrow that points to where the thing is. Signs there make room for each other.
-Tested on two AI viewers who knew nothing about the game (no real people yet): 14 pictures, one answer each. You 28 of 28, enemies 62 of 62,
-teammates 35 of 36, immune cells 10 of 10 (three times the wrong kind). What they stumbled over is fixed since.
+Tested on AI viewers who knew nothing about the game and only saw pictures (no real people yet). Second round, two viewers, 14 pictures: you
+28 of 28, enemies 38 of 38, teammates 42 of 42, immune cells 8 of 8, items 16 of 16. Both misread the direction of a sign then, because of
+an arrow that pointed down at the spot. Signs in view now give a distance instead (micrometres, or seconds in the great vessels), and a third
+viewer went the right way in 10 of 10 pictures.
 
 Colours: you and healthy choices `#c4f22a` lime; enemies `#ff2e93` magenta (red would drown in blood); teammates `#39b6ff`; items `#ffc21a`; immune white with
 `#6b3cff`; danger `#ff2146`. Nothing in the scenery may come near these.

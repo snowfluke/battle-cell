@@ -209,6 +209,13 @@ flat in vec4 vA; flat in vec4 vB; flat in vec3 vSide; flat in vec3 vBase; flat i
 out vec4 frag;
 
 void main() {
+  // With the lens squeezed against a wall a germ would fill the screen. What is that near dissolves.
+  float nearness = distance(uCam, vWorld);
+#ifdef OUTLINE
+  // The outline is the far side of a larger shell, and would shine through the gaps.
+  nearness -= 2.4;
+#endif
+  if (nearness < 4.4 && dither() >= smoothstep(1.4, 4.4, nearness)) discard;
 #ifdef OUTLINE
   frag = vec4(tone(mix(vSide * 0.92, vec3(1.4), vB.y)), 1.0);
 #else

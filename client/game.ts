@@ -360,7 +360,7 @@ export class Game {
     this.doorT -= dt;
     const way = this.where === TISSUE ? latest.self?.way : null;
     if (way && this.doorT <= 0) {
-      this.doorT = 0.7;
+      this.doorT = 0.42; // often enough that there is always one to be seen
       // A sign alone does not show which of all those vessels it means. A little this side of its wall, or it would be hidden in there.
       const k = Math.min(1, 3 / Math.max(gap(way, this.at), 0.1));
       s.fx.spawn({ kind: "door", at: { x: way.x + (this.at.x - way.x) * k, y: way.y + (this.at.y - way.y) * k, z: way.z + (this.at.z - way.z) * k } });
@@ -640,8 +640,8 @@ export class Game {
     const upcoming = fever.at.findIndex((t, i) => i < 4 && t > tick);
     const next: HudState["next"] = upcoming >= 0
       ? { text: status === "closing" ? `Get out. ${ORGAN_TEXT[ORGANS[here]].name} burns in` : `${names(upcoming)} burn in`, seconds: seconds(fever.at[upcoming]), urgent: status === "closing" }
-      : !started ? { text: "The last circle shrinks in", seconds: seconds(fever.at[4]), urgent: status === "closed" }
-        : { text: status !== "last" ? `Get to the ${ORGAN_TEXT[ORGANS[fever.order[4]]].name.toLowerCase()}` : gap(circle, this.at) > circle.r ? "Get into the circle" : "The circle shrinks", seconds: seconds(fever.endTick), urgent: status !== "last" || gap(circle, this.at) > circle.r };
+      : !started ? { text: "The safe zone shrinks in", seconds: seconds(fever.at[4]), urgent: status === "closed" }
+        : { text: status !== "last" ? `Get to the ${ORGAN_TEXT[ORGANS[fever.order[4]]].name.toLowerCase()}` : gap(circle, this.at) > circle.r ? "Get into the safe zone" : "The safe zone shrinks", seconds: seconds(fever.endTick), urgent: status !== "last" || gap(circle, this.at) > circle.r };
 
     const marked = this.target.germ !== null;
     const full = self !== null && own !== undefined && own.level >= 5 && own.health >= own.maxHealth;
@@ -668,8 +668,8 @@ export class Game {
         }),
       },
       markers,
-      body: own?.life === "alive" ? this.s.chase.spot(this.at, 1.7) : null,
-      hint: this.s.world.missing ? `Loading the ${ORGAN_TEXT[this.s.world.missing].name.toLowerCase()}` : own?.life === "alive" || riding ? coach.hint({ place, closing: status === "closing", burning: status === "closed", outside: burning === "circle", condemned, foeMarked: marked, cellMarked: markers.some((m) => m.kind === "cell"), touch: controls.touch, trait: self && self.traitIn === 0 && own && this.traitFits(this.info[own.id].germ, germs) ? this.info[own.id].germ : null }) : null,
+      body: own?.life === "alive" || own?.life === "spore" ? this.s.chase.spot(this.at, 1.7) : null,
+      hint: this.s.world.missing ? `Loading the ${ORGAN_TEXT[this.s.world.missing].name.toLowerCase()}` : own?.life === "alive" || riding ? coach.hint({ place, closing: status === "closing", time: next?.seconds ?? 0, doomed: here >= 0 && upcoming >= 0 && seconds(fever.at[fever.order.indexOf(here)]) < 45 && status !== "last", burning: status === "closed", outside: burning === "circle", condemned, foeMarked: marked, cellMarked: markers.some((m) => m.kind === "cell"), touch: controls.touch, trait: self && self.traitIn === 0 && own && this.traitFits(this.info[own.id].germ, germs) ? this.info[own.id].germ : null }) : null,
       out: self && own?.life !== "spore" ? null : own?.life === "spore"
         ? { title: "You are a spore", text: `A teammate next to you wakes you.${this.sporeUntil > tick ? ` ${Math.ceil((this.sporeUntil - tick) / TICK_HZ)} s left` : ""}`, again: false }
         : { title: "You are out", text: watching === null ? "" : `Watching ${watching}`, again: !this.m.private },

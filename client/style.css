@@ -712,6 +712,16 @@ input[type="range"] {
   box-shadow: inset 0 0 20vmin 7vmin rgba(255, 106, 20, 0.85);
   animation: simmer 0.9s ease-in-out infinite alternate;
 }
+/* The colour medicine has on the body map. */
+#hud.medicated::after {
+  content: "";
+  box-shadow: inset 0 0 20vmin 7vmin rgba(120, 236, 255, 0.8);
+  animation: simmer 0.9s ease-in-out infinite alternate;
+}
+.medicated #warning {
+  background: #8ff6ff;
+  color: var(--ink);
+}
 #hud.hunted::before {
   content: "";
   box-shadow: inset 0 0 0 3px var(--danger), inset 0 0 8vmin rgba(255, 33, 70, 0.55);
@@ -901,10 +911,6 @@ input[type="range"] {
   font-size: 14px;
   line-height: 1.35;
   text-align: left;
-}
-/* A lesson can wait until nothing burns. */
-#hud:has(#warning:not([hidden])) #card {
-  display: none;
 }
 #card b {
   font-size: 16px;
@@ -1710,7 +1716,8 @@ input[type="range"] {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  #hud.burning::after {
+  #hud.burning::after,
+  #hud.medicated::after {
     animation: none;
   }
 }
@@ -1754,4 +1761,9 @@ input[type="range"] {
   .touch #hud #card {
     display: none;
   }
+}
+
+/* On a phone the patient keeps quiet while there is something to be told. */
+.touch #top:has(#hint:not([hidden])) #say {
+  display: none;
 }

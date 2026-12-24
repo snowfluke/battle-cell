@@ -22,7 +22,7 @@ export interface FeedEntry {
 
 const FEED_SECONDS = 6;
 const SAY_SECONDS = 3.8;
-const WARNING = { fever: "The fever is burning here. Swim to the way out.", circle: "The fever is burning here. Get into the circle.", medicine: "Medicine in this vessel. Get into an organ." } as const;
+const WARNING = { fever: "The fever is burning here. Swim to the way out.", circle: "The fever is burning here. Get into the safe zone.", medicine: "Medicine in this vessel. Get into an organ." } as const;
 
 interface Ability {
   root: HTMLButtonElement;
@@ -101,6 +101,8 @@ export class Hud {
   private readonly cards: { title: string; text: string; place: boolean }[] = [];
   private feedLines: { node: HTMLElement; left: number }[] = [];
   private numbers: Numbers[] = [];
+  /** A lesson is on the screen. Its time only runs then. */
+  private reading = false;
   private blows: Blow[] = [];
   private shock = 0;
   private avoid: Rect[] = [];
@@ -172,7 +174,8 @@ export class Hud {
     c.toggle("needle", needle && me !== null);
     c.toggle("locked", s.locked && me !== null && !needle);
     c.toggle("hunted", me?.hunted === true);
-    c.toggle("burning", s.burning !== null && me !== null);
+    c.toggle("burning", (s.burning === "fever" || s.burning === "circle") && me !== null);
+    c.toggle("medicated", s.burning === "medicine" && me !== null);
 
     this.status(s);
     show(this.warning, me !== null && s.burning !== null);
@@ -186,6 +189,10 @@ export class Hud {
     const watching = me === null && s.out?.again === true;
     if (watching && !this.controls.watching && document.pointerLockElement) document.exitPointerLock();
     this.controls.watching = watching;
+    // One thing to read at a time: on a phone a lesson waits until there is nothing to be told.
+    this.reading = this.cards.length > 0 && s.burning === null && !(this.controls.touch && s.hint !== null);
+    show(this.cardBox, this.reading);
+    c.toggle("has-card", this.reading);
     show(this.hint, s.hint !== null && !this.map.open);
     if (s.hint !== null) setText(this.hint, s.hint);
     // Under the thumbs' half of a phone it would sit on your own germ, so there it lives at the top.
@@ -273,7 +280,7 @@ export class Hud {
   private age(dt: number): void {
     if (this.bannerLeft > 0 && (this.bannerLeft -= dt) <= 0) show(this.bannerBox, false);
     if (this.sayLeft > 0 && (this.sayLeft -= dt) <= 0) show(this.sayBox, false);
-    if (this.cardLeft > 0 && (this.cardLeft -= dt) <= 0) this.nextCard();
+    if (this.reading && this.cardLeft > 0 && (this.cardLeft -= dt) <= 0) this.nextCard();
     for (const line of this.feedLines) if ((line.left -= dt) <= 0) line.node.remove();
     this.feedLines = this.feedLines.filter((l) => l.left > 0);
     for (const n of this.numbers) n.age += dt;
@@ -291,8 +298,8 @@ export class Hud {
     this.measureIn -= dt;
     if (this.measureIn > 0) return;
     this.measureIn = 0.5;
-    this.avoid = ["corner-left", "top", "corner-right", "hint", "vitals", "btn-attack", "btn-trait", "btn-dash", "stick", "watch", "progress"]
-      .map((id) => byId(id).getBoundingClientRect())
+    this.avoid = [...document.querySelectorAll("#corner-left, #top, #corner-right, #hint, #vitals, #btn-attack, #btn-trait, #btn-dash, #stick, #watch, #progress, #progress span")]
+      .map((e) => e.getBoundingClientRect())
       .filter((r) => r.width > 0 && r.height > 0);
   }
 
@@ -376,8 +383,6 @@ export class Hud {
   }
   private showCard(): void {
     const card = this.cards[0];
-    show(this.cardBox, card !== undefined);
-    this.root.classList.toggle("has-card", card !== undefined);
     this.cardLeft = 0;
     if (!card) return;
     setText(this.cardBox.children[0] as HTMLElement, card.title);

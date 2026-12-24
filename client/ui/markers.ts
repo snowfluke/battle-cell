@@ -40,6 +40,10 @@ const FAINTEST: Record<Marker["kind"], number> = { foe: 0.85, mate: 0.95, immune
 const GERM_LIFT = 2.1;
 const GERM_HALF = 1.5;
 const CAMERA = { arm: 11, fovWide: 66, fovTall: 82 };
+/** One unit of the game, in every organ. */
+const MICROMETRES = 1.2;
+/** Units a second at which the great vessels carry a germ along. */
+const RIDE = 115;
 /** Room for a sign and the name under it, which is wider than it is tall. */
 const PAD = { x: 46, y: 32 };
 
@@ -194,6 +198,8 @@ export class MarkerLayer {
         }
       }
       if (taken(box)) {
+        // Of things to take that lie together, one sign is enough.
+        if (p.m.kind === "item") p.alpha = 0;
         p.named = false;
         // The one cell that is marked never looks switched off.
         if (p.rank < 8 && p.m.kind !== "cell") p.alpha *= 0.55;
@@ -212,10 +218,14 @@ export class MarkerLayer {
     g.globalAlpha = 1;
     if (this.fighting) {
       const { x, y, r } = this.fighting;
-      // Under it, away from the enemy's name, unless the bars are there.
-      const side = this.blocked(x, y + r + 24 - PAD.y, o.avoid) ? -1 : 1;
-      this.wedge(x, y + side * (r + 10), (-side * Math.PI) / 2, 6, COLOR.you);
-      this.text("You", x, y + side * (r + 25), 14, COLOR.you, 800);
+      // Under it if there is room, otherwise on the side where no enemy's name is.
+      const free = (px: number, py: number) => !this.blocked(px, py, o.avoid, 20) && !this.boxes.some((b) => px + 20 > b.left && px - 20 < b.right && py + 10 > b.top && py - 10 < b.bottom);
+      const spots = [[x, y + r + 25, x, y + r + 10, -Math.PI / 2], [x - r - 32, y, x - r - 11, y, 0], [x + r + 32, y, x + r + 11, y, Math.PI]] as const;
+      const spot = spots.find(([tx, ty]) => free(tx, ty));
+      if (spot) {
+        this.wedge(spot[2], spot[3], spot[4], 6, COLOR.you);
+        this.text("You", spot[0], spot[1], 14, COLOR.you, 800);
+      }
     }
     this.blows(o.blows);
     this.numbers(o.numbers);
@@ -360,9 +370,9 @@ export class MarkerLayer {
     g.restore();
   }
   /** Points from the middle of the screen to the sign: which way to turn. */
-  private arrow(p: Placed, gap: number, color: string): void {
+  private arrow(p: Placed, gap: number, color: string, size = 9): void {
     const a = Math.atan2(p.m.y - this.height / 2, p.m.x - this.width / 2);
-    this.wedge(p.x + Math.cos(a) * gap, p.y + Math.sin(a) * gap, a, 9, color);
+    this.wedge(p.x + Math.cos(a) * gap, p.y + Math.sin(a) * gap, a, size, color);
   }
   private bar(x: number, y: number, w: number, h: number, share: number, color: string, round: number): void {
     const g = this.g;
@@ -391,11 +401,23 @@ export class MarkerLayer {
       return;
     }
     if (m.walled) {
-      // Smelled rather than seen: no name to read, nothing to shoot at yet.
-      this.g.save();
-      this.g.globalAlpha *= 0.6;
-      this.wedge(p.x, p.y - 4, Math.PI / 2, 6 * p.k, COLOR.foe);
-      this.g.restore();
+      // There, but behind something: a wedge that is only an outline, struck through. No attack gets there yet.
+      const [r, y] = [7 * p.k, p.y - 6];
+      g.save();
+      g.globalAlpha *= 0.8;
+      g.beginPath();
+      g.moveTo(p.x, y + r);
+      g.lineTo(p.x - r * 0.85, y - r * 0.55);
+      g.lineTo(p.x + r * 0.85, y - r * 0.55);
+      g.closePath();
+      g.moveTo(p.x - r * 1.25, y + r * 0.85);
+      g.lineTo(p.x + r * 1.25, y - r * 0.95);
+      for (const [width, color] of [[5, COLOR.ink], [2, COLOR.foeText]] as const) {
+        g.lineWidth = width;
+        g.strokeStyle = color;
+        g.stroke();
+      }
+      g.restore();
       return;
     }
     if (m.locked) {
@@ -495,16 +517,16 @@ export class MarkerLayer {
 
   private cell(p: Placed): void {
     const g = this.g;
-    const r = 17 * p.k;
-    this.dot(p.x, p.y, r, null, COLOR.white, 2.5);
-    // Four chevrons pointing in: go inside.
-    for (let i = 0; i < 4; i++) {
+    const r = (p.m.edge ? 9 : 17) * p.k;
+    this.dot(p.x, p.y, r, p.m.edge ? "rgba(28,11,38,0.82)" : null, COLOR.white, 2.5);
+    // Four chevrons pointing in: go inside. Out of view there is only a small ring with an arrow, or it would seem to mark whatever it lies on.
+    for (let i = 0; i < 4 && !p.m.edge; i++) {
       const a = Math.PI / 4 + (i * Math.PI) / 2;
       this.wedge(p.x + Math.cos(a) * r, p.y + Math.sin(a) * r, a + Math.PI, 5.5 * p.k, COLOR.white);
     }
     g.fillStyle = COLOR.white;
     this.dot(p.x, p.y, 2.5, COLOR.white, COLOR.white, 1);
-    if (p.m.edge) this.arrow(p, r + 13, COLOR.white);
+    if (p.m.edge) this.arrow(p, r + 12, COLOR.white, 11);
     // The arrow may point down, where the word would be.
     const below = !p.m.edge || p.m.y < this.height / 2 || Math.abs(p.m.x - this.width / 2) > (p.m.y - this.height / 2) * 1.2;
     if (p.named) this.text("Infect", p.x, p.y + (below ? r + 12 : -r - 12), 13, COLOR.white, 800);
@@ -540,19 +562,27 @@ export class MarkerLayer {
 
   /** The nearest vessel out of an organ that is about to burn. */
   private way(p: Placed, m: Extract<Marker, { kind: "way" }>): void {
-    this.plate(p, m.into ? "To the circle" : "Way out", "closing", true);
+    this.plate(p, m.into ? "Safe zone" : "Way out", "closing", true);
   }
 
   private plate(p: Placed, label: string, state: "open" | "closing" | "closed", pulse: boolean): void {
     const g = this.g;
     const size = Math.round(13 * Math.max(0.92, p.k));
-    const w = this.measure(label, `800 ${size}px ${FONT}`) + 34;
+    // How far: in the true size of things, or in seconds where the blood brings one there and nothing has its true size. Out of view an arrow
+    // says which way to turn; in view the stem stands on the spot itself.
+    const far = state === "closed" ? "" : p.m.kind === "exit" ? ` in ${Math.max(1, Math.round(p.m.dist / RIDE))} s` : p.m.edge ? "" : ` ${Math.max(5, Math.round((p.m.dist * MICROMETRES) / 5) * 5)} µm`;
+    const lead = p.m.edge || state === "closed" ? 26 : 10;
+    const wide = this.measure(label, `800 ${size}px ${FONT}`);
+    const w = lead + wide + this.measure(far, `600 ${size - 1}px ${FONT}`) + 8;
     const h = size + 11;
     const grow = pulse ? 1.06 + 0.06 * Math.sin(this.time * 8) : 1;
     const x = clamp(p.x, (w * grow) / 2 + 6, this.width - (w * grow) / 2 - 6);
     const accent = state === "closed" ? COLOR.danger : state === "closing" ? COLOR.warm : COLOR.white;
+    // Whoever swims at it has the crosshair on it. The words make room, the stem stays.
+    const aimed = !p.m.edge && Math.abs(x - this.width / 2) < w / 2 + 12 && Math.abs(p.y - this.height / 2) < h / 2 + 14;
+    const y = aimed ? this.height / 2 - h / 2 - 16 : p.y;
     g.save();
-    g.translate(x, p.y);
+    g.translate(x, y);
     g.scale(grow, grow);
     g.beginPath();
     g.roundRect(-w / 2, -h / 2, w, h, 4);
@@ -568,11 +598,10 @@ export class MarkerLayer {
     }
     const fg = state === "closed" ? "#ff9aa8" : COLOR.ink;
     if (state === "closed") this.icon(ICON.close, -w / 2 + 14, 0, 16, fg, 3, 0);
-    else {
-      // Down to the spot itself, or towards it when it is out of view.
+    else if (p.m.edge) {
       g.save();
       g.translate(-w / 2 + 14, 0);
-      g.rotate(p.m.edge ? Math.atan2(p.m.y - this.height / 2, p.m.x - this.width / 2) : Math.PI / 2);
+      g.rotate(Math.atan2(p.m.y - this.height / 2, p.m.x - this.width / 2));
       this.icon(ICON.out, 0, 0, 16, fg, 3, 0);
       g.restore();
     }
@@ -580,10 +609,12 @@ export class MarkerLayer {
     g.font = `800 ${size}px ${FONT}`;
     g.textAlign = "left";
     g.textBaseline = "middle";
-    g.fillText(label, -w / 2 + 26, 1);
+    g.fillText(label, -w / 2 + lead, 1);
+    g.font = `600 ${size - 1}px ${FONT}`;
+    g.fillText(far, -w / 2 + lead + wide, 1);
     g.restore();
     // A stem down to the opening itself.
-    if (!p.m.edge) this.wedge(x, p.y + h / 2 + 7, Math.PI / 2, 6, accent);
+    if (!p.m.edge) this.wedge(x, y + h / 2 + 7, Math.PI / 2, 6, accent);
   }
 
   private spore(p: Placed, name: string): void {

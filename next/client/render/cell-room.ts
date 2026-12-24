@@ -3,7 +3,7 @@ import { packNorm, type CellData } from "../../shared/world.ts";
 import { ball } from "./ball.ts";
 import type { CellLook } from "./cells-view.ts";
 import type { OrganLook } from "./looks/look.ts";
-import { CELL_FRAG, CELL_VERT, INNER_FRAG, INNER_VERT, RAIL_VERT, lin, shader } from "./shaders.ts";
+import { CELL_FRAG, CELL_VERT, INNER_FRAG, INNER_VERT, RAIL_VERT, env, lin, shader } from "./shaders.ts";
 
 const MITO = 34;
 const VESICLES = 70;
@@ -114,6 +114,8 @@ export class CellRoom {
     const [rx, ry, rz] = data.r;
 
     this.membrane.scale.set(rx, ry, rz);
+    this.group.updateMatrixWorld(true);
+    env.uRoom.value.copy(this.membrane.matrixWorld).invert();
     const wall = this.membrane.material.uniforms;
     wall.uWallA.value = lin(look.cell.wall[0]);
     wall.uWallB.value = lin(look.cell.wall[1]);

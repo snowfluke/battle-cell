@@ -12,6 +12,9 @@ export const env = {
   /** The player's own germ. The scenery parts around it and never hides it. */
   uMe: { value: new THREE.Vector3(1e4, 0, 0) },
   uNoise: { value: null as THREE.Data3DTexture | null },
+  /** From the world into the cell the player is in, whose surface is at 1 there. Kind 0: in no cell, 1: a round one, 2: a packed one. */
+  uRoom: { value: new THREE.Matrix4() },
+  uRoomKind: { value: 0 },
 };
 
 export const COMMON = /* glsl */ `
@@ -318,7 +321,8 @@ void main() {
 }`;
 
 /** The edge of an organ: felted fibres, or a pavement of flat cells where that is what lines it, as in the air sacs. */
-export const SHEET_FRAG = /* glsl */ `
+export const SHEET_FRAG = /* glsl */ `${PACK_SHAPE}
+uniform mat4 uRoom; uniform float uRoomKind;
 in vec3 vWorld; in vec3 vN; in float vExtra; uniform vec3 uWallA; uniform vec3 uWallB; uniform sampler2D uTile; uniform float uPaved; uniform vec3 uNet; out vec4 frag;
 // Fibres running one way: long streaks at two sizes. Returns height and its slope across them.
 vec2 fibres(vec2 p, float seed) {
@@ -328,6 +332,12 @@ vec2 fibres(vec2 p, float seed) {
   return vec2(a * 0.65 + b * 0.35, (a2 - a) * 4.0);
 }
 void main() {
+  if (uRoomKind > 0.5) {
+    // Some cells stand in the wall. Whoever is in one of them must not find it running through the room.
+    vec3 q = (uRoom * vec4(vWorld, 1.0)).xyz;
+    if ((uRoomKind > 1.5 ? packShape(q).w : length(q)) < 1.04) discard;
+    partForPlayer(vWorld, 2.6);
+  }
   vec3 V = normalize(uCam - vWorld); vec3 N0 = normalize(vN); if (dot(N0, V) < 0.0) N0 = -N0;
   vec3 w = pow(abs(N0), vec3(4.0)); w /= w.x + w.y + w.z;
   // The plane the surface mostly lies in.
@@ -496,10 +506,11 @@ void main() {
 }`;
 
 /** A straight tube bent into a curve between three points, one instance each. `position` is the share of the way along and the place around. */
-export const RAIL_VERT = /* glsl */ `in vec3 aA; in vec3 aM; in vec3 aC; out vec3 vWorld; out vec3 vN; out vec3 vObj;
+export const RAIL_VERT = /* glsl */ `uniform vec3 uCam; in vec3 aA; in vec3 aM; in vec3 aC; out vec3 vWorld; out vec3 vN; out vec3 vObj;
 void main(){ float t = position.x; vec3 p = mix(mix(aA, aM, t), mix(aM, aC, t), t); vec3 d = normalize(mix(aM - aA, aC - aM, t) + 1e-5);
   vec3 u = normalize(cross(d, vec3(0.31, 0.9, 0.3))), v = cross(d, u); vec3 n = u * position.y + v * position.z;
-  vec4 w = modelMatrix * vec4(p + n * 0.045, 1.0); vWorld = w.xyz; vObj = p; vN = normalize(mat3(modelMatrix) * n); gl_Position = projectionMatrix * viewMatrix * w; }`;
+  float thin = smoothstep(0.7, 4.5, distance(uCam, (modelMatrix * vec4(p, 1.0)).xyz)); // Close to the lens it would turn into a beam.
+  vec4 w = modelMatrix * vec4(p + n * 0.045 * thin, 1.0); vWorld = w.xyz; vObj = p; vN = normalize(mat3(modelMatrix) * n); gl_Position = projectionMatrix * viewMatrix * w; }`;
 
 export const BODY_VERT = /* glsl */ `out vec3 vWorld; out vec3 vN; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vWorld = w.xyz; vN = normalize(mat3(modelMatrix) * normal); gl_Position = projectionMatrix * viewMatrix * w; }`;
 /** Germs are lit from inside and only half taken by the haze, so they never sink into the scenery. */

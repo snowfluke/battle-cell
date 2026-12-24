@@ -206,6 +206,7 @@ export class WorldView {
     env.uFogDensity.value = this.air.density;
 
     this.room.group.visible = where >= 0;
+    env.uRoomKind.value = where < 0 ? 0 : world.data.cells[where].box ? 2 : 1;
     if (where >= 0) {
       const data = world.data.cells[where];
       this.room.enter(where, data, this.look(ORGANS[data.organ]));

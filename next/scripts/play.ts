@@ -35,6 +35,8 @@ async function run(plan: string): Promise<void> {
   page.on("console", (m) => (m.type() === "error" || m.type() === "warning") && trouble.push(m.text().slice(0, 300)));
   page.on("pageerror", (e) => trouble.push(`ERROR ${e.message} ${e.stack?.split("\n")[1] ?? ""}`));
   await page.addInitScript(([g, m]) => localStorage.setItem("battlecell.settings", JSON.stringify({ name: "Tester", germ: g, mode: m, volume: 0.5 })), [germ, mode] as const);
+  // A headless page never gets the mouse. A player who has clicked the picture has it, and no longer sees the request to do so.
+  if (!touch) await page.addInitScript(() => Object.defineProperty(document, "pointerLockElement", { get: () => ((window as never as Handle).battlecell?.game()?.opening === false ? document.querySelector("canvas") : null) }));
   await page.goto(url);
   await page.waitForSelector("#menu:not([hidden])", { timeout: 20000 });
   await page.evaluate(async ([g, m]) => {
@@ -57,7 +59,7 @@ async function run(plan: string): Promise<void> {
     await page.evaluate(() => (window as never as Handle).battlecell.game()?.skip());
     await page.waitForFunction(() => (window as never as Handle).battlecell.game()?.opening === false, null, { timeout: 8000 });
   }
-  await page.evaluate(autopilot, stay);
+  await page.evaluate(autopilot, { stay, pointer: touch ? "touch" : "mouse" });
   const from = Date.now();
   for (const t of times.split(",").map(Number)) {
     await page.waitForTimeout(Math.max(0, from + t * 1000 - Date.now()));
@@ -75,7 +77,7 @@ interface Handle {
 }
 
 /** Runs inside the page. It only uses what the HUD is told: signs with a kind and a place on the screen. */
-function autopilot(stay: boolean): void {
+function autopilot({ stay, pointer }: { stay: boolean; pointer: string }): void {
   type Sign = { kind: string; x: number; y: number; dist: number; edge: boolean; mine?: boolean; closed?: boolean; closing?: boolean };
   type State = { self: { health: number; level: number; weapon: unknown } | null; place: { in: string; organ?: string }; markers: Sign[]; locked: boolean; kills: number; alive: number; hint: string | null };
   const w = window as never as { battlecell: { controls: { yaw: number; pitch: number }; stage: { chase: { camera: { fov: number; aspect: number } }; hud: { update(s: State, dt: number): void } }; game(): { at: { x: number; y: number; z: number } } | null }; pilot: { report(): string; truth(): unknown } };
@@ -98,7 +100,7 @@ function autopilot(stay: boolean): void {
     attackHeld = on;
     // The mouse button needs a locked pointer, which a headless page does not get. The on-screen button does the same.
     const b = document.getElementById("btn-attack") as HTMLElement;
-    b.dispatchEvent(new PointerEvent(on ? "pointerdown" : "pointerup", { bubbles: true, pointerId: 77, pointerType: "touch", clientX: 1, clientY: 1 }));
+    b.dispatchEvent(new PointerEvent(on ? "pointerdown" : "pointerup", { bubbles: true, pointerId: 77, pointerType: pointer, clientX: 1, clientY: 1 }));
   };
   let lost = 0;
   let spotted = 0;

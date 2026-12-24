@@ -257,6 +257,13 @@ in vec4 aColor; // rgb, seed
 in vec4 aHub; // where a net closes to
 out vec3 vWorld; out vec3 vN; out vec3 vColor; out float vAlong; out float vK; flat out int vMode;
 vec3 bezier(float t) { float s = 1.0 - t; return aA.xyz * s * s + aMid.xyz * 2.0 * s * t + aB.xyz * t * t; }
+// An arm: swells run along it, it ends in a soft knob, and both ends are round and closed.
+float arm(float whole, float reach, float age, float phase) {
+  float r = 1.0 + 0.8 * exp(-pow((whole - reach + 0.13) / 0.09, 2.0)) + 0.2 * sin(whole * 19.0 - age * 30.0 + phase) * (1.0 - whole * 0.5);
+  float tip = clamp((whole - reach + 0.15) / 0.15, 0.0, 1.0);
+  float root = 1.0 - clamp(whole / 0.08, 0.0, 1.0);
+  return r * sqrt(max(1.0 - tip * tip, 0.0)) * sqrt(max(1.0 - root * root, 0.0));
+}
 void main() {
   float age = uNow - aTime.x;
   float k = age / aTime.y;
@@ -288,30 +295,30 @@ void main() {
   }
   float whole = mix(aTime.z, aTime.w, t);
   float r = mix(aA.w, aB.w, t) * thick;
-  // A lash ends in a soft knob; threads end in a point.
+  // How much wider it gets per unit of length, for normals that follow the swells.
+  float slope = 0.0;
   if (mode == 0) {
-    r *= 1.0 + 1.15 * exp(-pow((whole - out_ + 0.13) / 0.09, 2.0)) + 0.24 * sin(whole * 19.0 - age * 30.0 + phase) * (1.0 - whole * 0.5);
-    // Closed, rounded ends.
-    float tip = clamp((whole - out_ + 0.15) / 0.15, 0.0, 1.0);
-    r *= sqrt(max(1.0 - tip * tip, 0.02)) * (0.55 + 0.45 * smoothstep(0.0, 0.1, whole));
+    float e = 0.012, length_ = max(distance(aA.xyz, aB.xyz) / span, 0.1);
+    slope = r * (arm(whole + e, out_, age, phase) - arm(whole - e, out_, age, phase)) / (2.0 * e * length_);
+    r *= arm(whole, out_, age, phase);
   }
   if (mode == 1) r *= smoothstep(out_, out_ - 0.14, whole) * 0.75 + 0.25;
   along = normalize(along + 1e-5);
   vec3 s1 = normalize(cross(along, vec3(0.31, 0.9, 0.29))), s2 = cross(along, s1);
   vec3 ring = s1 * position.x + s2 * position.y;
-  vWorld = c + ring * r; vN = ring; vColor = aColor.rgb; vAlong = whole; vK = k; vMode = mode;
+  vWorld = c + ring * r; vN = ring - along * slope; vColor = aColor.rgb; vAlong = whole; vK = k; vMode = mode;
   gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
 }`;
 const STRAND_FRAG = /* glsl */ `
 in vec3 vWorld; in vec3 vN; in vec3 vColor; in float vAlong; in float vK; flat in int vMode; out vec4 frag;
 void main() {
-  vec3 V = normalize(uCam - vWorld); vec3 N = normalize(vN); float ndv = max(dot(N, V), 0.0); float key = 0.5 + 0.5 * dot(N, uKey);
+  vec3 V = normalize(uCam - vWorld); vec3 N = normalize(vN) * (gl_FrontFacing ? 1.0 : -1.0); float ndv = max(dot(N, V), 0.0); float key = 0.5 + 0.5 * dot(N, uKey);
   vec3 col = vColor * (0.42 + 0.8 * key);
   if (vMode == 0) {
     // Cytoplasm: milky and grainy inside, its owner's colour along the edge.
     float grain = textureLod(uNoise, vWorld * 0.55, 0.0).b;
     col = mix(vColor, vec3(0.7, 0.74, 0.66), 0.42) * (0.3 + 0.75 * key) * (1.0 - 0.45 * smoothstep(0.5, 0.8, grain));
-    col = mix(col, vColor * 1.7, smoothstep(0.3, 0.8, 1.0 - ndv));
+    col = mix(col, vColor * 1.25, smoothstep(0.45, 0.85, 1.0 - ndv));
   }
   col += vec3(1.0) * pow(max(dot(N, normalize(uKey + V)), 0.0), 30.0) * 0.4 + vColor * pow(1.0 - ndv, 2.0) * 0.5;
   frag = vec4(tone(mix(col, foggy(col, vWorld), 0.6)), 1.0);
@@ -402,7 +409,7 @@ export class Fx {
     this.flaps = new Pool(new THREE.PlaneGeometry(2, 2, high ? 8 : 5, high ? 8 : 5), ["aCentre", "aDir", "aTime", "aColor"], high ? 72 : 36, shader(FLAP_VERT, FLAP_FRAG, u, { side: THREE.DoubleSide }), 0);
     this.shells = new Pool(ball(high ? 8 : 5), ["aCentre", "aTime", "aColor"], 10, shader(SHELL_VERT, SHELL_FRAG, u, over), 9);
     // A tube along z from 0 to 1, one unit in radius.
-    const tube = new THREE.CylinderGeometry(1, 1, 1, high ? 7 : 5, high ? 14 : 8, true).rotateX(Math.PI / 2).translate(0, 0, 0.5);
+    const tube = new THREE.CylinderGeometry(1, 1, 1, high ? 10 : 7, high ? 18 : 10, true).rotateX(Math.PI / 2).translate(0, 0, 0.5);
     this.strands = new Pool(tube, ["aA", "aB", "aMid", "aTime", "aColor", "aHub"], high ? 220 : 130, shader(STRAND_VERT, STRAND_FRAG, u, { side: THREE.DoubleSide }), 0);
     this.arcs = new Pool(new THREE.PlaneGeometry(2, 1, 1, 8), ["aA", "aB", "aTime", "aColor"], high ? 48 : 32, shader(ARC_VERT, ARC_FRAG, u, over), 11);
     for (const p of [this.flaps, this.strands, this.shells, this.sprites, this.arcs]) this.group.add(p.mesh);
@@ -685,7 +692,7 @@ export class Fx {
           const from = done / total;
           done += len;
           const to = done / total;
-          this.strand(b.pts[i], this.bent(b.pts[i], b.pts[i + 1], 0.22), b.pts[i + 1], 0.95 - from * 0.55, 0.95 - to * 0.55, STRAND.lash, 0.42, c, from, to);
+          this.strand(b.pts[i], this.bent(b.pts[i], b.pts[i + 1], 0.22), b.pts[i + 1], 0.66 - from * 0.26, 0.66 - to * 0.26, STRAND.lash, 0.42, c, from, to);
           // Small fingers close round what it caught.
           for (let f = 0; f < 3; f++) {
             const w = this.way();

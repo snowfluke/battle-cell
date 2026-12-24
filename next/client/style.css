@@ -918,15 +918,12 @@ input[type="range"] {
   border-radius: 50%;
   box-shadow: 0 0 0 1.5px var(--ink), inset 0 0 0 1.5px var(--ink);
 }
-/* In reach: the ring becomes a small diamond, so the change is seen without its colour. The frame round the target says the rest. */
+/* In reach: the frame round the target says it all. Only a dot is left here, so it does not cover the target's name. */
 .locked #reticle {
-  width: 14px;
-  height: 14px;
-  margin: -7px;
-  border-width: 3px;
-  border-color: var(--foe);
-  border-radius: 2px;
-  transform: rotate(45deg);
+  width: 7px;
+  height: 7px;
+  margin: -3.5px;
+  border-width: 3.5px;
 }
 #progress {
   position: absolute;

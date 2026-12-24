@@ -108,10 +108,17 @@ export function makeNeedleGeometry(length: number, sides = 40, rows = 34): THREE
 // ---------- The needle in the game ----------
 
 const VERT = /* glsl */ `
+uniform vec3 uCam; uniform vec3 uMe;
 in float part; in float seam;
-out vec3 vWorld; out vec3 vN; out vec3 vLocal; out float vPart; out float vSeam;
+out vec3 vWorld; out vec3 vN; out vec3 vLocal; out float vPart; out float vSeam; flat out float vGhost;
+// 1 for a point within the walls: from in there the needle would fill the whole picture.
+float within(vec3 p) {
+  vec3 axis = normalize(modelMatrix[1].xyz), d = p - modelMatrix[3].xyz;
+  float h = dot(d, axis);
+  return (1.0 - smoothstep(${NEEDLE_RADIUS.toFixed(1)}, ${(NEEDLE_RADIUS + 5).toFixed(1)}, length(d - axis * h))) * smoothstep(2.0, 10.0, h);
+}
 void main() {
-  vLocal = position; vPart = part; vSeam = seam;
+  vLocal = position; vPart = part; vSeam = seam; vGhost = max(within(uCam), within(uMe));
   vec4 w = modelMatrix * vec4(position, 1.0);
   vWorld = w.xyz; vN = mat3(modelMatrix) * normal;
   gl_Position = projectionMatrix * viewMatrix * w;
@@ -119,7 +126,7 @@ void main() {
 
 // Amber chitin: you can see through the middle of the wall, the edges are dense, and it shines where it is wet.
 const FRAG = /* glsl */ `
-in vec3 vWorld; in vec3 vN; in vec3 vLocal; in float vPart; in float vSeam;
+in vec3 vWorld; in vec3 vN; in vec3 vLocal; in float vPart; in float vSeam; flat in float vGhost;
 out vec4 frag;
 uniform vec3 uThin; uniform vec3 uThick;
 void main() {
@@ -146,6 +153,7 @@ void main() {
   float alpha = clamp(0.5 + edge * 0.5 + vSeam * 0.3 + spec, 0.0, 0.97);
   if (vPart > 2.5) alpha = 0.95;
   if (!gl_FrontFacing) alpha *= 0.8;
+  alpha *= 1.0 - 0.88 * vGhost;
   frag = vec4(tone(foggy(c, vWorld)), alpha);
 }`;
 

@@ -98,7 +98,8 @@ export class Signs {
       if (g.side === "me" || g.life === "riding") continue;
       const d = gap(g, s.eye);
       if (g.life === "spore") {
-        if (g.side !== "mate") continue;
+        // Only someone who is alive can wake a teammate.
+        if (g.side !== "mate" || !s.alive) continue;
         const p = this.spot(camera, g, 1.8, d, true);
         if (p) {
           out.push({ ...p, kind: "spore", name: g.name });

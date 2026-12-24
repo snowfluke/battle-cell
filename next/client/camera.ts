@@ -49,7 +49,9 @@ export class ChaseCamera {
       const z = at.z + dz * k;
       // Cells and vessels in the way dissolve. Only the edge of the organ stops the camera there.
       if (where === TISSUE) return world.room(x, y, z) > 0.5;
-      return where === TUBE ? world.tube(x, y, z) < OUTSIDE.tube : world.cellDistance(where, x, y, z) < OUTSIDE.cell;
+      if (where === TUBE) return world.tube(x, y, z) < OUTSIDE.tube;
+      const out = world.cellDistance(where, x, y, z);
+      return out < 0 || (out < OUTSIDE.cell && world.room(x, y, z) > 0.5);
     };
     // With the edge of the organ right behind the player it comes all the way in. Outside the edge there is nothing to see.
     let k = far === undefined ? 0 : 1;

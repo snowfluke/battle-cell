@@ -247,7 +247,8 @@ export class ResultsView {
   }
   render(standings: Standing[], me: number | null): void {
     const mine = standings.find((s) => s.members.some((m) => m.id === me));
-    const top = standings.slice(0, 5);
+    // A squad takes two lines, and the own team's row has to fit on a phone too.
+    const top = standings.slice(0, (standings[0]?.members.length ?? 1) > 2 ? 3 : 5);
     if (mine && !top.includes(mine)) top.push(mine);
     const winner = standings[0]?.members.map((m) => m.name).join(", ") ?? "";
     this.root.replaceChildren(

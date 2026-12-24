@@ -8,6 +8,7 @@ import { TISSUE, TUBE } from "../shared/world.ts";
 import { loadBody } from "../server/body-file.ts";
 import type { Fighter } from "../server/fighter.ts";
 import { Match } from "../server/match.ts";
+import { inviting, sceneOf } from "./scene.ts";
 
 /**
  * Made-up first-time players among bots:  bun scripts/newcomer.ts 240 [mouse|touch] [alone]
@@ -32,8 +33,6 @@ function onScreen(f: Fighter, yaw: number, pitch: number, p: V3): boolean {
   const [x, y, z] = [p.x - eye.x, p.y - eye.y, p.z - eye.z];
   return Math.abs(angleDelta(yaw, yawOf(x, z))) < 45 * RAD && Math.abs(pitchOf(x, y, z) - pitch) < 30 * RAD;
 }
-/** What lights up on the button. Riding on, or going back into the blood, is not what a beginner is after. */
-const inviting = (a: Act | null): string => (a === null || a.do === "blood" || a.do === "ride" ? "" : a.do === "enter" ? `cell ${a.cell}` : a.do);
 
 class Newcomer {
   readonly pilot: Pilot;
@@ -86,14 +85,8 @@ class Newcomer {
   }
 
   private scene(m: Match, f: Fighter): Scene {
-    const organ = m.organOf(f.body);
-    const { order, at } = m.fever;
-    return {
-      space: m.space, p: f.body, where: f.where, yaw: this.yaw, pitch: this.pitch, burning: organ >= 0 && m.space.leaving[organ] === 1, way: f.way,
-      taken: new Set([...m.sick].filter(([, s]) => s.by !== f).map(([c]) => c)),
-      refuge: this.fought && m.tickNo - this.fought.tick < 6 * TICK_HZ && this.fought.who.life === "alive" ? this.fought.who.where : -1,
-      spores: [], worth: (o) => order.indexOf(o) === order.length - 1 || (at[order.indexOf(o)] - m.tickNo) / TICK_HZ > 45, busy: this.holding && this.foe !== null && m.canBeHit(this.foe),
-    };
+    const refuge = this.fought && m.tickNo - this.fought.tick < 6 * TICK_HZ && this.fought.who.life === "alive" ? this.fought.who.where : -1;
+    return sceneOf(m, f, { yaw: this.yaw, pitch: this.pitch, refuge, busy: this.holding && this.foe !== null && m.canBeHit(this.foe) });
   }
   /** The same choice the screen makes: in a cell the button only lights up when there is danger. */
   private get shown(): Act | null {

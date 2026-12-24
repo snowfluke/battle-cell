@@ -68,8 +68,9 @@ test("every germ can kill with nothing but its own attack, in a few seconds", ()
       m.receive(me, still({ ...look(me.body, foe.body), buttons: BTN.attack, seenTick: m.tickNo }));
     }, () => foe.life === "dead");
     expect(t).not.toBeNull();
-    expect(t as number).toBeGreaterThan(2.2);
-    expect(t as number).toBeLessThan(9);
+    // Long enough to turn round and get away, too short to do that while one is being followed.
+    expect(t as number).toBeGreaterThan(1.4);
+    expect(t as number).toBeLessThan(5);
     expect(me.kills).toBe(1);
   }
 });
@@ -532,6 +533,14 @@ test("inputs and snapshots survive the wire", () => {
   });
   got.immune.forEach((c, k) => expect([c.kind, c.mood, c.target]).toEqual([sent.immune[k].kind, sent.immune[k].mood, sent.immune[k].target]));
   expect(got.mates).toHaveLength(sent.mates.length);
+  for (const to of ["blood", "zone", "cell"] as const) {
+    if (!sent.self) throw new Error("Whoever plays gets news of themselves");
+    const way = { x: me.body.x + 20, y: me.body.y - 10, z: me.body.z, to };
+    const { self } = decodeSnapshot(encodeSnapshot({ ...sent, self: { ...sent.self, way } }, me.body));
+    expect(self?.way?.to).toBe(to);
+    expect(self?.way?.x).toBeCloseTo(way.x, 1);
+  }
+  expect(decodeSnapshot(encodeSnapshot({ ...sent, self: sent.self && { ...sent.self, way: null } }, me.body)).self?.way).toBeNull();
 });
 
 test("only well-formed messages get through", () => {
@@ -540,6 +549,9 @@ test("only well-formed messages get through", () => {
   expect(parseClientMsg('{"t":"join","germ":"virus","mode":"__proto__"}')).toBeNull();
   expect(parseClientMsg('{"t":"join","name":"x","germ":"virus","tint":1,"code":"ABC","mode":"solo"}')).toBeNull();
   expect(parseClientMsg('{"t":"ping","x":1,"y":null,"z":2}')).toBeNull();
+  expect(parseClientMsg('{"t":"go","organ":2}')).toEqual({ t: "go", organ: 2 });
+  expect(parseClientMsg('{"t":"go","organ":-1}')).toEqual({ t: "go", organ: -1 });
+  for (const organ of ["5", "-2", "1.5", '"liver"', "null"]) expect(parseClientMsg(`{"t":"go","organ":${organ}}`)).toBeNull();
   expect(parseClientMsg("[]")).toBeNull();
   expect(parseClientMsg("{")).toBeNull();
 });

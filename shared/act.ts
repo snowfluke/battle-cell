@@ -76,6 +76,8 @@ const GAZE = 8;
 const STEADY = 3;
 /** Ticks in an organ's vessels after which a germ that the stream has brought there gets out by itself. */
 const OUT_BY_ITSELF = 75;
+/** Seconds it takes to get out. A vessel that has no room behind its wall by then has to be left now. */
+const TO_GET_OUT = 1;
 
 const at = (p: V3, d: V3, s: number): V3 => ({ x: p.x + d.x * s, y: p.y + d.y * s, z: p.z + d.z * s });
 const dot = (a: V3, b: V3): number => a.x * b.x + a.y * b.y + a.z * b.z;
@@ -296,9 +298,9 @@ export class Loop {
   }
   /**
    * Not in the great vessels: null. Otherwise the next opening that is worth it and can still be reached. `chosen` stays chosen until it is
-   * behind, or a rider would be sent back and forth between two of them.
+   * behind, or a rider would be sent back and forth between two of them. `any`: also one that can no longer be reached.
    */
-  next(p: V3, worth: (organ: number) => boolean, chosen = -1): Stop | null {
+  next(p: V3, worth: (organ: number) => boolean, chosen = -1, any = false): Stop | null {
     const here = this.inside(p);
     if (here === null) return null;
     let best: Stop | null = null;
@@ -309,7 +311,7 @@ export class Loop {
       if (s.organ === chosen && far > this.length - PAST && d < PAST) far -= this.length;
       if (!worth(s.organ) || (best && far >= best.far)) continue;
       const across = Math.sqrt(Math.max(0, d * d - far * far));
-      if (s.organ !== chosen && across > far * ACROSS + 25) continue;
+      if (!any && s.organ !== chosen && across > far * ACROSS + 25) continue;
       best = { organ: s.organ, mouth: s.mouth, into: s.into, far };
     }
     return best;
@@ -441,10 +443,10 @@ export class Pilot {
       else return doing;
     }
     if (s.where !== TUBE || organ >= 0) return null;
-    // Openings draw in whatever comes close, so whoever rides on keeps to the other side.
-    const past = this.past >= 0 ? this.loop.to(b, this.past) : null;
-    if (past !== null && past < TURN_OFF) return { dir: this.loop.besides(b, this.past), buttons: 0 };
     const { stop } = this;
+    // Openings draw in whatever comes close, so whoever wants to get off elsewhere keeps to the other side of those that come before.
+    const first = this.loop.next(b, () => true, stop?.organ ?? -1, true);
+    if (first && first.far < TURN_OFF && first.organ !== stop?.organ) return { dir: this.loop.besides(b, first.organ), buttons: 0 };
     if (!stop || stop.far > TURN_OFF) return null;
     return { dir: toward(b, gap(b, stop.mouth) < 70 ? stop.into : stop.mouth), buttons: stop.far < 200 ? BTN.act : 0 };
   }
@@ -467,12 +469,30 @@ export class Pilot {
     this.gaze = next?.do === "blood" ? this.gaze + 1 : 0;
     if (next?.do === "blood" && (this.outFor < 90 || this.gaze < GAZE)) next = cell(s, this.offer, this.wasAt) ?? next;
     // The place on the wall moves along with the stream, and a way goes on from spot to spot. A cell that comes in sight ends the search for one.
+    if (next?.do === "out" && s.where === TUBE && this.broughtFor !== null && this.goal < 0 && !this.lasts(s, next)) this.broughtFor = OUT_BY_ITSELF;
     if (this.going && next && this.going.do !== "enter" && (same(this.going, next) || (this.going.do === "way" && this.going.to === "cell" && next.do === "enter"))) this.going = next;
     const gone = this.offer === null || (this.offer.do === "enter" && s.space.burst[this.offer.cell] === 1);
     if (moved || gone || same(this.offer, next) || ++this.fresh >= STEADY) {
       this.fresh = 0;
       this.offer = next;
     }
+  }
+
+  /** Whether one could still get out a moment later, further down the stream. */
+  private lasts(s: Scene, now: Act): boolean {
+    const p = { x: s.p.x, y: s.p.y, z: s.p.z };
+    const f = { x: 0, y: 0, z: 0 };
+    const steps = 5;
+    for (let i = 0; i < steps; i++) {
+      s.space.flow(p, f);
+      const v = len3(f.x, f.y, f.z) || 1;
+      // Most people hold "ahead" and look along the stream.
+      const k = ((v + 14) / v) * (TO_GET_OUT / steps);
+      p.x += f.x * k;
+      p.y += f.y * k;
+      p.z += f.z * k;
+    }
+    return offer({ ...s, p }, now) !== null;
   }
 
   private carryOut(s: Scene, b: Body, act: Act): { dir: V3; buttons: number } | null {

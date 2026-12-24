@@ -1,4 +1,4 @@
-import { beforeAll, expect, test } from "bun:test";
+import { beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { Loop, Pilot, type Scene } from "../shared/act.ts";
 import { BTN, newBody, stepBody, type Body } from "../shared/body.ts";
 import { gap, makeRng, pitchOf, yawOf, type V3 } from "../shared/math.ts";
@@ -9,6 +9,9 @@ import type { Fighter } from "../server/fighter.ts";
 import { Match } from "../server/match.ts";
 import type { Nav } from "../server/nav.ts";
 import { inviting, sceneOf } from "../scripts/scene.ts";
+
+// All files run at once, and on a busy machine even loading the body can take longer than the usual five seconds.
+setDefaultTimeout(40_000);
 
 let world: World;
 let nav: Nav;

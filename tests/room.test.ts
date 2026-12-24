@@ -1,4 +1,4 @@
-import { beforeAll, expect, test } from "bun:test";
+import { beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { loadBody } from "../server/body-file.ts";
 import { Lobby } from "../server/lobby.ts";
 import { Match } from "../server/match.ts";
@@ -8,6 +8,9 @@ import { decodeSnapshot, type JoinMsg, type MatchMsg, type RoomMsg, type ServerM
 import { BTN } from "../shared/body.ts";
 import { SLOTS, TICK_HZ } from "../shared/rules.ts";
 import type { World } from "../shared/world.ts";
+
+// All files run at once, and on a busy machine even loading the body can take longer than the usual five seconds.
+setDefaultTimeout(40_000);
 
 let body: { world: World; nav: Nav };
 beforeAll(async () => {

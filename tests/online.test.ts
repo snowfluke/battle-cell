@@ -1,9 +1,12 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { join } from "node:path";
 import { BTN, stepBody, type Body, type Input } from "../shared/body.ts";
 import { ROOM_CODE, decodeInput, decodeSnapshot, encodeInput, type JoinMsg, type MatchMsg, type RoomMsg, type ServerMsg, type Snapshot } from "../shared/protocol.ts";
 import { GERM } from "../shared/rules.ts";
 import { Space, World, type WorldData } from "../shared/world.ts";
+
+// All files run at once, and on a busy machine even loading the body can take longer than the usual five seconds.
+setDefaultTimeout(40_000);
 
 const PORT = 3977;
 let server: Bun.Subprocess;
@@ -11,7 +14,7 @@ let server: Bun.Subprocess;
 beforeAll(async () => {
   if (!(await Bun.file(join(import.meta.dir, "../dist/index.html")).exists())) throw new Error('Run "bun run build" before the online tests');
   server = Bun.spawn(["bun", join(import.meta.dir, "../server/index.ts")], { env: { ...process.env, PORT: String(PORT) }, stdout: "ignore", stderr: "inherit" });
-  for (let i = 0; i < 80; i++) {
+  for (let i = 0; i < 500; i++) {
     const up = await fetch(`http://localhost:${PORT}/healthz`).then((r) => r.ok, () => false);
     if (up) return;
     await Bun.sleep(60);

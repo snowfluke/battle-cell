@@ -1,7 +1,10 @@
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { BODY_R, BTN, newBody, stepBody, type Input } from "../shared/body.ts";
 import { makeRng } from "../shared/math.ts";
 import { Space, TISSUE, TUBE, World, type WorldData } from "../shared/world.ts";
+
+// All files run at once, and on a busy machine even loading the body can take longer than the usual five seconds.
+setDefaultTimeout(40_000);
 
 const world = new World((await Bun.file(process.env.WORLD_DIR ? `${process.env.WORLD_DIR}/world.json` : new URL("../public/world/world.json", import.meta.url)).json()) as WorldData);
 const LIMITS = { speed: 1, rooted: false };

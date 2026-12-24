@@ -10,6 +10,8 @@ export interface Sample {
 const KEYS: Partial<Record<string, Action>> = {
   Space: "up", KeyC: "down", ControlLeft: "down", ControlRight: "down", ShiftLeft: "dash", ShiftRight: "dash", KeyE: "trait",
 };
+/** Keys somebody presses who wants to play. Others, like the ones for switching windows, must not catch the mouse. */
+const PLAYS = /^(Key[WASDEFCZ]|Arrow\w+|Space|Shift\w+)$/;
 /** Also means "let me out" while still in the needle. Swimming does not: whoever only tries the keys should not fall out by accident. */
 const LEAVES = BTN.up;
 
@@ -233,8 +235,8 @@ export class Controls {
       return;
     }
     if (e.repeat) return;
-    // Any key is reason enough to catch the mouse. Someone who starts with the keyboard would not know why it does not turn the view.
-    if (!this.watching && !this.reading && e.code !== "Escape" && document.pointerLockElement !== this.surface && !document.querySelector("dialog[open]")) this.lock();
+    // Reason enough to catch the mouse. Someone who starts with the keyboard would not know why it does not turn the view.
+    if (PLAYS.test(e.code) && !e.metaKey && !this.watching && !this.reading && document.pointerLockElement !== this.surface && !document.querySelector("dialog[open]")) this.lock();
     this.keys.add(e.code);
     if (action) {
       this.held |= BTN[action];

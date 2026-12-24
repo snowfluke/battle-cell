@@ -38,35 +38,39 @@ or stay until it breaks into a vein and let the blood take you.
 
 | Disease | Attack | Trait |
 |---|---|---|
-| Virus | **Virions** that chase their target | **Inject**: lunges and drinks health |
+| Virus | **Virions** that chase their target | **Drain**: lunges and drinks health |
 | Bacterium | **Toxin**, fast and far | **Divide**: a twin fights beside you |
 | Fungus | **Spores**, a cloud at everything in front | **Sprout**: threads hold everyone near |
 | Amoeba | **Lash**, one long arm that pulls its target in | **Engulf**: soaks up damage, then heals from it |
 | Malaria | **Drill**, straight at the target | **New Coat**: nearly invisible, and the immune system forgets you |
 | Prion | **Misfold ray**, stronger the longer it stays on | **Convert**: turns the nearest immune cell |
 
-- **Get into cells.** Swim against one and you squeeze in. Stay inside until it bursts: it heals you, makes you stronger and
-  spills two items. Inside, only killer T cells can get at you.
-- **Ride the blood.** Push through a vessel wall to get in, and push again to get out. The veins carry you to the great vessels, which
-  pass the heart, lungs, brain, skin, liver and spleen. Swim to the sign with an organ's name to visit it.
+- **One button does the rest.** `F`, or the orange button on a phone, always says what it does right now: infect this cell, leave the
+  blood, swim to the way out. Your germ then does it by itself while you look around and shoot.
+- **Infect cells.** One bursts after three seconds. That heals you, makes you stronger and spills two items. Inside, only killer T
+  cells can get at you, and enemies who come in after you.
+- **Ride the blood.** The great vessels pass the heart, lungs, brain, skin, liver and spleen. You get off at the next organ that is
+  worth it, and out of its vessels, without doing anything. Pick an organ on the body map to go to that one.
 - **Take what you find.** Touching is enough. Whatever has a golden bubble is of use to you. Weapons have a few charges, sugar heals,
   membrane is armour.
-- **Hold attack.** The germ nearest your crosshair is marked, and what you do goes for it.
+- **Hold attack.** The germ nearest your crosshair is marked, what you do goes for it, and your view follows it. A sharp swing of the
+  view lets go. With nobody in sight it turns you towards the nearest one.
 - **Stay quiet, or don't.** Fighting and infecting make the immune system notice you. Neutrophils follow you through walls, macrophages
   swallow what they reach, killer T cells kill the cell you hide in. Their home is the spleen, and so is the best loot.
-- **The fever** closes the organs in pairs, then shrinks what is left. Follow the "Way out" sign into a vessel and let the blood carry
-  you off. The patient complains.
+- **The fever** closes the organs in pairs, then shrinks what is left. The button takes you to the way out, and the blood carries you
+  off. The patient complains.
 - **Spores.** In a team, a dead germ leaves a spore. Stay with it for a moment to wake it.
 - **Late friends** who open the link during a match take over a living bot, on your team if there is one.
 
 | | Computer | Phone |
 |---|---|---|
 | Swim, look | WASD, mouse | left thumb, right thumb |
-| Up, down | Space, C | look that way |
+| Do what the button says | F | orange button |
 | Attack | left button | big button, or by itself (Settings) |
+| Up, down | Space, C | look that way |
 | Trait, dash | E or right button, Shift | buttons |
-| Body map | M | tap the small body |
-| Mark a spot for your team | Z or middle button | tap an organ on the body map |
+| Body map, pick an organ to go there | M | tap the small body |
+| Mark a spot for your team | Z or middle button | pick an organ on the body map |
 
 ### What is to scale
 
@@ -81,7 +85,7 @@ bun run dev                    # rebuilds the client on every page load
 bun run check                  # types, build, tests
 bun run fly                    # swim through the body without a server
 bun run sim 20 solo            # bot-only matches at full speed, to check balance
-bun run newcomer 20 touch      # how a made-up first-time player fares, to check that the game is not too hard
+bun run newcomer 48 touch      # how clumsy made-up beginners fare, to check that the game is neither too hard nor too easy
 bun run play out virus:phone:8,20 amoeba:desktop:5,30   # plays the real page and takes pictures (server must be running)
 bun run assets:world           # the inside of the body to public/world
 bun run assets:models          # Blender scripts to public/models
@@ -97,6 +101,7 @@ bun run assets:audio           # synthesiser to public/audio
 | `archive/` | Earlier versions, zipped. Delete them if you do not want them |
 
 Change weapons in `shared/items.ts`, diseases, immune cells and the fever in `shared/rules.ts`, and organs in `assets-src/world/`.
+If matches are too hard or too easy, `BOT_HITS.people` in `shared/rules.ts` is the one number to turn.
 [docs/design.md](docs/design.md) explains the ideas and the rules behind them.
 
 The person is built from Blender Studio's Human Base Meshes (CC0). The Rubik font is under the SIL Open Font License

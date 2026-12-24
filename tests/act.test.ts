@@ -19,7 +19,7 @@ beforeAll(async () => {
   ({ world, nav } = await loadBody());
 });
 const LIMITS = { speed: 1, rooted: false };
-const alone = (space: Space, b: Body, yaw = 0, pitch = 0): Scene => ({ space, p: b, where: b.where, yaw, pitch, burning: false, way: null, taken: new Set(), refuge: -1, spores: [], worth: () => true, busy: false });
+const alone = (space: Space, b: Body, yaw = 0, pitch = 0): Scene => ({ space, p: b, where: b.where, yaw, pitch, way: null, taken: new Set(), refuge: -1, spores: [], worth: () => true, busy: false });
 /** Moves one germ by a tick, with these keys held and the pilot in charge. */
 function swim(space: Space, b: Body, pilot: Pilot, keys = { mx: 0, mz: 1, yaw: 0, pitch: 0, buttons: 0 }): void {
   const { led: _, ...k } = pilot.drive(alone(space, b, keys.yaw, keys.pitch), b, keys);
@@ -184,6 +184,47 @@ test("an organ picked on the map is where the germ ends up", () => {
   console.log(`from the skin into the liver in ${(t / TICK_HZ).toFixed(0)} s`);
   expect(m.organOf(me.body)).toBe(liver);
   expect(me.where).not.toBe(TUBE);
+});
+
+test("a journey to an organ that starts to burn on the way ends somewhere else, and not in the blood for good", () => {
+  const space = new Space(world);
+  const liver = ORGANS.indexOf("liver");
+  const b = at(nav.spots[nav.trunk[0]], TUBE);
+  const pilot = new Pilot(world);
+  pilot.travel(liver);
+  for (let t = 0; t < 60 * TICK_HZ && b.where === TUBE; t++) {
+    if (t === TICK_HZ) space.leaving[liver] = 1;
+    const f = space.flow(b, { x: 0, y: 0, z: 0 });
+    swim(space, b, pilot, { mx: 0, mz: 0, yaw: yawOf(f.x, f.z), pitch: pitchOf(f.x, f.y, f.z), buttons: 0 });
+  }
+  expect(pilot.goal).toBe(-1);
+  expect(b.where).not.toBe(TUBE);
+});
+
+test("one press goes to a teammate's spore and stays until it wakes", () => {
+  const m = new Match("duo", [0, 0, 1].map((team, i) => ({ name: `P${i}`, germ: "virus" as const, tint: 0, team, touch: false })), 3, world, nav);
+  for (const f of m.fighters.slice(3)) {
+    f.setLife("alive");
+    f.setLife("dead");
+  }
+  m.immune.cells.length = 0;
+  const [me, mate] = m.fighters;
+  const spots = nav.tissue[0].map((i) => nav.spots[i]);
+  const from = spots.find((a) => spots.some((b) => Math.abs(gap(a, b) - 30) < 2 && m.space.reach(TISSUE, a, b, 1) >= 1)) as V3;
+  const to = spots.find((b) => Math.abs(gap(from, b) - 30) < 2 && m.space.reach(TISSUE, from, b, 1) >= 1) as V3;
+  put(me, from);
+  put(mate, to);
+  mate.setLife("spore");
+  mate.sporeTick = m.tickNo;
+  mate.sporeHealth = 50;
+  const player = presser(m, me, () => true);
+  let t = 0;
+  for (; t < 12 * TICK_HZ && mate.life === "spore"; t++) {
+    m.receive(me, player.input());
+    m.tick();
+  }
+  expect(mate.life).toBe("alive");
+  expect(t / TICK_HZ).toBeLessThan(8);
 });
 
 test("the button alone is enough to get through a whole match", () => {

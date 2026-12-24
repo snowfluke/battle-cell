@@ -264,11 +264,11 @@ export class ResultsView {
 }
 
 const KEYS_HELP: [string, string][] = [
-  ["W A S D", "Swim where you look"], ["Mouse", "Look around. Left button attacks"], ["E or right button", "Use your trait"], ["Shift", "Dash"],
-  ["Space, C", "Swim up and down"], ["M", "Body map"], ["Z", "Mark a spot for your team"],
+  ["W A S D", "Swim where you look"], ["Mouse", "Look around"], ["F", "Do what the button at the bottom says"], ["Left button", "Attack. Hold it, and your view follows the target"],
+  ["E or right button", "Use your trait"], ["Shift", "Dash"], ["Space, C", "Swim up and down"], ["M", "Body map. Pick an organ to go there"], ["Z", "Mark a spot for your team"],
 ];
 const TOUCH_HELP: [string, string][] = [
-  ["Left thumb", "Swim"], ["Right thumb", "Look around"], ["Attack", "Hold it. Drag from it to aim"], ["Trait, Dash", "Tap them"], ["The small body", "Tap for the map. Tap an organ there to mark it for your team"],
+  ["Left thumb", "Swim"], ["Right thumb", "Look around"], ["Orange button", "Does what it says"], ["Attack", "Hold it, and your view follows the target"], ["Trait, Dash", "Tap them"], ["The small body", "Tap for the map. Tap an organ there to go to it"],
 ];
 export class SettingsView {
   private readonly root = byId<HTMLDialogElement>("settings");
@@ -302,7 +302,7 @@ export class SettingsView {
       graphics.root,
       ...(touch ? [auto.root] : []),
       el("h3", {}, "How to play"),
-      el("p", {}, "Get inside a cell and stay until it bursts to grow stronger. Push against a wall to squeeze through it. Stay away from the white immune cells."),
+      el("p", {}, "Infect cells to grow stronger. Kill the others, and be the last one alive. When an organ burns, get out of it. Stay away from the white immune cells."),
       el("dl", {}, ...(touch ? TOUCH_HELP : KEYS_HELP).flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])),
       el("div", { class: "row" }, button("Done", () => this.root.close(), { class: "primary" }), leave),
     );

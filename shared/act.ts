@@ -1,5 +1,6 @@
 import { BODY_R, BTN, swimKeys, type Body } from "./body.ts";
 import { clamp, gap, len3, lookDir, pitchOf, yawOf, type V3 } from "./math.ts";
+import { DT } from "./rules.ts";
 import { TISSUE, TUBE, WALL, type Space, type Where, type World } from "./world.ts";
 
 /**
@@ -41,8 +42,6 @@ export interface Scene {
   where: Where;
   yaw: number;
   pitch: number;
-  /** The organ burns or soon will, so the way out is all that matters. */
-  burning: boolean;
   way: Way | null;
   /** Cells with an enemy in them. */
   taken: ReadonlySet<number>;
@@ -103,7 +102,8 @@ export function offer(s: Scene, before: Act | null): Act | null {
   // The stream leads out of a burning organ, and its walls hold until then.
   if (s.where === TUBE) return organ < 0 || s.space.leaving[organ] ? null : outOfVessel(s, before);
   if (s.way && s.way.to !== "cell") return { do: "way", to: s.way.to, at: s.way };
-  if (s.burning) return null;
+  // It burns or soon will, so the way out is all that matters, and the server is still looking for it.
+  if (organ >= 0 && s.space.leaving[organ]) return null;
   if (s.where !== TISSUE) return outOfCell(s, before);
   return spore(s) ?? vessel(s) ?? cell(s, before, organ) ?? (s.way ? { do: "way", to: s.way.to, at: s.way } : null);
 }
@@ -382,7 +382,7 @@ export class Pilot {
   }
   /** Seconds until it gets out of the blood by itself, or null when it will not. */
   get leavesIn(): number | null {
-    return this.wasIn === TUBE && this.wasAt >= 0 && this.broughtFor !== null && this.goal < 0 ? Math.max(0, (OUT_BY_ITSELF - this.broughtFor) / 30) : null;
+    return this.wasIn === TUBE && this.wasAt >= 0 && this.broughtFor !== null && this.goal < 0 ? Math.max(0, OUT_BY_ITSELF - this.broughtFor) * DT : null;
   }
 
   /** Up and down are only keys, so what they cannot say is saved up and they are pressed in turns. */
@@ -417,7 +417,8 @@ export class Pilot {
     const moved = this.wasIn !== s.where;
     this.ticks++;
     this.outFor = this.wasIn === TUBE && s.where !== TUBE ? 0 : this.outFor + 1;
-    if (organ === this.goal) this.goal = -1;
+    // It is there, or it burns by now.
+    if (this.goal >= 0 && (organ === this.goal || s.space.leaving[this.goal])) this.goal = -1;
     if (s.where === TUBE) {
       // From the needle or out of the great vessels: nobody chose to be in here.
       if (moved && this.ticks > 1) this.broughtFor = null;
@@ -468,8 +469,8 @@ export class Pilot {
     // Fresh out of the blood nobody wants back in, whatever they happen to look at.
     this.gaze = next?.do === "blood" ? this.gaze + 1 : 0;
     if (next?.do === "blood" && (this.outFor < 90 || this.gaze < GAZE)) next = cell(s, this.offer, this.wasAt) ?? next;
-    // The place on the wall moves along with the stream, and a way goes on from spot to spot. A cell that comes in sight ends the search for one.
     if (next?.do === "out" && s.where === TUBE && this.broughtFor !== null && this.goal < 0 && !this.lasts(s, next)) this.broughtFor = OUT_BY_ITSELF;
+    // The place on the wall moves along with the stream, and a way goes on from spot to spot. A cell that comes in sight ends the search for one.
     if (this.going && next && this.going.do !== "enter" && (same(this.going, next) || (this.going.do === "way" && this.going.to === "cell" && next.do === "enter"))) this.going = next;
     const gone = this.offer === null || (this.offer.do === "enter" && s.space.burst[this.offer.cell] === 1);
     if (moved || gone || same(this.offer, next) || ++this.fresh >= STEADY) {

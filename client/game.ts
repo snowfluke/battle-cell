@@ -106,6 +106,8 @@ export class Game {
   private auto: boolean;
   private target: { germ: number | null; immune: number | null } = { germ: null, immune: null };
   private readonly targetAt: V3 = { x: 0, y: 0, z: 0 };
+  /** The nearest enemy. An arrow always points at it. */
+  private scent: number | null = null;
   /** Where the view should go while Attack is held: the marked target, or whoever is to be found. */
   private prey: V3 | null = null;
 
@@ -473,11 +475,9 @@ export class Game {
     const a = going ?? offer;
     return a?.do === "out" && (this.where === TISSUE || (this.where >= 0 && !this.inDanger)) ? null : a;
   }
+  /** Nobody outside can get at a germ in a cell. That leaves an enemy in the same one, and the killer T cell. */
   private get inDanger(): boolean {
-    const l = this.line.latest;
-    if (!l) return false;
-    const me = this.m.you;
-    return this.condemned || (this.hurtBy !== null && this.hurtBy.until > this.line.clock) || l.fighters.some((f) => f.id !== me && f.where === this.where && f.life === "alive" && this.side(f.id) === "foe");
+    return this.condemned || (this.line.latest?.fighters.some((f) => f.where === this.where && f.life === "alive" && this.side(f.id) === "foe") ?? false);
   }
   /** A killer T cell is putting down the cell the player is in. */
   private get condemned(): boolean {
@@ -487,7 +487,13 @@ export class Game {
   travel(organ: OrganId): void {
     const own = this.line.latest?.fighters.find((f) => f.id === this.m.you);
     const i = ORGANS.indexOf(organ);
-    if (own?.life !== "alive" || organStatus(this.m.fever, i, this.line.clock) === "closed") return;
+    // In the needle one may already plan ahead.
+    if (own?.life !== "alive" && own?.life !== "riding") return;
+    const status = organStatus(this.m.fever, i, this.line.clock);
+    if (status === "closing" || status === "closed") {
+      this.s.hud.banner(`${ORGAN_TEXT[organ].name} ${organ === "lungs" ? "burn" : "burns"}${status === "closing" ? " soon" : ""}. Pick another organ`, "bad", 2.4);
+      return;
+    }
     const { world } = this.s.space;
     if (world.organAt(this.at.x, this.at.y, this.at.z) !== i) this.pilot.travel(i);
     if (this.m.mode === "solo") return;
@@ -515,10 +521,9 @@ export class Game {
     const l = this.line.latest;
     const { space, controls } = this.s;
     const b = this.me.body;
-    const here = space.world.organAt(b.x, b.y, b.z);
     const { fever } = this.m;
     return {
-      space, p: b, where: b.where, yaw: controls.yaw, pitch: controls.pitch, burning: here >= 0 && space.leaving[here] === 1, way: l?.self?.way ?? null,
+      space, p: b, where: b.where, yaw: controls.yaw, pitch: controls.pitch, way: l?.self?.way ?? null,
       taken: new Set(l?.sick.filter((c) => this.side(c.by) === "foe").map((c) => c.cell)),
       refuge: this.fought && this.fought.until > this.line.clock ? (l?.fighters.find((f) => f.id === this.fought?.id && f.life === "alive")?.where ?? -1) : -1,
       spores: (l?.fighters ?? []).filter((f) => f.life === "spore" && this.side(f.id) === "mate"),
@@ -684,6 +689,7 @@ export class Game {
   /** Marks what an attack would go for, with the same rule the server uses. */
   private aim(germs: GermState[], immune: ImmuneState[], alive: boolean): void {
     this.target = { germ: null, immune: null };
+    this.scent = null;
     const self = this.line.latest?.self;
     if (!alive || !self || this.m.you === null) {
       this.prey = null;
@@ -700,6 +706,9 @@ export class Game {
     }
     const { controls, space } = this.s;
     const from = { x: this.at.x, y: this.at.y, z: this.at.z, where: this.where };
+    // The nearest enemy, wherever it is, but rather one in the same kind of place: nobody can be hit through the wall of a vessel or a cell.
+    const near = list.filter((x) => x.germ !== null && !x.faint).sort((x, y) => Number(x.where !== this.where) - Number(y.where !== this.where) || gap(x, from) - gap(y, from));
+    this.scent = near[0]?.germ ?? null;
     const t = pickTarget(from, controls.yaw, controls.pitch, range, controls.touch ? ASSIST.touch : ASSIST.mouse, list, space);
     if (t) {
       this.target = { germ: t.germ, immune: t.immune };
@@ -722,7 +731,6 @@ export class Game {
     if (!next && performance.now() > this.lookAgainAt) {
       this.lookAgainAt = performance.now() + 100;
       const hunter = this.hurtBy && this.hurtBy.until > this.line.clock ? list.find((x) => x.germ === this.hurtBy?.id && seen(x)) : undefined;
-      const near = list.filter((x) => x.germ !== null && !x.faint).sort((x, y) => gap(x, from) - gap(y, from));
       // Nobody in sight: towards the one it smells, the same one the arrow points at.
       next = hunter ?? near.slice(0, 5).find(seen) ?? near[0] ?? null;
     }
@@ -790,7 +798,7 @@ export class Game {
     const alive = own?.life === "alive";
     const markers = this.signs.build(chase.camera, {
       eye: this.at, where: this.where, germs, immune, items, sick: l.sick, mates: l.mates, nameOf: (id) => this.info[id].name, meId: this.m.you, locked: this.target, alive,
-      act: alive ? this.shownAct : null, key: controls.touch ? null : "F", stop: alive ? this.pilot.stop : null, pings: this.pings.filter((p) => p.near && p.until > tick), tag: riding || (own?.life === "alive" && tick < this.outAt + 5 * TICK_HZ) ? this.at : null, tick: Math.round(tick), fever,
+      act: alive ? this.shownAct : null, key: controls.touch ? null : "F", stop: alive ? this.pilot.stop : null, scent: this.scent, pings: this.pings.filter((p) => p.near && p.until > tick), tag: riding || (own?.life === "alive" && tick < this.outAt + 5 * TICK_HZ) ? this.at : null, tick: Math.round(tick), fever,
     });
     const inCell = this.where >= 0;
     const { condemned } = this;
@@ -834,7 +842,7 @@ export class Game {
       }
       case "out":
         if (this.where === TUBE) return { label: "Leave the blood", short: "Get out", icon: "leave", tone: "main", busy };
-        return { label: "Leave the cell", short: "Get out", icon: "leave", tone: "urgent", busy };
+        return { label: "Leave the cell", short: "Get out", icon: "leave", tone: this.condemned ? "urgent" : "quiet", busy };
       case "blood": return { label: "Into the blood", short: "Blood", icon: "blood", tone: "quiet", busy };
       case "way":
         if (busy) return { label: "Stop", short: "Stop", icon: "stop", tone: "quiet", busy };

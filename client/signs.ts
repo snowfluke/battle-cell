@@ -34,6 +34,8 @@ export interface Seen {
   key: string | null;
   /** The organ where the germ gets off next. */
   stop: Stop | null;
+  /** The enemy that is easiest to get at. An arrow points at it however far it is: there is always somebody to go for. */
+  scent: number | null;
   pings: { by: string; at: V3 }[];
   /** Point out the player's own germ. */
   tag: V3 | null;
@@ -90,9 +92,8 @@ export class Signs {
       this.under = at;
     };
 
-    // The nearest few point the way even when they are out of view, and the very nearest however far it is: there is always somebody to go for.
-    const foes = s.germs.filter((g) => g.side === "foe" && g.life === "alive" && !(g.flags & FLAG.trait && g.germ === "parasite")).sort((a, b) => gap(a, s.eye) - gap(b, s.eye));
-    const smelled = new Set(foes.filter((g, i) => i === 0 || (i < 3 && gap(g, s.eye) < SHOW.smell)).map((g) => g.id));
+    // The nearest few point the way even when they are out of view.
+    const smelled = new Set<number | null>(s.germs.filter((g) => g.side === "foe" && g.life === "alive" && gap(g, s.eye) < SHOW.smell).sort((a, b) => gap(a, s.eye) - gap(b, s.eye)).slice(0, 3).map((g) => g.id)).add(s.scent);
     for (const g of s.germs) {
       // In the needle everybody sits together. Names there would only hide them.
       if (g.side === "me" || g.life === "riding") continue;

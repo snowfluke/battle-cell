@@ -1,6 +1,7 @@
 import { cell as cellAhead, type Way } from "../shared/act.ts";
 import { newBody, stepBody, BTN, type Input, type Limits } from "../shared/body.ts";
 import { circleAt, closedCount, feverDps, medicineAt, organStatus, shutOrgans } from "../shared/fever.ts";
+import { canSee } from "../shared/aim.ts";
 import { ITEM_WEIGHTS, MEMBRANE_PIECE, SUGAR_HEAL, TAKE_REACH, WEAPONS, isWeapon, takes, type Item, type ItemKind } from "../shared/items.ts";
 import { clamp, gap, lookDir, makeRng, type Rng, type V3 } from "../shared/math.ts";
 import { NEEDLE_R, needleTip, riderAt } from "../shared/needle.ts";
@@ -27,6 +28,8 @@ export interface Entrant {
 }
 /** Ticks between two looks for the way out. */
 const GUIDE_EVERY = 8;
+/** An enemy in sight within this many units is company. */
+const COMPANY = 40;
 const NOBODY: ReadonlySet<number> = new Set();
 const MAX_QUEUE = 12;
 /** Inputs that may wait their turn, to even out a line that delivers in bursts. */
@@ -36,7 +39,7 @@ const STILL: Input = { seq: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0, seenT
 const NO_INPUT_GRACE = 6;
 const CALM_PER_SEC = 7;
 /** Seconds after the needle is empty in which no bot attacks a person and no immune cell hunts. */
-const QUIET_SECONDS = 20;
+const QUIET_SECONDS = 12;
 /** How far a client sees. The haze hides everything beyond. */
 const VIEW = 170;
 const ITEMS_PER_ORGAN = { skin: 12, brain: 13, liver: 13, spleen: 20, lungs: 13 } as const;
@@ -218,7 +221,11 @@ export class Match {
       if (f.mind) this.play(f, f.mind.think(this, f));
       else {
         this.playQueued(f);
-        if ((this.tickNo + f.id) % GUIDE_EVERY === 0) f.way = this.wayFor(f);
+        if ((this.tickNo + f.id) % GUIDE_EVERY === 0) {
+          f.way = this.wayFor(f);
+          const company = this.fighters.some((o) => o.team !== f.team && o.life === "alive" && o.where === f.where && gap(o.body, f.body) < COMPANY && canSee(f.body, { x: o.body.x, y: o.body.y, z: o.body.z, where: o.where, r: 1 }, this.space));
+          f.aloneT = company ? 0 : f.aloneT + GUIDE_EVERY * DT;
+        }
       }
       if (f.life !== "alive") continue;
       f.cooldown = count(f.cooldown);
@@ -374,10 +381,11 @@ export class Match {
     for (const [cell, list] of inside) {
       const s = this.sick.get(cell);
       const by = s && list.includes(s.by) ? s.by : list[0];
-      // Whoever was first goes on, with teammates helping. An intruder has to drive them out, or gets blown out with the cell.
-      const helpers = list.filter((f) => f.team === by.team).length;
-      // Under the hands of a killer T cell nothing grows any more. There is still time to get out.
-      const pace = this.immune.condemned(cell) ? 0 : 1 + 0.5 * (helpers - 1);
+      // With two sides in it nothing grows, and whoever is left gets the cell. A cell that went on growing was a trap door: the one who fled
+      // into it was healed when it burst, and the one who had followed them in got hurt.
+      const fight = list.some((f) => f.team !== by.team);
+      // Under the hands of a killer T cell nothing grows either. There is still time to get out.
+      const pace = fight || this.immune.condemned(cell) ? 0 : 1 + 0.5 * (list.length - 1);
       const progress = (s?.progress ?? 0) + (DT / INFECT_SECONDS) * pace;
       if (progress >= 1) this.lysis(cell, by, list);
       else this.sick.set(cell, { by, progress });

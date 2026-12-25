@@ -265,7 +265,7 @@ export class ResultsView {
 
 const KEYS_HELP: [string, string][] = [
   ["W A S D", "Swim where you look"], ["Mouse", "Look around"], ["F", "Do what the button at the bottom says"], ["Left button", "Attack. Hold it, and your view follows the target"],
-  ["E or right button", "Use your trait"], ["Shift", "Dash"], ["Space, C", "Swim up and down"], ["M", "Body map. Pick an organ to go there"], ["Z", "Mark a spot for your team"],
+  ["E or right button", "Use your trait"], ["Shift", "Dash"], ["Space, C", "Swim up and down"], ["M", "Body map. Pick an organ to go there, with 1 to 5 or a click"], ["Z", "Mark a spot for your team"],
 ];
 const TOUCH_HELP: [string, string][] = [
   ["Left thumb", "Swim"], ["Right thumb", "Look around"], ["Orange button", "Does what it says"], ["Attack", "Hold it, and your view follows the target"], ["Trait, Dash", "Tap them"], ["The small body", "Tap for the map. Tap an organ there to go to it"],
@@ -291,6 +291,10 @@ export class SettingsView {
       settings.auto = v === "on";
       act.changed();
     });
+    const turns = choice("Turn the view by itself", [{ value: "on", text: "On" }, { value: "off", text: "Off" }] as const, settings.turns ? "on" : "off", (v) => {
+      settings.turns = v === "on";
+      act.changed();
+    });
     const leave = button("Leave match", () => {
       this.root.close();
       act.leave();
@@ -300,6 +304,7 @@ export class SettingsView {
       range("Volume", "volume", "0", "1"),
       range("Look speed", "look", "0.3", "2.5"),
       graphics.root,
+      turns.root,
       ...(touch ? [auto.root] : []),
       el("h3", {}, "How to play"),
       el("p", {}, "Infect cells to grow stronger. Kill the others, and be the last one alive. When an organ burns, get out of it. Stay away from the white immune cells."),

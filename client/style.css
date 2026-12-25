@@ -1413,6 +1413,9 @@ input[type="range"] {
 .legend li b {
   font-weight: 700;
 }
+.legend li kbd {
+  margin-left: 8px;
+}
 .legend li small {
   grid-column: 2 / -1;
   color: var(--dim);

@@ -10,9 +10,11 @@ export interface Settings {
   graphics: "auto" | "low" | "high";
   /** On touch screens: attack by itself while a target is marked. */
   auto: boolean;
+  /** The view turns with the stream, on a journey and after a target. A picture that moves on its own makes some people sick. */
+  turns: boolean;
 }
 const KEY = "battlecell.settings";
-const DEFAULTS: Settings = { name: "", germ: "virus", tint: 0, mode: "solo", volume: 0.8, look: 1, graphics: "auto", auto: true };
+const DEFAULTS: Settings = { name: "", germ: "virus", tint: 0, mode: "solo", volume: 0.8, look: 1, graphics: "auto", auto: true, turns: !matchMedia("(prefers-reduced-motion: reduce)").matches };
 
 /** Reads saved choices, dropping any value an older version wrote that no longer exists. */
 export function loadSettings(): Settings {
@@ -33,6 +35,7 @@ export function loadSettings(): Settings {
     look: Number.isFinite(s.look) ? Math.min(3, Math.max(0.2, s.look)) : 1,
     graphics: ["auto", "low", "high"].includes(s.graphics) ? s.graphics : "auto",
     auto: s.auto !== false,
+    turns: typeof s.turns === "boolean" ? s.turns : DEFAULTS.turns,
   };
 }
 export function saveSettings(s: Settings): void {

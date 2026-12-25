@@ -27,7 +27,8 @@ places cannot touch each other.
 | Good for | travel | finding cells and items, fighting | infecting, hiding, healing |
 | Danger | neutrophils on patrol, medicine | macrophages, the fever | killer T cells |
 
-Walls give way to whoever means it: the action button or a dash gets a germ through any membrane and any vessel inside an organ. Only the
+Walls give way to whoever means it: the action button gets a germ through any membrane and any vessel inside an organ, and a dash gets it out
+of a cell. A dash does not get it into the blood: vessels are everywhere, and nobody wants to end up in one in the middle of a fight. Only the
 great vessels hold. Nearly everyone holds "ahead" all the time, so plain swimming only leads where one wants to be: into cells and out of the
 blood, never out of the cell one is infecting and never into the blood. The one exception is an organ that burns, where every vessel takes in
 whoever pushes against it.
@@ -51,10 +52,14 @@ around and shoots. `shared/act.ts` decides and steers; the game, the tests and t
 
 Which cell: near, and near to where the player looks, in a straight line. Where there is none (often in the lungs) the server sends a way,
 spot by spot. The cell glows and carries the key. A step through a wall goes on once it has begun, and only "back" stops it. On a longer way the
-player's own sideways keys win for as long as they are held.
+player's own sideways keys win for as long as they are held, and the button says "Stop".
 
-At an opening of the great vessels the current pulls in whoever wants to get off (`Space.flow`), because nobody can swim across 150 units a
-second. Whoever goes elsewhere is kept on the other side.
+People press a button twice to be sure, and they press it just as its words change. So a second press stops nothing at first, and a press in the
+quarter of a second after a change still means what the button said before.
+
+In the great vessels the germ keeps to the middle, where the stream is three times as quick as at the wall. At an opening the current pulls in
+whoever wants to get off (`Space.flow`), because nobody can swim across 150 units a second. From an organ that burns into the next one takes 15 to
+25 seconds, and the countdown on the screen is right to within a second.
 
 Picking an organ on the body map does the whole journey: into the blood, round, off, and out.
 
@@ -73,17 +78,18 @@ loop. Organs are built by `assets-src/world/<organ>.ts` and dressed by `client/r
    Space; swimming does not count, or whoever tries the keys would fall out by accident. It ends in a vein, and who is still in it goes
    into the blood. Nobody can be hurt for 4 s after leaving. Attacking, or a trait that hurts someone, ends that protection.
 3. **Spread.** Ride the blood to other organs. The next stop has a lit ring and a sign, and one gets off there without doing anything.
-4. **Fever.** Organs close in pairs, with 32 s of warning: five are open, then three, then one. Players are told that they "burn", which
+4. **Fever.** Organs close in pairs, with 22 s of warning: five are open, then three, then one. Before that the screen says what burns next, but
+   not when: a countdown that leads nowhere made players look for the way out instead of playing. The map has the time. Players are told that they "burn", which
    says what happens to those who stay. A closed organ's vessels
    clamp shut, so the blood carries nobody into the fire. From the warning on, its vessel walls let germs in but not back out, blood
-   runs 1.7 times faster there (fever widens vessels), and the view turns with the stream: whoever takes the "Way out" gets out. It goes to the next spot in plain
+   runs 2.2 times faster there (fever widens vessels), and the view turns with the stream: whoever takes the "Way out" gets out. It goes to the next spot in plain
    sight on a way that exists (`Nav.guide`), and it also leads into the safe zone of the last organ. In the blood the fever does half its damage.
    With one organ left, all blood goes there. Waves of medicine run through the great vessels, each stronger than the last.
 5. **Last organ.** Its fever closes in on one spot. Last team alive wins. About four minutes in all.
 
 **Infecting.** Be inside a cell for 3 s. It bursts: health, progress to the next level (up to five: more damage, more health), two
-items. A ring on the cell shows everyone outside that somebody is busy in it. With two sides in one cell the first one gets it, and the
-others are blown out with it. The levels take 1, 3, 6, 10 and 15 cells. The screen says "Level"; players did not know what a strain is.
+items. A ring on the cell shows everyone outside that somebody is busy in it. With two sides in one cell nothing grows, and whoever is left
+gets it. Before, a cell was a trap door: who fled into one was healed when it burst, and who followed got hurt. The levels take 1, 3, 7, 13 and 21 cells: the first come fast, the last is for whoever keeps at it to the end. The screen says "Level"; players did not know what a strain is.
 
 **Items.** Touch to take. A better weapon replaces a worse one; weapons have a few charges and then your own attack is back. Sugar heals,
 membrane is armour. `takes` in `shared/items.ts` decides what is taken. What it refuses has no golden bubble and no sign for that player:
@@ -97,10 +103,14 @@ help: it has to be hit straight on. An enemy who flees into a cell can be follow
 
 **How hard it is.** A kill takes about two seconds of hits. When it took four, most targets got away: into a cell, out of reach, or healed.
 Bots hit people harder than each other (`BOT_HITS`), and that number alone sets how hard a match is. `bun run newcomer` plays clumsy made-up
-beginners (slow to react, half a circle a second, several degrees off, always holding "ahead"). With 1.7 times less damage, no button and no
-view that follows they got 1.6 kills a match and won 43% of their fights.
+beginners (slow to react, half a circle a second, several degrees off, always holding "ahead"). They kill about four others a match, win four
+of five fights, and one in ten kills nobody. Similar ones under the rules before (1.7 times less damage, no button, no view that follows) killed
+1.6 and won 43% of their fights.
 
-**The quiet start.** Until 20 s after the needle is empty no bot attacks a person and no immune cell hunts anyone.
+**Visitors.** In a body this size people hardly meet anybody by chance. Whoever has seen no enemy for 8 s gets a visitor (`VISIT`): a bot that
+comes close and waits for them to come out of their cell. One at a time.
+
+**The quiet start.** Until 12 s after the needle is empty no bot attacks a person and no immune cell hunts anyone.
 
 **Immune system.** Attacking and infecting make you noticed (0-100). Noticed germs are searched for, hunted ones are chased through
 vessel walls. Nothing immune can get into a cell, but killer T cells spot sick cells and kill them with you inside. That takes them
@@ -148,7 +158,8 @@ Never more than one line of instruction on screen. No text that only decorates.
 Swim where you look. Desktop: WASD and mouse, F for the action button, left button attack, right button or E trait, Shift dash, Space and C up
 and down, M map, Z marks a spot for the team. The first key catches the mouse; the map lets it go again. Phone: left thumb swims, right thumb looks,
 four buttons (attack, action, trait, dash); dragging from the attack button also looks. In a vessel the view turns with the stream, while the germ
-does something by itself it turns there, and in a fight it goes with the target. Whoever looks around themselves is left alone.
+does something by itself it turns there, and in a fight it goes with the target. Whoever looks around themselves is left alone, and Settings has a
+switch for all three, which starts off where the system asks for less motion.
 
 ## Life of a germ
 

@@ -115,6 +115,10 @@ export class Controls {
   get flick(): number {
     return this.swung * Math.exp(-this.lookIdle / 0.1);
   }
+  /** Forgets the swing so far: only what comes now counts. */
+  settle(): void {
+    this.swung = 0;
+  }
   /** Turns the view for the player, as with the stream. Does not count as looking. */
   nudge(dyaw: number, dpitch: number): void {
     this.yaw += dyaw;
@@ -207,6 +211,7 @@ export class Controls {
 
   private turn(dx: number, dy: number): void {
     if (dx === 0 && dy === 0) return;
+    if (this.reading) return;
     this.swung = this.flick + Math.hypot(dx, dy) * this.look;
     this.yaw -= dx * this.look;
     this.pitch = clamp(this.pitch - dy * this.look, -PITCH_MAX, PITCH_MAX);

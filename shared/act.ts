@@ -77,6 +77,13 @@ const STEADY = 3;
 const OUT_BY_ITSELF = 75;
 /** Seconds it takes to get out. A vessel that has no room behind its wall by then has to be left now. */
 const TO_GET_OUT = 1;
+/** Units a second down the middle of the great vessels, and the seconds it takes to get across to an opening and in. Measured. */
+const RIDE = 181;
+const GET_OFF = 2.1;
+/** Ticks after a press in which another one is only somebody making sure. */
+const TWICE = 15;
+/** Ticks after the button has changed in which a press still means what it said before. */
+const LATE = 8;
 
 const at = (p: V3, d: V3, s: number): V3 => ({ x: p.x + d.x * s, y: p.y + d.y * s, z: p.z + d.z * s });
 const dot = (a: V3, b: V3): number => a.x * b.x + a.y * b.y + a.z * b.z;
@@ -226,8 +233,8 @@ function outOfCell(s: Scene, before: Act | null): Act | null {
  * How far along a vessel a point is, which way the vessel runs there, and whether the point is in it. Where a branch meets the vessel,
  * `World.tube` would answer for the branch.
  */
-function along(pts: readonly number[], p: V3): { s: number; u: V3; inside: boolean } {
-  let best = { s: 0, u: { x: 0, y: 0, z: 1 }, inside: false };
+function along(pts: readonly number[], p: V3): { s: number; u: V3; /** The nearest point in the middle of it, and how wide it is there. */ q: V3; r: number; inside: boolean } {
+  let best = { s: 0, u: { x: 0, y: 0, z: 1 }, q: p, r: 0, inside: false };
   let near = Infinity;
   let walked = 0;
   for (let i = 0; i + 7 < pts.length; i += 4) {
@@ -239,11 +246,21 @@ function along(pts: readonly number[], p: V3): { s: number; u: V3; inside: boole
     const d = gap(p, at(a, u, t));
     if (d < near) {
       near = d;
-      best = { s: walked + t, u, inside: d < pts[i + 3] + ((pts[i + 7] - pts[i + 3]) * t) / l };
+      const r = pts[i + 3] + ((pts[i + 7] - pts[i + 3]) * t) / l;
+      best = { s: walked + t, u, q: at(a, u, t), r, inside: d < r };
     }
     walked += l;
   }
   return best;
+}
+
+/** Along with the stream, and away from the wall, where it is slow. */
+function withStream(space: Space, p: V3): V3 {
+  const f = space.flow(p, { x: 0, y: 0, z: 0 });
+  const v = len3(f.x, f.y, f.z) || 1;
+  const n = space.world.tubeNormal(p.x, p.y, p.z, { x: 0, y: 0, z: 0 });
+  const k = clamp((2.6 + space.world.tube(p.x, p.y, p.z)) / 2, 0, 0.7);
+  return { x: f.x / v - n.x * k, y: f.y / v - n.y * k, z: f.z / v - n.z * k };
 }
 
 /** The openings on the way round, in the order of the stream. */
@@ -284,6 +301,19 @@ export class Loop {
     const out = this.outward(p);
     return dot(branch, this.outward(mouth)) < 0 ? out : { x: -out.x, y: -out.y, z: -out.z };
   }
+  /**
+   * Down the middle, where the stream is three times as quick as at the wall. Past the opening of `pass` it keeps to the other side, because
+   * openings draw in whatever comes close.
+   */
+  ride(p: V3, pass: number): V3 {
+    const { q, r, u } = along(this.pts, p);
+    const lane = pass < 0 ? q : at(q, this.besides(p, pass), r * 0.4);
+    return toward(p, at(lane, u, 60));
+  }
+  /** Whether a point is in the great vessels, and not in one that joins them. */
+  has(p: V3): boolean {
+    return this.inside(p) !== null;
+  }
   /** Away from the middle of the loop, straight across the stream. */
   private outward(p: V3): V3 {
     const { u } = along(this.pts, p);
@@ -312,7 +342,7 @@ export class Loop {
       if (!worth(s.organ) || (best && far >= best.far)) continue;
       const across = Math.sqrt(Math.max(0, d * d - far * far));
       if (!any && s.organ !== chosen && across > far * ACROSS + 25) continue;
-      best = { organ: s.organ, mouth: s.mouth, into: s.into, far };
+      best = { organ: s.organ, mouth: s.mouth, into: s.into, far, seconds: far / RIDE + GET_OFF };
     }
     return best;
   }
@@ -322,8 +352,9 @@ export interface Stop {
   mouth: V3;
   /** A little way into the branch. */
   into: V3;
-  /** Units along the stream until there. */
+  /** Units along the stream until there, and how long that takes. */
   far: number;
+  seconds: number;
 }
 
 // ---------- Doing it ----------
@@ -331,9 +362,15 @@ export interface Stop {
 const same = (a: Act | null, b: Act | null): boolean =>
   a === b || (a !== null && b !== null && a.do === b.do && (a.do !== "enter" || a.cell === (b as typeof a).cell) && (a.do !== "way" || a.to === (b as typeof a).to) && (a.do !== "ride" || a.organ === (b as typeof a).organ));
 
+/** A journey, not a step through a wall. The button then says "Stop". */
+const long = (a: Act): boolean => a.do === "way" || a.do === "wake";
+
 /** Holds what the button offers and what the germ is doing by itself. One per player. */
 export class Pilot {
   offer: Act | null = null;
+  /** What it offered until it changed, and the tick at which it did. */
+  private before: Act | null = null;
+  private changed = 0;
   going: Act | null = null;
   /** The next organ on the way round, if the germ is in the great vessels. It gets off there. */
   stop: Stop | null = null;
@@ -356,18 +393,27 @@ export class Pilot {
     this.loop = new Loop(world);
   }
 
-  /** The button. Pressed again while the germ is at it, it stops. */
+  /** The button. People press it twice, so a step through a wall goes on when it is pressed again. A journey stops, but not at once. */
   press(): void {
-    if (this.going) this.stopIt();
-    else if (this.offer?.do === "ride") {
-      this.past = this.offer.organ;
+    if (this.going) {
+      if (long(this.going) && this.since > TWICE) this.stopIt();
+      return;
+    }
+    const act = this.before && this.ticks - this.changed < LATE ? this.before : this.offer;
+    if (!act) return;
+    if (act.do === "ride") {
+      this.past = act.organ;
       this.stop = null;
       this.offer = null;
-    } else {
-      if (this.offer?.do !== "way") this.goal = -1;
-      this.going = this.offer;
-      this.since = 0;
+      return;
     }
+    if (act.do !== "way") this.goal = -1;
+    this.begin(act);
+  }
+  private begin(act: Act): void {
+    this.going = act;
+    this.since = 0;
+    this.before = null;
   }
   /** The player has something else in mind. */
   stopIt(): void {
@@ -395,7 +441,7 @@ export class Pilot {
    */
   drive(s: Scene, b: Body, keys: Keys): Keys & { led: boolean } {
     const lead = this.step(s, b);
-    const short = this.going !== null && this.going.do !== "way" && this.going.do !== "wake";
+    const short = this.going !== null && !long(this.going);
     const own = short ? keys.mz < -0.5 : Math.abs(keys.mx) > 0.5 || keys.mz < -0.35 || (keys.buttons & (BTN.up | BTN.down)) !== 0;
     if (short && own) this.stopIt();
     if (!lead || own) return { ...keys, led: false };
@@ -416,6 +462,7 @@ export class Pilot {
     const organ = s.space.world.organAt(s.p.x, s.p.y, s.p.z);
     const moved = this.wasIn !== s.where;
     this.ticks++;
+    this.since++;
     this.outFor = this.wasIn === TUBE && s.where !== TUBE ? 0 : this.outFor + 1;
     // It is there, or it burns by now.
     if (this.goal >= 0 && (organ === this.goal || s.space.leaving[this.goal])) this.goal = -1;
@@ -431,24 +478,23 @@ export class Pilot {
     this.wasAt = organ;
     if (moved || this.ticks % 3 === 0) this.look(s, moved);
     if (!this.going && this.offer) {
-      if ((this.leavesIn === 0 && this.offer.do === "out" && !s.busy) || (this.goal >= 0 && this.offer.do === "way" && this.offer.to === "blood")) {
-        this.going = this.offer;
-        this.since = 0;
-      }
+      if ((this.leavesIn === 0 && this.offer.do === "out" && !s.busy) || (this.goal >= 0 && this.offer.do === "way" && this.offer.to === "blood")) this.begin(this.offer);
     }
     const act = this.going;
     if (act) {
       const doing = this.carryOut(s, b, act);
       // It has taken too long: something is in the way that nobody thought of.
-      if (!doing || (act.do !== "way" && act.do !== "wake" && ++this.since > 120)) this.going = null;
+      if (!doing || (!long(act) && this.since > 120)) this.going = null;
       else return doing;
     }
-    if (s.where !== TUBE || organ >= 0) return null;
+    if (s.where !== TUBE) return null;
+    // Out of an organ that burns, and on a journey: nobody wants to stay in here.
+    if (organ >= 0) return s.space.leaving[organ] || this.goal >= 0 ? { dir: withStream(s.space, b), buttons: 0 } : null;
+    if (!this.loop.has(b)) return { dir: withStream(s.space, b), buttons: 0 };
     const { stop } = this;
-    // Openings draw in whatever comes close, so whoever wants to get off elsewhere keeps to the other side of those that come before.
     const first = this.loop.next(b, () => true, stop?.organ ?? -1, true);
-    if (first && first.far < TURN_OFF && first.organ !== stop?.organ) return { dir: this.loop.besides(b, first.organ), buttons: 0 };
-    if (!stop || stop.far > TURN_OFF) return null;
+    const pass = first && first.far < TURN_OFF && first.organ !== stop?.organ ? first.organ : -1;
+    if (!stop || stop.far > TURN_OFF || pass >= 0) return { dir: this.loop.ride(b, pass), buttons: 0 };
     return { dir: toward(b, gap(b, stop.mouth) < 70 ? stop.into : stop.mouth), buttons: stop.far < 200 ? BTN.act : 0 };
   }
 
@@ -456,12 +502,15 @@ export class Pilot {
   private look(s: Scene, moved: boolean): void {
     if (this.past >= 0 && (s.where !== TUBE || this.wasAt >= 0 || (this.loop.to(s.p, this.past) ?? 0) > this.loop.length * 0.9)) this.past = -1;
     if (s.where === TUBE && this.wasAt < 0) {
+      // Where a vein joins the great vessels a germ is in neither for a moment.
+      if (this.stop && !this.loop.has(s.p)) return;
       const chosen = this.stop?.organ;
       const open = (organ: number) => organ !== this.past && !s.space.shut[organ];
       this.stop = (this.goal >= 0 ? this.loop.next(s.p, (organ) => organ === this.goal && open(organ), chosen) : null)
         ?? this.loop.next(s.p, (organ) => open(organ) && s.worth(organ), chosen) ?? this.loop.next(s.p, open, chosen);
       // Too close to an opening it draws the germ in whatever one does.
       this.offer = this.stop && this.stop.far > TOO_LATE ? { do: "ride", organ: this.stop.organ, at: this.stop.mouth } : null;
+      this.before = null;
       return;
     }
     this.stop = null;
@@ -471,10 +520,18 @@ export class Pilot {
     if (next?.do === "blood" && (this.outFor < 90 || this.gaze < GAZE)) next = cell(s, this.offer, this.wasAt) ?? next;
     if (next?.do === "out" && s.where === TUBE && this.broughtFor !== null && this.goal < 0 && !this.lasts(s, next)) this.broughtFor = OUT_BY_ITSELF;
     // The place on the wall moves along with the stream, and a way goes on from spot to spot. A cell that comes in sight ends the search for one.
-    if (this.going && next && this.going.do !== "enter" && (same(this.going, next) || (this.going.do === "way" && this.going.to === "cell" && next.do === "enter"))) this.going = next;
+    if (this.going && next && this.going.do !== "enter" && (same(this.going, next) || (this.going.do === "way" && this.going.to === "cell" && next.do === "enter"))) {
+      if (this.going.do !== next.do) this.since = 0;
+      this.going = next;
+    }
     const gone = this.offer === null || (this.offer.do === "enter" && s.space.burst[this.offer.cell] === 1);
     if (moved || gone || same(this.offer, next) || ++this.fresh >= STEADY) {
       this.fresh = 0;
+      if (moved || gone) this.before = null;
+      else if (this.offer?.do !== next?.do) {
+        this.before = this.offer;
+        this.changed = this.ticks;
+      }
       this.offer = next;
     }
   }

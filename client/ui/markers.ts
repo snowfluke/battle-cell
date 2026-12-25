@@ -42,8 +42,6 @@ const GERM_HALF = 1.5;
 const CAMERA = { arm: 11, fovWide: 66, fovTall: 82 };
 /** One unit of the game, in every organ. */
 const MICROMETRES = 1.2;
-/** Units a second at which the great vessels carry a germ along. */
-const RIDE = 115;
 /** Room for a sign and the name under it, which is wider than it is tall. */
 const PAD = { x: 46, y: 32 };
 
@@ -51,7 +49,8 @@ export interface Numbers {
   x: number;
   y: number;
   text: string;
-  kind: "mine" | "crit" | "heal";
+  /** `took` names a thing the player has just picked up. */
+  kind: "mine" | "crit" | "heal" | "took";
   age: number;
   drift: number;
 }
@@ -61,7 +60,9 @@ export interface Blow {
   strength: number;
   age: number;
 }
-export const NUMBER_SECONDS = 0.8;
+const NUMBER_SECONDS = 0.8;
+/** A name takes longer to read than a number. */
+export const numberSeconds = (n: Numbers): number => (n.kind === "took" ? 1.6 : NUMBER_SECONDS);
 export const BLOW_SECONDS = 0.9;
 
 /** A part of the screen that signs pushed to the border must not land on. */
@@ -148,8 +149,8 @@ export class MarkerLayer {
     this.g.clearRect(0, 0, this.canvas.width, this.canvas.height);
   }
 
-  /** `next` is the fever's countdown, shown on the signs of a closing organ. `fleeing` makes the ways out stand out. */
-  draw(markers: readonly Marker[], o: { dt: number; next: number | null; fleeing: boolean; avoid: readonly Rect[]; body: { x: number; y: number; r: number } | null; numbers: readonly Numbers[]; blows: readonly Blow[] }): void {
+  /** `next` is the fever's countdown, shown on the sign of a closing organ. */
+  draw(markers: readonly Marker[], o: { dt: number; next: number | null; avoid: readonly Rect[]; body: { x: number; y: number; r: number } | null; numbers: readonly Numbers[]; blows: readonly Blow[] }): void {
     this.time += o.dt;
     this.clear();
     this.fit();
@@ -213,7 +214,7 @@ export class MarkerLayer {
     placed.sort((a, b) => a.rank - b.rank || b.m.dist - a.m.dist);
     for (const p of placed) {
       g.globalAlpha = p.alpha;
-      this.one(p, o.next, o.fleeing);
+      this.one(p, o.next);
     }
     g.globalAlpha = 1;
     if (this.fighting) {
@@ -272,7 +273,7 @@ export class MarkerLayer {
     return x < 24 || x > this.width - 24 || y < 24 || y > this.height - 40 || avoid.some((r) => x > r.left - wide && x < r.right + wide && y > r.top - PAD.y && y < r.bottom + PAD.y);
   }
 
-  private one(p: Placed, next: number | null, fleeing: boolean): void {
+  private one(p: Placed, next: number | null): void {
     const { m } = p;
     switch (m.kind) {
       case "foe": return this.foe(p, m);
@@ -282,7 +283,7 @@ export class MarkerLayer {
       case "item": return this.item(p, m);
       case "act": return this.act(p, m);
       case "sick": return this.sick(p, m);
-      case "exit": return this.exit(p, m, next, fleeing);
+      case "exit": return this.exit(p, m, next);
       case "way": return this.way(p, m);
       case "spore": return this.spore(p, m.name);
       case "ping": return this.ping(p, m.name);
@@ -569,31 +570,29 @@ export class MarkerLayer {
     if (p.named && !m.mine) this.text("Enemy inside", p.x, p.y + r + 12, 13, COLOR.foeText, 800);
   }
 
-  private exit(p: Placed, m: Extract<Marker, { kind: "exit" }>, next: number | null, fleeing: boolean): void {
-    const closing = m.closing && !m.closed;
-    const name = ORGAN_TEXT[m.organ].name;
-    const label = m.closed ? `${name} burns` : closing && next !== null ? `${name} ${clock(next)}` : name;
-    this.plate(p, label, m.closed ? "closed" : closing ? "closing" : "open", fleeing && !m.closed);
+  private exit(p: Placed, m: Extract<Marker, { kind: "exit" }>, next: number | null): void {
+    const { name } = ORGAN_TEXT[m.organ];
+    this.plate(p, m.closing && next !== null ? `${name} ${clock(next)}` : name, m.closing, false);
   }
 
   /** The nearest vessel out of an organ that is about to burn. */
   private way(p: Placed, m: Extract<Marker, { kind: "way" }>): void {
-    this.plate(p, m.into ? "Safe zone" : "Way out", "closing", true);
+    this.plate(p, m.into ? "Safe zone" : "Way out", true, true);
   }
 
-  private plate(p: Placed, label: string, state: "open" | "closing" | "closed", pulse: boolean): void {
+  private plate(p: Placed, label: string, urgent: boolean, pulse: boolean): void {
     const g = this.g;
     const size = Math.round(13 * Math.max(0.92, p.k));
     // How far: in the true size of things, or in seconds where the blood brings one there and nothing has its true size. Out of view an arrow
     // says which way to turn; in view the stem stands on the spot itself.
-    const far = state === "closed" ? "" : p.m.kind === "exit" ? ` in ${Math.max(1, Math.round(p.m.dist / RIDE))} s` : p.m.edge ? "" : ` ${Math.max(5, Math.round((p.m.dist * MICROMETRES) / 5) * 5)} µm`;
-    const lead = p.m.edge || state === "closed" ? 26 : 10;
+    const far = p.m.kind === "exit" ? ` in ${Math.max(1, Math.ceil(p.m.seconds))} s` : p.m.edge ? "" : ` ${Math.max(5, Math.round((p.m.dist * MICROMETRES) / 5) * 5)} µm`;
+    const lead = p.m.edge ? 26 : 10;
     const wide = this.measure(label, `800 ${size}px ${FONT}`);
     const w = lead + wide + this.measure(far, `600 ${size - 1}px ${FONT}`) + 8;
     const h = size + 11;
     const grow = pulse ? 1.06 + 0.06 * Math.sin(this.time * 8) : 1;
     const x = clamp(p.x, (w * grow) / 2 + 6, this.width - (w * grow) / 2 - 6);
-    const accent = state === "closed" ? COLOR.danger : state === "closing" ? COLOR.warm : COLOR.white;
+    const accent = urgent ? COLOR.warm : COLOR.white;
     // Whoever swims at it has the crosshair on it. The words make room, the stem stays.
     const aimed = !p.m.edge && Math.abs(x - this.width / 2) < w / 2 + 12 && Math.abs(p.y - this.height / 2) < h / 2 + 14;
     const y = aimed ? this.height / 2 - h / 2 - 16 : p.y;
@@ -605,16 +604,10 @@ export class MarkerLayer {
     g.lineWidth = 4;
     g.strokeStyle = COLOR.ink;
     g.stroke();
-    g.fillStyle = state === "closed" ? "rgba(28,11,38,0.88)" : accent;
+    g.fillStyle = accent;
     g.fill();
-    if (state === "closed") {
-      g.lineWidth = 1.5;
-      g.strokeStyle = COLOR.danger;
-      g.stroke();
-    }
-    const fg = state === "closed" ? "#ff9aa8" : COLOR.ink;
-    if (state === "closed") this.icon(ICON.close, -w / 2 + 14, 0, 16, fg, 3, 0);
-    else if (p.m.edge) {
+    const fg = COLOR.ink;
+    if (p.m.edge) {
       g.save();
       g.translate(-w / 2 + 14, 0);
       g.rotate(Math.atan2(p.m.y - this.height / 2, p.m.x - this.width / 2));
@@ -684,11 +677,11 @@ export class MarkerLayer {
 
   private numbers(numbers: readonly Numbers[]): void {
     for (const n of numbers) {
-      const t = n.age / NUMBER_SECONDS;
+      const t = n.age / numberSeconds(n);
       this.g.globalAlpha = clamp((1 - t) * 2.5, 0, 1);
       const pop = t < 0.12 ? 1.35 - (t / 0.12) * 0.35 : 1;
       const size = (n.kind === "crit" ? 27 : n.kind === "heal" ? 20 : 19) * pop;
-      const color = n.kind === "crit" ? COLOR.searching : n.kind === "heal" ? COLOR.you : COLOR.white;
+      const color = n.kind === "crit" ? COLOR.searching : n.kind === "heal" ? COLOR.you : n.kind === "took" ? COLOR.item : COLOR.white;
       this.text(n.text, n.x + n.drift * t, n.y - 46 * (1 - (1 - t) * (1 - t)), Math.round(size), color, 900);
     }
     this.g.globalAlpha = 1;

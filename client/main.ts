@@ -78,7 +78,6 @@ const ownGerm = (): Guest => ({ id: 0, name: settings.name || "You", germ: setti
 function applySettings(): void {
   sounds.setVolume(settings.volume);
   controls.look = settings.look;
-  game?.setAuto(settings.auto);
   saveSettings(settings);
   if (!room) menuScene.setGuests([ownGerm()]);
 }
@@ -151,7 +150,7 @@ function onMessage(m: ServerMsg): void {
       lobby.visible(false);
       results.visible(false);
       if (!net) throw new Error("A match arrived without a connection");
-      game = new Game(stage, net, m, settings.auto);
+      game = new Game(stage, net, m, settings);
       lastMe = m.you;
       return;
     case "ev":

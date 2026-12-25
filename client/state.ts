@@ -97,7 +97,8 @@ export type Marker = { x: number; y: number; dist: number; edge: boolean } & (
   /** The player's own germ, named for the first moments. */
   | { kind: "you" }
   | { kind: "sick"; progress: number; mine: boolean }
-  | { kind: "exit"; organ: OrganId; closing: boolean; closed: boolean }
+  /** Where the germ gets off next. */
+  | { kind: "exit"; organ: OrganId; closing: boolean; seconds: number }
   /** The next spot on the way out of a burning organ (`into` false) or into the last circle. */
   | { kind: "way"; into: boolean }
   | { kind: "spore"; name: string }
@@ -137,9 +138,16 @@ export interface HudState {
   /** Degrees Celsius. */
   temperature: number;
   /** The next thing the fever does. */
-  next: { text: string; seconds: number; urgent: boolean } | null;
-  /** Standing in a closed organ, outside the last circle, or in medicine. */
-  /** `circle`: in the last organ, but outside what is still safe there. */
+  next: {
+    text: string;
+    seconds: number;
+    /** Whether the seconds are told at the top. Long before it matters they only make people nervous; the map has them. */
+    told: boolean;
+    urgent: boolean;
+    /** The organs it is about. */
+    organs: readonly OrganId[];
+  } | null;
+  /** Standing in a closed organ, in the last organ but outside what is still safe there (`circle`), or in medicine. */
   burning: "fever" | "circle" | "medicine" | null;
   organs: Record<OrganId, OrganStatus>;
   /** Everyone's place on the body map: 0..1 along the loop, or in an organ. */

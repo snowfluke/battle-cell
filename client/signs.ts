@@ -188,7 +188,7 @@ export class Signs {
     }
     if (stop) {
       const p = this.spot(camera, stop.mouth, 0, stop.far, true);
-      if (p) out.push({ ...p, kind: "exit", organ: ORGANS[stop.organ], closing: organStatus(s.fever, stop.organ, s.tick) === "closing", closed: false });
+      if (p) out.push({ ...p, kind: "exit", organ: ORGANS[stop.organ], closing: organStatus(s.fever, stop.organ, s.tick) === "closing", seconds: stop.seconds });
     }
     if (s.tag) {
       const p = this.spot(camera, s.tag, 2.3, 0, false);

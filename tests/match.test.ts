@@ -111,23 +111,30 @@ test("stepping out of a cell for a moment does not start the infection over", ()
   expect(m.sick.get(cell)?.progress ?? 0).toBeGreaterThan(before * 0.75);
 });
 
-test("two enemies in one cell: the first one gets it, the other gets hurt", () => {
-  const m = quiet(["virus", "fungus"]);
-  const [first, second] = m.fighters;
+test("with two sides in one cell nothing grows, and whoever is left gets it", () => {
+  const m = quiet(["virus", "fungus", "virus"]);
+  const [first, second, other] = m.fighters;
   const cell = world.data.cells.findIndex((c) => c.enter && c.organ === 0 && c.type !== "fatcell");
-  for (const f of [first, second]) {
-    put(f, nav.spots[nav.cellSpot.get(cell) as number]);
-    f.body.where = cell;
-  }
-  second.body.x += 1;
-  const t = run(m, 8, () => {
+  for (const f of [first, second]) put(f, nav.spots[nav.cellSpot.get(cell) as number]);
+  first.body.where = cell;
+  put(second, nav.spots[nav.tissue[1][0]]);
+  // Somebody has to be left, or the match would be over.
+  put(other, nav.spots[nav.tissue[1][20]]);
+  const both = () => {
     m.receive(first, still());
     m.receive(second, still());
-  }, () => m.space.burst[cell] === 1);
-  expect(t).toBeCloseTo(INFECT_SECONDS, 0);
-  expect(first.infected).toBe(1);
-  expect(second.infected).toBe(0);
-  expect(second.health).toBeLessThan(second.maxHealth);
+  };
+  run(m, 2, both, () => false);
+  const before = m.sick.get(cell)?.progress ?? 0;
+  expect(before).toBeGreaterThan(0.5);
+  second.body = newBody(first.body.x + 1, first.body.y, first.body.z, cell);
+  expect(run(m, 5, both, () => m.space.burst[cell] === 1)).toBeNull();
+  expect(m.sick.get(cell)?.progress).toBeCloseTo(before, 1);
+  // The one who came in later has won the fight, and goes on where the other one stopped.
+  first.setLife("dead");
+  const t = run(m, 5, () => m.receive(second, still()), () => m.space.burst[cell] === 1);
+  expect(t as number).toBeLessThan(INFECT_SECONDS * 0.6);
+  expect([first.infected, second.infected]).toEqual([0, 1]);
 });
 
 test("with one organ left, the blood takes everybody there", () => {

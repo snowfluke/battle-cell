@@ -63,6 +63,8 @@ export class Fighter {
   quietT = 0;
   /** Seconds since it was last hurt. */
   calmT = 0;
+  /** Seconds since a person last had an enemy in sight. */
+  aloneT = 0;
   rootedUntil = 0;
   slowedUntil = 0;
   safeUntil = 0;

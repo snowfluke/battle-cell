@@ -119,6 +119,28 @@ test("in the great vessels a germ gets off where the screen says, and rides past
   expect(share(true)).toBeGreaterThan(0.93);
 });
 
+test("the seconds until the next stop are right", () => {
+  const rng = makeRng(9);
+  const off: number[] = [];
+  for (let n = 0; n < 40; n++) {
+    const s = nav.spots[nav.trunk[Math.floor(rng() * nav.trunk.length)]];
+    const space = new Space(world);
+    const b = at(s, TUBE);
+    const pilot = new Pilot(world);
+    let told: number | null = null;
+    let t = 0;
+    for (; t < 45 * TICK_HZ && world.organAt(b.x, b.y, b.z) < 0; t++) {
+      swim(space, b, pilot, { mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0 });
+      if (t === 15) told = pilot.stop?.seconds ?? null;
+    }
+    if (told !== null) off.push(Math.abs(told - (t - 15) / TICK_HZ));
+  }
+  off.sort((a, b) => a - b);
+  console.log(`the countdown is off by ${off[off.length >> 1].toFixed(1)} s, at worst by ${off[off.length - 1].toFixed(1)} s`);
+  expect(off[off.length >> 1]).toBeLessThan(0.8);
+  expect(off[Math.floor(off.length * 0.9)]).toBeLessThan(2);
+});
+
 test("every organ has an opening of its own on the loop, and the next one is always ahead", () => {
   const loop = new Loop(world);
   const far = ORGANS.map((_, organ) => loop.to(nav.spots[nav.trunk[0]], organ));
@@ -164,6 +186,71 @@ test("nobody gets into the blood by accident, except out of an organ that burns"
     expect(inBlood).toBe(0);
     expect(burning).toBeGreaterThan(0);
   }
+});
+
+test("a dash in a fight does not end in the blood", () => {
+  const rng = makeRng(10);
+  let near = 0;
+  for (let n = 0; n < 200; n++) {
+    const p = nav.random(nav.tissue[n % ORGANS.length], rng);
+    if (world.tube(p.x, p.y, p.z) > 6) continue;
+    near++;
+    const k = world.tubeNormal(p.x, p.y, p.z, { x: 0, y: 0, z: 0 });
+    const space = new Space(world);
+    const b = at(p, TISSUE);
+    for (let t = 0; t < 3 * TICK_HZ; t++) {
+      stepBody(b, { seq: 0, seenTick: 0, mx: 0, mz: 1, yaw: yawOf(-k.x, -k.z), pitch: pitchOf(-k.x, -k.y, -k.z), buttons: t % 10 < 5 ? BTN.dash : 0 }, space, LIMITS);
+      expect(b.where).not.toBe(TUBE);
+    }
+  }
+  expect(near).toBeGreaterThan(10);
+});
+
+test("pressing the button twice does not stop what it began, and pressing it later stops a journey", () => {
+  const space = new Space(world);
+  const b = at(nav.spots[nav.tissue[0][20]], TISSUE);
+  const pilot = new Pilot(world);
+  const idle = { mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0 };
+  for (let t = 0; t < 10 && pilot.offer?.do !== "enter"; t++) swim(space, b, pilot, idle);
+  for (let t = 0; t < 4 * TICK_HZ && b.where < 0; t++) {
+    // Somebody who hammers it.
+    if (t % 4 === 0) pilot.press();
+    swim(space, b, pilot, idle);
+  }
+  expect(b.where).toBeGreaterThanOrEqual(0);
+
+  // A way that the server shows leads somewhere far off.
+  const far = new Pilot(world);
+  const c = at(nav.spots[nav.tissue[0][20]], TISSUE);
+  const scene = (): Scene => ({ ...alone(space, c), way: { x: c.x + 40, y: c.y, z: c.z, to: "zone" } });
+  const step = (n: number) => {
+    for (let t = 0; t < n; t++) far.drive(scene(), c, idle);
+  };
+  step(4);
+  far.press();
+  step(3);
+  far.press();
+  expect(far.going?.do).toBe("way");
+  step(20);
+  far.press();
+  expect(far.going).toBeNull();
+});
+
+test("a press just as the button changes means what it said before", () => {
+  const space = new Space(world);
+  const pilot = new Pilot(world);
+  const idle = { mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0 };
+  const b = at(nav.spots[nav.tissue[0][20]], TISSUE);
+  const look = (way: Scene["way"], n: number) => {
+    for (let t = 0; t < n; t++) pilot.drive({ ...alone(space, b), way }, b, idle);
+  };
+  look(null, 6);
+  expect(pilot.offer?.do).toBe("enter");
+  const zone = { x: b.x + 40, y: b.y, z: b.z, to: "zone" as const };
+  for (let t = 0; t < 40 && (pilot.offer?.do as string) !== "way"; t++) look(zone, 1);
+  look(zone, 2);
+  pilot.press();
+  expect(pilot.going?.do).toBe("enter");
 });
 
 test("an organ picked on the map is where the germ ends up", () => {

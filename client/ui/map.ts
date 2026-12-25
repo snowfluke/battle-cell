@@ -1,5 +1,5 @@
 import { clamp, TAU } from "../../shared/math.ts";
-import { ORGAN_TEXT } from "../../shared/rules.ts";
+import { FEVER, ORGAN_TEXT } from "../../shared/rules.ts";
 import { ORGANS, type OrganId } from "../../shared/world.ts";
 import type { HudState, MapSpot, OrganStatus, Place } from "../state.ts";
 import { clock, el, setText, show } from "./dom.ts";
@@ -11,6 +11,8 @@ const WAVE = 0.067;
 /** How far u and v of a spot reach from the middle of its organ, in metres of the figure. */
 const REACH: Record<OrganId, number> = { skin: 0.02, brain: 0.045, liver: 0.045, spleen: 0.03, lungs: 0.045 };
 
+/** Head to hips, as they sit on the figure. */
+const LISTED = ["brain", "lungs", "spleen", "liver", "skin"] as const;
 const STATE_TEXT: Record<OrganStatus, string> = { open: "Open", closing: "Burns", closed: "Burning", last: "Last one left" };
 
 /** MapSpot.loop (and a wave of medicine) as a place on the figure's vessels. */
@@ -214,16 +216,20 @@ export class BodyMap {
     if (!canvas || !list || !you) throw new Error("The body map is missing a part");
     this.large = new Sheet(canvas, FIGURE);
     this.you = you;
-    // Head to hips, as they sit on the figure.
-    for (const organ of ["brain", "lungs", "spleen", "liver", "skin"] as const) {
+    for (const [i, organ] of LISTED.entries()) {
       const state = el("span", { class: "organ-state" });
-      const row = el("li", { role: "button", tabindex: "0" }, el("i", { "aria-hidden": "true" }), el("b", {}, organ === "skin" ? "Skin (the bite)" : ORGAN_TEXT[organ].name), state, el("small", {}, ORGAN_TEXT[organ].fact));
+      const row = el("li", { role: "button" }, el("i", { "aria-hidden": "true" }), el("b", {}, organ === "skin" ? "Skin (the bite)" : ORGAN_TEXT[organ].name, el("kbd", {}, String(i + 1))), state, el("small", {}, ORGAN_TEXT[organ].fact));
       // The click goes on to the panel, which closes.
       row.addEventListener("click", () => this.onPick(organ));
       this.rows.set(organ, { row, state });
       list.append(row);
     }
     list.after(this.tip);
+    // The number keys do the same as a click on a line.
+    window.addEventListener("keydown", (e) => {
+      const n = /^Digit([1-5])$/.exec(e.code);
+      if (n && this.open && !e.repeat) this.rows.get(LISTED[Number(n[1]) - 1])?.row.click();
+    });
     // An organ on the figure does the same as its line in the list.
     canvas.addEventListener("click", (e) => {
       const box = canvas.getBoundingClientRect();
@@ -253,8 +259,8 @@ export class BodyMap {
       if (!row) continue;
       const state = s.organs[organ];
       row.row.dataset.state = state;
-      const time = state === "closing" && s.next ? ` in ${clock(s.next.seconds)}` : "";
-      setText(row.state, STATE_TEXT[state] + time);
+      const soon = s.next?.organs.includes(organ) ? s.next : null;
+      setText(row.state, soon ? `Burns in ${clock(soon.seconds)}` : STATE_TEXT[state]);
     }
     setText(this.you, `You are here: ${placeText(s.place)}`);
     show(this.you, s.self !== null);
@@ -282,7 +288,7 @@ export class BodyMap {
       }
     }
 
-    const share = s.next ? s.next.seconds / 32 : 1;
+    const share = s.next ? s.next.seconds / FEVER.warn : 1;
     const r = (large ? 9 : 4.6) * unit;
     for (const organ of ORGANS) {
       const state = s.organs[organ];
@@ -293,12 +299,14 @@ export class BodyMap {
       // Names beside the figure, each on the side its organ is on. The bite is out on the forearm, so its name sits under it.
       const under = organ === "skin";
       const right = organ !== "lungs" && organ !== "liver";
-      const [tx, ty] = under ? [x, y + r * 2.6 + 6 * unit] : [sheet.at(right ? 0.19 : -0.19, 0)[0] + (right ? 4 : -4), y];
+      // The forearm with the bite lies right beside the spleen, so that name goes above it.
+      const up = organ === "spleen" ? 26 * unit : 0;
+      const [tx, ty] = under ? [x, y + r * 2.6 + 6 * unit] : [sheet.at(right ? 0.19 : -0.19, 0)[0] + (right ? 4 : -4), y - up];
       if (!under) {
         g.strokeStyle = "rgba(255,255,255,0.45)";
         g.lineWidth = 1;
         g.beginPath();
-        g.moveTo(x + (right ? r * 1.9 : -r * 1.9), y);
+        g.moveTo(x + (right ? r * 1.9 : -r * 1.9), y - up * 0.3);
         g.lineTo(tx + (right ? -4 : 4), ty);
         g.stroke();
       }

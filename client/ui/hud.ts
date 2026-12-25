@@ -9,7 +9,7 @@ import type { HudState, Side } from "../state.ts";
 import { byId, clock, el, setText, show } from "./dom.ts";
 import { GERM_ICON, ICON, icon, ITEM_ICON, setIcon } from "./icons.ts";
 import { BodyMap, placeText } from "./map.ts";
-import { BLOW_SECONDS, MarkerLayer, NUMBER_SECONDS, type Blow, type Numbers, type Rect } from "./markers.ts";
+import { BLOW_SECONDS, MarkerLayer, numberSeconds, type Blow, type Numbers, type Rect } from "./markers.ts";
 
 export interface FeedEntry {
   by: string | null;
@@ -232,7 +232,7 @@ export class Hud {
 
     this.age(dt);
     this.measure(dt);
-    this.marks.draw(s.markers, { dt, next: s.next?.seconds ?? null, fleeing: s.burning === "fever", avoid: this.avoid, body: s.body, numbers: this.numbers, blows: this.blows });
+    this.marks.draw(s.markers, { dt, next: s.next?.seconds ?? null, avoid: this.avoid, body: s.body, numbers: this.numbers, blows: this.blows });
     this.map.update(s, dt);
   }
 
@@ -241,7 +241,7 @@ export class Hud {
     this.temperature.classList.toggle("fevered", s.temperature >= 38);
     show(this.next, s.next !== null);
     if (s.next) {
-      setText(this.next, `${s.next.text} ${clock(s.next.seconds)}`);
+      setText(this.next, s.next.told ? `${s.next.text} ${clock(s.next.seconds)}` : s.next.text);
       this.next.classList.toggle("urgent", s.next.urgent);
     }
     setText(this.alive, s.mode === "solo" ? `${s.alive} alive` : `${s.alive} alive, ${s.teams === 1 ? "1 team" : `${s.teams} teams`}`);
@@ -294,7 +294,7 @@ export class Hud {
     for (const line of this.feedLines) if ((line.left -= dt) <= 0) line.node.remove();
     this.feedLines = this.feedLines.filter((l) => l.left > 0);
     for (const n of this.numbers) n.age += dt;
-    this.numbers = this.numbers.filter((n) => n.age < NUMBER_SECONDS);
+    this.numbers = this.numbers.filter((n) => n.age < numberSeconds(n));
     for (const b of this.blows) b.age += dt;
     this.blows = this.blows.filter((b) => b.age < BLOW_SECONDS);
     if (this.shock > 0) {
@@ -330,6 +330,11 @@ export class Hud {
     // To one side of what was hit: above it stands its name.
     const side = Math.random() < 0.5 ? -1 : 1;
     this.numbers.push({ x: x + side * (30 + Math.random() * 12), y: y + 26, text, kind, age: 0, drift: side * 22 });
+  }
+
+  /** Names what was picked up, where it was. */
+  took(x: number, y: number, text: string): void {
+    this.numbers.push({ x, y, text, kind: "took", age: 0, drift: 0 });
   }
 
   /** Where a hit came from, radians clockwise from straight ahead; null when it came from nowhere in particular. */

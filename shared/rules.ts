@@ -89,7 +89,13 @@ export const TRAIT = {
  * Bots hit softer than people, because they never miss a beat. The first number sets how long bots fight each other, and with it how long a
  * match lasts. The second is what makes a match hard or easy, without making anything harder to do.
  */
-export const BOT_HITS = { bots: 0.28, people: 0.65 };
+export const BOT_HITS = { bots: 0.28, people: 0.55 };
+
+/**
+ * In a body this size people would hardly meet anybody by chance. Whoever has seen no enemy for `after` seconds gets a visitor: a bot that comes
+ * close and stays around for up to `stay` seconds, because people spend half their time in cells.
+ */
+export const VISIT = { after: 8, stay: 14 };
 
 /** How far off the crosshair a target may be and still be picked, in radians. Thumbs get more help than a mouse. */
 export const ASSIST = { mouse: 0.4, touch: 0.62 } as const;
@@ -101,7 +107,7 @@ export const INFECT_SECONDS = 3;
 export const INFECT_HEAL = 35;
 export const MAX_LEVEL = 5;
 /** Cells it takes to reach each strain level. The first one pays at once, the last takes most of a match. */
-export const CELLS_FOR = [0, 1, 3, 6, 10, 15] as const;
+export const CELLS_FOR = [0, 1, 3, 7, 13, 21] as const;
 /** Strain level as a number with a fraction: 2.5 is half way from 2 to 3. */
 export function strain(cells: number): number {
   if (cells >= CELLS_FOR[MAX_LEVEL]) return MAX_LEVEL;
@@ -132,14 +138,14 @@ export const BITE = { intro: 15, descend: 11, /** Nobody can be hurt this long a
 /** Organs close in pairs: five are open, then three, then one, and that one shrinks to nothing. Seconds after the needle is empty. */
 export const FEVER = {
   /** When each of the first four organs starts to burn. The warning comes `warn` seconds before. */
-  close: [52, 52, 108, 108],
-  warn: 32,
+  close: [62, 62, 122, 122],
+  warn: 22,
   /** Health lost a second in a closed organ, by how many are closed. */
   dps: [5, 5, 9, 9],
   /** Share of that for whoever has made it into the blood there. */
   inBlood: 0.5,
   /** The last organ: from its full size to `r` over `shrink` seconds, after `wait`. */
-  last: { wait: 28, shrink: 62, r: 9, dps: 12, /** Until the great vessels burn too. */ grace: 24 },
+  last: { wait: 26, shrink: 60, r: 9, dps: 12, /** Until the great vessels burn too. */ grace: 24 },
   temps: [37, 38, 39, 40, 41, 41.6],
 } as const;
 /** Medicine runs through the large vessels, so nobody can sit out the match in the blood. */

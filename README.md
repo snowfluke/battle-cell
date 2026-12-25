@@ -48,7 +48,7 @@ or stay until it breaks into a vein and let the blood take you.
 - **One button does the rest.** `F`, or the orange button on a phone, always says what it does right now: infect this cell, leave the
   blood, swim to the way out. Your germ then does it by itself while you look around and shoot.
 - **Infect cells.** One bursts after three seconds. That heals you, makes you stronger and spills two items. Inside, only killer T
-  cells can get at you, and enemies who come in after you.
+  cells can get at you, and enemies who come in after you. With both of you in there nothing grows, and whoever is left gets the cell.
 - **Ride the blood.** The great vessels pass the heart, lungs, brain, skin, liver and spleen. You get off at the next organ that is
   worth it, and out of its vessels, without doing anything. Pick an organ on the body map to go to that one.
 - **Take what you find.** Touching is enough. Whatever has a golden bubble is of use to you. Weapons have a few charges, sugar heals,
@@ -69,8 +69,10 @@ or stay until it breaks into a vein and let the blood take you.
 | Attack | left button | big button, or by itself (Settings) |
 | Up, down | Space, C | look that way |
 | Trait, dash | E or right button, Shift | buttons |
-| Body map, pick an organ to go there | M | tap the small body |
+| Body map, pick an organ to go there | M, then 1 to 5 or a click | tap the small body |
 | Mark a spot for your team | Z or middle button | pick an organ on the body map |
+
+The view turns by itself with the stream, on a journey and after a target. Whoever gets sick from that can switch it off in Settings.
 
 ### What is to scale
 

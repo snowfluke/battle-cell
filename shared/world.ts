@@ -468,7 +468,7 @@ export class World {
 }
 
 /** How much faster blood runs through an organ that burns or soon will. Fever widens vessels, and whoever leaves in time has to get out in time. */
-const RUSH = 1.7;
+const RUSH = 2.2;
 /** From how far away an opening of the great vessels draws in whoever wants to get off there. The next one is 300 units on. */
 const PULL = 150;
 
@@ -603,12 +603,13 @@ export class Space {
   /**
    * Whether something that is `where` can squeeze through a wall, and how long it has to push. Null for walls that hold. Nearly everyone holds
    * "ahead" all the time, so plain swimming only leads where one wants to be: into cells, and out of the blood. Out of the cell one is
-   * infecting, or into the blood, takes a dash or the action button (`meant`).
+   * infecting takes the action button (`act`) or a dash, and into the blood only the button does it: vessels are everywhere, and whoever
+   * dashes in a fight does not want to end up in one.
    */
-  crossSeconds(c: Contact, at: V3, where: Where, meant: boolean): number | null {
+  crossSeconds(c: Contact, at: V3, where: Where, act: boolean, dash: boolean): number | null {
     if (c.what === "edge" || c.what === "nucleus") return null;
     if (c.what === "cell") {
-      if (!this.world.data.cells[c.id].enter || (where === c.id && !meant)) return null;
+      if (!this.world.data.cells[c.id].enter || (where === c.id && !act && !dash)) return null;
       return 0.22;
     }
     const t = this.world.data.tubes[c.id];
@@ -617,7 +618,7 @@ export class Space {
     if (organ < 0) return null;
     // Out of an organ that burns, everybody gets into the blood, and stays in it until it has carried them away.
     const burning = this.leaving[organ] === 1;
-    if (where === TUBE ? burning : !burning && !meant) return null;
+    if (where === TUBE ? burning : !burning && !act) return null;
     return this.world.data.organs[organ].wall;
   }
 

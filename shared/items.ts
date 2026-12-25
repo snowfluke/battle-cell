@@ -35,7 +35,7 @@ export const itemName = (k: ItemKind): string => (isWeapon(k) ? WEAPONS[k].name 
 export const SUGAR_HEAL = 40;
 export const MEMBRANE_PIECE = 30;
 /** How near an item has to be to be taken. */
-export const TAKE_REACH = 3.2;
+export const TAKE_REACH = 5.5;
 export const ITEM_WEIGHTS: readonly [ItemKind, number][] = [["antibody", 12], ["acid", 9], ["phages", 7], ["clot", 8], ["nerve", 7], ["sugar", 24], ["membrane", 22]];
 
 /**

@@ -3,7 +3,7 @@ import { BTN, swimKeys, type Input } from "../shared/body.ts";
 import { feverDps, organStatus } from "../shared/fever.ts";
 import { WEAPONS, isWeapon, takes, type Item } from "../shared/items.ts";
 import { angleDelta, clamp, gap, len3, pitchOf, yawOf, type Rng, type V3 } from "../shared/math.ts";
-import { DT, MAX_MEMBRANE, TICK_HZ, TRAIT } from "../shared/rules.ts";
+import { DT, FEVER, MAX_MEMBRANE, TICK_HZ, TRAIT, VISIT } from "../shared/rules.ts";
 import { ORGANS, TISSUE, TUBE, type Where } from "../shared/world.ts";
 import type { Fighter } from "./fighter.ts";
 import type { Match } from "./match.ts";
@@ -20,6 +20,7 @@ type Plan =
   | { do: "infect"; cell: number; goal: number }
   | { do: "take"; item: Item; goal: number }
   | { do: "wake"; mate: Fighter; goal: number }
+  | { do: "visit"; person: Fighter; goal: number }
   | { do: "hide"; goal: number };
 
 /** Middle of the loop of great vessels. */
@@ -151,7 +152,7 @@ export class BotMind {
   private leaving(match: Match, f: Fighter): boolean {
     if (this.plan?.do !== "travel") return false;
     const here = match.organOf(f.body);
-    return here < 0 || (here !== match.fever.order[4] && match.fever.at[match.fever.order.indexOf(here)] - match.tickNo < 30 * TICK_HZ);
+    return here < 0 || (here !== match.fever.order[4] && match.fever.at[match.fever.order.indexOf(here)] - match.tickNo < (FEVER.warn - 2) * TICK_HZ);
   }
 
   private fightFoe(match: Match, f: Fighter, o: Fighter): Input {
@@ -213,8 +214,16 @@ export class BotMind {
       case "take": return !match.items.has(p.item.id);
       case "wake": return p.mate.life !== "spore";
       case "travel": return match.organOf(f.body) === p.organ && f.where !== TUBE;
+      // At the end of the way it waits for them to come out of their cell, and goes after them when they move on.
+      case "visit": return this.visitUntil <= match.tickNo || !this.atHome(match, f, p.person) || (this.path.length === 0 && gap(p.person.body, f.body) > 30);
       default: return this.path.length === 0;
     }
+  }
+
+  private visitUntil = 0;
+  /** Somebody who can be visited: in the same organ, and not in the blood. */
+  private atHome(match: Match, f: Fighter, o: Fighter): boolean {
+    return o.life === "alive" && o.where !== TUBE && match.organOf(o.body) === match.organOf(f.body);
   }
 
   private choose(match: Match, f: Fighter): void {
@@ -228,7 +237,7 @@ export class BotMind {
 
     const burning = feverDps(fever, match.world, f.body, tickNo) > 0;
     const left = here >= 0 && here !== last ? (fever.at[fever.order.indexOf(here)] - tickNo) / TICK_HZ : Infinity;
-    if (here < 0 || status === "closed" || (status === "closing" && left < 22 + this.wander * 9 + match.world.data.organs[here].wall * 6) || (this.plan === null && f.where === TUBE && this.leaveAt > 1)) {
+    if (here < 0 || status === "closed" || (status === "closing" && left < FEVER.warn - 6 + this.wander * 9 + match.world.data.organs[here].wall * 6) || (this.plan === null && f.where === TUBE && this.leaveAt > 1)) {
       // Somewhere that stays open for a while; often the last one, sometimes wherever.
       const open = ORGANS.map((_, i) => i).filter((i) => i !== here && (i === last || (fever.at[fever.order.indexOf(i)] - tickNo) / TICK_HZ > 58));
       // Once only one will be left there is no point in going anywhere else.
@@ -249,6 +258,16 @@ export class BotMind {
     const weak = f.health < f.maxHealth * 0.5;
     const threat = this.foe !== null && this.seenT < 1.5;
     const near = (p: V3) => gap(p, f.body);
+    if (!weak && !threat && !match.quiet) {
+      const old = this.visitUntil > tickNo && this.plan?.do === "visit" ? this.plan.person : null;
+      const person = old && this.atHome(match, f, old) ? old : match.fighters.find((o) => !o.mind && o.team !== f.team && o.aloneT > VISIT.after && this.atHome(match, f, o) && near(o.body) < 140);
+      if (person && this.go(match, f, { do: "visit", person, goal: nav.nearest(person.body, TISSUE) })) {
+        if (person !== old) this.visitUntil = tickNo + VISIT.stay * TICK_HZ;
+        // One visitor at a time.
+        person.aloneT = 0;
+        return;
+      }
+    }
     if (!threat || weak) {
       let item: Item | null = null;
       let worth = 0;
@@ -380,7 +399,7 @@ export class BotMind {
   /** Notices when it does not get anywhere, and tries something else. */
   private unstick(f: Fighter): void {
     this.dodgeT = Math.max(0, this.dodgeT - DT);
-    const waiting = f.body.crossT > 0 || (this.plan?.do === "infect" && f.where === this.plan.cell) || this.plan?.do === "wake" || (this.foe !== null && this.seenT < 0.5);
+    const waiting = f.body.crossT > 0 || (this.plan?.do === "infect" && f.where === this.plan.cell) || this.plan?.do === "wake" || (this.plan?.do === "visit" && this.path.length === 0) || (this.foe !== null && this.seenT < 0.5);
     if (waiting || gap(f.body, this.last) > 2.2) {
       this.last = { x: f.body.x, y: f.body.y, z: f.body.z };
       this.stuckT = 0;

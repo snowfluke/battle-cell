@@ -32,6 +32,9 @@ interface Client {
   leftAt: number;
 }
 
+/** What somebody comes back with. This also runs in the page, and one without https has no crypto.randomUUID. */
+const newKey = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+
 const LOBBY_SECONDS = 14;
 const RESULT_SECONDS = 12;
 /** How long a room waits before it asks again for a place among the running matches. */
@@ -135,7 +138,7 @@ export class Room {
     if (!this.hasPlace) return null;
     if (this.clients.size >= SLOTS && this.longGone) this.clients.delete(this.longGone.id);
     const c: Client = {
-      id: this.nextId++, key: crypto.randomUUID(), name: this.freeName(msg.name), germ: msg.germ, tint: msg.tint, team: 0, touch: msg.touch, socket, fighter: null, watch: null, skip: false, pingAt: -1e9, leftAt: 0,
+      id: this.nextId++, key: newKey(), name: this.freeName(msg.name), germ: msg.germ, tint: msg.tint, team: 0, touch: msg.touch, socket, fighter: null, watch: null, skip: false, pingAt: -1e9, leftAt: 0,
     };
     c.team = this.freeTeam();
     this.clients.set(c.id, c);

@@ -408,6 +408,19 @@ test("a link leads to the same place, long after the room has been left", () => 
   expect(back.guest.match).not.toBeNull();
 });
 
+test("somebody can come in on a page without https, where the browser keeps back most of crypto", () => {
+  const all = globalThis.crypto;
+  Object.defineProperty(globalThis, "crypto", { value: { getRandomValues: all.getRandomValues.bind(all) }, configurable: true });
+  try {
+    const lobby = new Lobby(ground);
+    const keys = [0, 1].map(() => enter(lobby, {}).guest.room?.key ?? "");
+    expect(keys[0]).toMatch(/^[0-9a-f]{32}$/);
+    expect(keys[1]).not.toBe(keys[0]);
+  } finally {
+    Object.defineProperty(globalThis, "crypto", { value: all, configurable: true });
+  }
+});
+
 test("what breaks in one room ends that room and no other", () => {
   const lobby = new Lobby(ground);
   const a = enter(lobby, {});

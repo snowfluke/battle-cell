@@ -29,7 +29,7 @@ bun run release
 ```
 
 This checks the game and puts it on Cloudflare, at the address in `wrangler.jsonc`. It needs a login once: `bunx wrangler login`. Matches that are running go on for up to
-five minutes and are cut then.
+five minutes and are cut then; everybody finds themselves in the lobby of the same room again.
 
 It is made for the **free plan**:
 

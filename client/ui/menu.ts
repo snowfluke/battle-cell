@@ -238,8 +238,8 @@ export class ResultsView {
   }
   render(standings: Standing[], me: number | null): void {
     const mine = standings.find((s) => s.members.some((m) => m.id === me));
-    // The own team comes right after the winner, so nobody has to scroll for it on a small phone.
-    const top = [...new Set([standings[0], mine, ...standings.slice(1, 5)])].filter((s) => s !== undefined);
+    // The best three and the own team: that fits on a small phone without scrolling.
+    const top = standings.filter((s, i) => i < 3 || s === mine);
     const winner = standings[0]?.members.map((m) => m.name).join(", ") ?? "";
     this.root.replaceChildren(
       el("h1", {}, mine ? (mine.place === 1 ? "The body is yours" : `You came ${ordinal(mine.place)}`) : `${winner} won`),

@@ -34,7 +34,7 @@ export class Coach {
   }
 
   /** The one line of help that fits right now, or null. What to do is on the action button; this is for what a button cannot say. */
-  hint(s: { place: Place; /** A killer T cell is putting down the cell the player is in. */ condemned: boolean; /** An enemy is in the same cell, so nothing grows. */ contested: boolean; foeMarked: boolean; touch: boolean; /** Set while the trait is ready and there is someone to use it on. */ trait: Germ | null }): string | null {
+  hint(s: { place: Place; /** A killer T cell is putting down the cell the player is in. */ condemned: boolean; /** An enemy is in the same cell, so nothing grows. */ contested: boolean; /** Little health left. */ weak: boolean; /** Hit by somebody out of view. */ struck: boolean; foeMarked: boolean; touch: boolean; /** Set while the trait is ready and there is someone to use it on. */ trait: Germ | null }): string | null {
     const now = performance.now() / 1000;
     const dt = Math.min(0.1, now - this.last);
     this.last = now;
@@ -51,6 +51,8 @@ export class Coach {
     if (s.condemned) return "A killer T cell has found this cell and kills it.";
     if (s.foeMarked && !this.knows("attack")) return `Hold ${s.touch ? "Attack" : "the left button"}. Your germ goes after the marked one.`;
     if (s.contested) return "Kill the enemy in here, and the cell is yours.";
+    if (s.weak && place.in === "tissue") return "Little health left. A cell that bursts heals you.";
+    if (s.struck) return `Hold ${s.touch ? "Attack" : "the left button"}. You turn to whoever hit you.`;
     if (place.in === "cell" && !this.knows("infect")) return "The cell bursts in a moment. That makes you stronger.";
     if (s.trait && !this.knows(`trait-${s.trait}`)) return `${s.touch ? "Tap" : "Press E for"} ${GERM[s.trait].trait.name}. ${GERM_TEXT[s.trait].trait}`;
     return null;

@@ -1,6 +1,7 @@
 import { itemName } from "../../shared/items.ts";
 import { clamp, TAU } from "../../shared/math.ts";
 import { ORGAN_TEXT } from "../../shared/rules.ts";
+import { ARM, FOV, UPRIGHT } from "../camera.ts";
 import type { Marker } from "../state.ts";
 import { clock } from "./dom.ts";
 import { ICON, ITEM_ICON } from "./icons.ts";
@@ -39,7 +40,6 @@ const FAINTEST: Record<Marker["kind"], number> = { foe: 0.85, mate: 0.95, immune
  */
 const GERM_LIFT = 2.1;
 const GERM_HALF = 1.5;
-const CAMERA = { arm: 11, fovWide: 66, fovTall: 82 };
 /** One unit of the game, in every organ. */
 const MICROMETRES = 1.2;
 /** Room for a sign and the name under it, which is wider than it is tall. */
@@ -166,12 +166,16 @@ export class MarkerLayer {
       if (m.kind === "mate" && m.life === "dead") continue;
       // Signs with a word under them need more room than a bare one.
       const room = m.kind === "act" || m.kind === "sick" ? 30 : 12;
-      const under = !m.edge && o.avoid.some((r) => m.x > r.left - room && m.x < r.right + room && m.y > r.top - room && m.y < r.bottom + room);
-      // Behind a button nobody can read it. Things that matter step aside, the rest waits until it comes out.
-      if (under && (m.kind === "item" || m.kind === "sick")) continue;
+      const under = (p: { x: number; y: number }) => o.avoid.some((r) => p.x > r.left - room && p.x < r.right + room && p.y > r.top - room && p.y < r.bottom + room);
       const wide = m.kind === "way" || m.kind === "exit" ? 74 : PAD.x;
-      const at = m.edge || under ? this.inset(m.x, m.y, o.avoid, wide) : { x: m.x, y: m.y };
+      let at = m.edge ? this.inset(m.x, m.y, o.avoid, wide) : { x: m.x, y: m.y };
       if (o.body && m.kind !== "foe" && m.kind !== "immune" && m.kind !== "you") this.offBody(at, o.body, m.kind === "way" || m.kind === "exit" ? 46 : 20, tagged ? 30 : 0);
+      // Behind a button nobody can read it. Things that matter step aside, the rest waits until it comes out. This comes last: on the player's own
+      // germ a sign can still be read.
+      if (under(at)) {
+        if (m.kind === "item" || m.kind === "sick") continue;
+        at = this.inset(at.x, at.y, o.avoid, wide);
+      }
       placed.push({
         m, x: at.x, y: at.y, rank: rankOf(m), named: true,
         k: clamp(1.1 - m.dist * 0.0035, 0.74, 1),
@@ -243,8 +247,8 @@ export class MarkerLayer {
 
   /** Pixels that one unit of the world takes at this distance from the player. */
   private unit(dist: number): number {
-    const fov = this.width > this.height ? CAMERA.fovWide : CAMERA.fovTall;
-    return this.height / (2 * Math.tan((fov * Math.PI) / 360) * (dist + CAMERA.arm));
+    const [fov, arm] = this.width > this.height ? [FOV.wide, ARM.tissue] : [FOV.tall, ARM.tissue * UPRIGHT];
+    return this.height / (2 * Math.tan((fov * Math.PI) / 360) * (dist + arm));
   }
 
   /** Brings a sign at the border inside, then slides it the shortest way clear of the buttons and bars. */
@@ -585,7 +589,7 @@ export class MarkerLayer {
     const size = Math.round(13 * Math.max(0.92, p.k));
     // How far: in the true size of things, or in seconds where the blood brings one there and nothing has its true size. Out of view an arrow
     // says which way to turn; in view the stem stands on the spot itself.
-    const far = p.m.kind === "exit" ? ` in ${Math.max(1, Math.ceil(p.m.seconds))} s` : p.m.edge ? "" : ` ${Math.max(5, Math.round((p.m.dist * MICROMETRES) / 5) * 5)} µm`;
+    const far = p.m.kind === "exit" ? ` in ${Math.max(1, Math.ceil(p.m.seconds))}\u00a0s` : p.m.edge ? "" : ` ${Math.max(5, Math.round((p.m.dist * MICROMETRES) / 5) * 5)} µm`;
     const lead = p.m.edge ? 26 : 10;
     const wide = this.measure(label, `800 ${size}px ${FONT}`);
     const w = lead + wide + this.measure(far, `600 ${size - 1}px ${FONT}`) + 8;

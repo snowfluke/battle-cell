@@ -11,6 +11,8 @@ export const env = {
   uCam: { value: new THREE.Vector3() },
   /** The player's own germ. The scenery parts around it and never hides it. */
   uMe: { value: new THREE.Vector3(1e4, 0, 0) },
+  /** How much of that germ dissolves, 0..1, while it stands before the one the player fights. */
+  uMyVeil: { value: 0 },
   uNoise: { value: null as THREE.Data3DTexture | null },
   /** From the world into the cell the player is in, whose surface is at 1 there. Kind 0: in no cell, 1: a round one, 2: a packed one, -1: in no cell, and the lens is beyond the edge of the organ. */
   uRoom: { value: new THREE.Matrix4() },
@@ -18,7 +20,7 @@ export const env = {
 };
 
 export const COMMON = /* glsl */ `
-uniform float uTime; uniform vec3 uFogA; uniform vec3 uFogB; uniform float uFogDensity; uniform vec3 uKey; uniform vec3 uCam; uniform vec3 uMe;
+uniform float uTime; uniform vec3 uFogA; uniform vec3 uFogB; uniform float uFogDensity; uniform vec3 uKey; uniform vec3 uCam; uniform vec3 uMe; uniform float uMyVeil;
 uniform highp sampler3D uNoise;
 vec3 haze(vec3 dir) { return mix(uFogB, uFogA, 0.5 + 0.5 * dir.y); }
 float hazeAt(float d) { return 1.0 - exp(-pow(d * uFogDensity, 1.35)); }

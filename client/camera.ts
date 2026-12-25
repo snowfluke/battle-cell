@@ -10,17 +10,25 @@ export const ARM = { trunk: 13, tube: 8.5, tissue: 11, cell: 8 };
  */
 const OUTSIDE = { tube: 2.4, cell: 7, /** Units of the arm that count even beyond the edge of the organ. The edge is cut open towards the lens then. */ tissue: 6.5 };
 
+/** Degrees from top to bottom. */
+export const FOV = { wide: 66, tall: 82 };
+/** On an upright phone one's own germ took a third of the width and hid what was in front of it. This makes the arm longer there. */
+export const UPRIGHT = 1.35;
+
 /** Follows the player from behind and never leaves the place they are in. */
 export class ChaseCamera {
   readonly camera = new THREE.PerspectiveCamera(68, 1, 0.25, 1200);
   private arm = 6;
+  /** Makes the arm longer. */
+  private back = 1;
   private readonly eye = new THREE.Vector3();
   private shake = 0;
 
   resize(w: number, h: number): void {
     this.camera.aspect = w / h;
     // Portrait phones get a wider view, or they would see almost nothing to the sides.
-    this.camera.fov = w > h ? 66 : 82;
+    this.camera.fov = w > h ? FOV.wide : FOV.tall;
+    this.back = w > h ? 1 : UPRIGHT;
     this.camera.updateProjectionMatrix();
   }
   jolt(amount: number): void {
@@ -32,15 +40,18 @@ export class ChaseCamera {
     const f = lookDir(yaw, pitch);
     const { world } = space;
     let want = far ?? (where >= 0 ? ARM.cell : ARM.tissue);
+    let trunk = false;
     if (where === TUBE && far === undefined) {
       world.tube(at.x, at.y, at.z);
-      want = world.nearTube >= 0 && world.data.tubes[world.nearTube].kind === "trunk" ? ARM.trunk : ARM.tube;
+      trunk = world.nearTube >= 0 && world.data.tubes[world.nearTube].kind === "trunk";
+      want = trunk ? ARM.trunk : ARM.tube;
     }
+    if (far === undefined) want *= this.back;
     const right = { x: Math.cos(yaw), z: -Math.sin(yaw) };
     // Straight behind, above, and off to one side, so that the player's own germ does not cover the target. Out in the tissue, where most
     // fights are, that takes more: up close an enemy would be right behind one's own back.
     const lift = far === undefined ? want * (where === TISSUE ? 0.27 : 0.2) : 0;
-    const side = where === TISSUE ? want * 0.2 : want === ARM.trunk ? want * 0.1 : 0;
+    const side = where === TISSUE ? want * 0.2 : trunk ? want * 0.1 : 0;
     const dx = -f.x * want + right.x * side;
     const dy = -f.y * want + lift;
     const dz = -f.z * want + right.z * side;

@@ -216,6 +216,10 @@ void main() {
   nearness -= 2.4;
 #endif
   if (nearness < 4.4 && dither() >= smoothstep(1.4, 4.4, nearness)) discard;
+#ifndef GHOST
+  // The player's own germ, told by its weaker rim, lets the one they fight show through.
+  if (vB.w < 0.99 && dither() < uMyVeil) discard;
+#endif
 #ifdef OUTLINE
   frag = vec4(tone(mix(vSide * 0.92, vec3(1.4), vB.y)), 1.0);
 #else

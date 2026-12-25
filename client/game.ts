@@ -103,6 +103,8 @@ export class Game {
   private readonly pings: { by: string; at: V3; /** In the same place, so a sign can point at it. */ near: boolean; until: number }[] = [];
   private lastOrgan = -2;
   private wasIn: Where | null = null;
+  /** The cell the player has to themselves. */
+  private alone: Where | null = null;
   private wasReady = true;
   private wasHunted = false;
   private lastWeapon: string | null = null;
@@ -212,6 +214,7 @@ export class Game {
         case "cellkill":
           fx.spawn({ kind: "squish", at: e, side: this.side(e.by) });
           sounds.play("immune_die", { at: e });
+          if (e.by === you && e.kind !== "twin") hud.banner(`You killed a ${IMMUNE[e.kind].name.replace(/^./, (c) => c.toLowerCase())}`, "good", 1.8);
           break;
         case "kill": {
           const victim = this.info[e.to];
@@ -247,7 +250,7 @@ export class Game {
             this.cells = e.count;
             const [before, after] = [strain(e.count - 1), strain(e.count)].map(Math.floor);
             const left = CELLS_FOR[Math.min(5, after + 1)] - e.count;
-            if (after > before) hud.banner(after < 5 ? `Level ${after}` : "Level 5, as strong as it gets", "good", 1.8);
+            if (after > before) hud.banner(after === 5 ? "Level 5, as strong as it gets" : coach.learn("level") ? `Level ${after}. More health, harder hits` : `Level ${after}`, "good", 1.8);
             else if (left > 0) hud.banner(`${left} more ${left === 1 ? "cell" : "cells"} to level ${after + 1}`, "good", 1.8);
           }
           break;
@@ -381,6 +384,7 @@ export class Game {
     const { yaw, pitch } = s.controls;
     s.chase.update(this.at, this.where, yaw, pitch, s.space, dt, now * 1000, riding ? NEEDLE_ARM : undefined);
     env.uMe.value.copy(this.at);
+    env.uMyVeil.value += ((this.hidesTarget() ? 0.6 : 0) - env.uMyVeil.value) * (1 - Math.exp(-dt * 9));
 
     // Above zero for the player's own team, below for an enemy, which shows in another colour.
     for (const c of latest.sick) this.glow.set(c.cell, (this.glow.get(c.cell) ?? 0) * 0.85 + (this.side(c.by) === "foe" ? -c.progress : c.progress) * 0.15);
@@ -489,6 +493,15 @@ export class Game {
   private get inDanger(): boolean {
     return this.condemned || this.held().has(this.where);
   }
+  /** Somebody who is out of view has just hit the player, and they have not turned round yet. */
+  private struck(): boolean {
+    const by = this.hurtBy;
+    if (!by || by.until < this.line.clock || this.s.controls.attacking || this.target.germ !== null) return false;
+    const foe = this.line.latest?.fighters.find((f) => f.id === by.id && f.life === "alive");
+    if (!foe) return false;
+    const p = this.signs.project(this.s.chase.camera, foe);
+    return p.behind || p.x < 0 || p.y < 0 || p.x > innerWidth || p.y > innerHeight;
+  }
   /** So little health that the cell is the better choice: it heals. */
   private get weak(): boolean {
     const own = this.line.latest?.fighters.find((f) => f.id === this.m.you);
@@ -576,8 +589,9 @@ export class Game {
       const { mx, mz } = c;
       let { buttons } = c;
       this.swims = Math.abs(mx) + Math.abs(mz) > 0.3;
-      // On a phone the marked target is attacked by itself, if the player wants that.
-      if (alive && this.help.auto && controls.touch && (this.target.germ !== null || this.target.immune !== null)) buttons |= BTN.attack;
+      // On a phone the marked target is attacked by itself, if the player wants that. Not with a found weapon: nobody wants to see its few
+      // charges go without having pressed anything.
+      if (alive && this.help.auto && controls.touch && !this.line.latest?.self?.weapon && (this.target.germ !== null || this.target.immune !== null)) buttons |= BTN.attack;
       let keys = { mx, mz, yaw: controls.yaw, pitch: controls.pitch, buttons };
       if (alive) {
         keys = this.goAfter(keys);
@@ -602,6 +616,14 @@ export class Game {
     const b = this.me.body;
     if (q.where === this.where && gap(q, b) < this.range * 0.7) return keys;
     return { ...keys, mz: 1, yaw: yawOf(q.x - b.x, q.z - b.z), pitch: pitchOf(q.x - b.x, q.y - b.y, q.z - b.z) };
+  }
+
+  /** The player's own germ stands before the one they fight. */
+  private hidesTarget(): boolean {
+    if (this.target.germ === null) return false;
+    const me = this.s.chase.spot(this.at, 1.9);
+    const foe = this.s.chase.spot(this.targetAt, 1.2);
+    return me !== null && foe !== null && Math.hypot(me.x - foe.x, me.y - foe.y) < me.r + foe.r * 0.5;
   }
 
   /** Turns the view towards a direction, quickly at first and gently in the end. */
@@ -879,7 +901,7 @@ export class Game {
       body: (own?.life === "alive" || own?.life === "spore") && !this.s.chase.inside ? this.s.chase.spot(this.at, 1.7) : null,
       act: this.button(riding, alive),
       hint: this.s.world.missing ? `Loading the ${ORGAN_TEXT[this.s.world.missing].name.toLowerCase()}`
-        : alive || riding ? this.doing(place) ?? coach.hint({ place, condemned, contested, foeMarked: marked, touch: controls.touch, trait: self && self.traitIn === 0 && own && this.traitFits(this.info[own.id].germ, germs) ? this.info[own.id].germ : null }) : null,
+        : alive || riding ? this.doing(place) ?? coach.hint({ place, condemned, contested, weak: self !== null && this.weak, struck: this.struck(), foeMarked: marked, touch: controls.touch, trait: self && self.traitIn === 0 && own && this.traitFits(this.info[own.id].germ, germs) ? this.info[own.id].germ : null }) : null,
       out: self && own?.life !== "spore" ? null : own?.life === "spore"
         ? { title: "You are a spore", text: `A teammate next to you wakes you.${this.sporeUntil > tick ? ` ${Math.ceil((this.sporeUntil - tick) / TICK_HZ)} s left` : ""}`, again: false }
         : { title: "You are out", text: watching === null ? "" : `Watching ${watching}`, again: !this.m.private },
@@ -917,7 +939,8 @@ export class Game {
         return { label: foe ? "Go in and fight" : "Infect this cell", short: foe ? "Fight" : "Infect", icon: "enter", tone: !foe && this.target.germ !== null && !this.weak ? "quiet" : "main", busy };
       }
       case "out":
-        if (this.where === TUBE) return { label: "Leave the blood", short: "Get out", icon: "leave", tone: "main", busy };
+        // On a journey that would only break it off.
+        if (this.where === TUBE) return { label: "Leave the blood", short: "Get out", icon: "leave", tone: this.pilot.goal >= 0 ? "quiet" : "main", busy };
         return { label: "Leave the cell", short: "Get out", icon: "leave", tone: this.condemned ? "urgent" : "quiet", busy };
       case "blood": return { label: "Into the blood", short: "Blood", icon: "blood", tone: "quiet", busy };
       case "way":
@@ -932,7 +955,7 @@ export class Game {
   private doing(place: Place): string | null {
     const { pilot } = this;
     const the = (organ: number) => `the ${ORGAN_TEXT[ORGANS[organ]].name.toLowerCase()}`;
-    const seconds = (s: number) => `${Math.max(1, Math.ceil(s))} s`;
+    const seconds = (s: number) => `${Math.max(1, Math.ceil(s))}\u00a0s`;
     if (pilot.stop) return `Getting off at ${the(pilot.stop.organ)} in ${seconds(pilot.stop.seconds)}`;
     if (place.in === "blood") {
       if (this.s.space.leaving[ORGANS.indexOf(place.organ)]) return `The blood carries you out of the ${ORGAN_TEXT[place.organ].name.toLowerCase()}`;
@@ -1036,6 +1059,13 @@ export class Game {
       this.lastOrgan = organ;
       if (organ >= 0) ui.banner(ORGAN_TEXT[ORGANS[organ]].name, "plain", 1.6);
     }
+    // Whoever comes into the player's cell is announced: nobody watches its wall all the time, and it looked like any other infection.
+    const guest = this.where >= 0 && this.held().has(this.where) ? l.fighters.find((f) => f.where === this.where && f.life === "alive" && this.side(f.id) === "foe") : undefined;
+    if (guest && this.alone === this.where) {
+      ui.banner(`${this.info[guest.id].name} has come into your cell`, "bad", 2.4);
+      sounds.play("hunted");
+    }
+    this.alone = this.where >= 0 && !guest ? this.where : null;
     // A lesson about a cell comes when it is there to be seen, and not in the middle of a fight.
     const busy = this.target.germ !== null || hud.next?.urgent === true;
     if (hud.self && !busy) for (const c of immune) {

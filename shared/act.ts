@@ -69,12 +69,15 @@ const PAST = 90;
 const INSIDE = 40;
 /** Units before an opening at which it can still be avoided. */
 const TOO_LATE = 330;
-/** Looks at a vessel before the button offers it instead of a cell, ten a second. A glance is not a wish. */
+/** How near a vessel has to be, and for how many looks (ten a second), before the button offers it instead of a cell. In the lungs they are everywhere. */
+const AT_VESSEL = 3.5;
 const GAZE = 8;
 /** Looks for which something new has to stay before the button says so. It must not change under a thumb. */
 const STEADY = 3;
 /** Ticks in an organ's vessels after which a germ that the stream has brought there gets out by itself. */
 const OUT_BY_ITSELF = 75;
+/** Of those, the ticks that are left for one who is only passing through a vessel and has lost the way. */
+const PASSING = 45;
 /** Seconds it takes to get out. A vessel that has no room behind its wall by then has to be left now. */
 const TO_GET_OUT = 1;
 /** Units a second down the middle of the great vessels, and the seconds it takes to get across to an opening and in. Measured. */
@@ -103,7 +106,7 @@ const ROUND: V3[] = Array.from({ length: 27 }, (_, i) => [(i % 3) - 1, (Math.flo
 
 // ---------- What there is to do ----------
 
-/** What the button does here. `before` is what it did a moment ago: that stays unless something else is clearly better. */
+/** What there is to do here, but for a vessel to go into. `before` is what the button did a moment ago: that stays unless something else is clearly better. */
 export function offer(s: Scene, before: Act | null): Act | null {
   const organ = s.space.world.organAt(s.p.x, s.p.y, s.p.z);
   // The stream leads out of a burning organ, and its walls hold until then.
@@ -112,7 +115,7 @@ export function offer(s: Scene, before: Act | null): Act | null {
   // It burns or soon will, so the way out is all that matters, and the server is still looking for it.
   if (organ >= 0 && s.space.leaving[organ]) return null;
   if (s.where !== TISSUE) return outOfCell(s, before);
-  return spore(s) ?? vessel(s) ?? cell(s, before, organ) ?? (s.way ? { do: "way", to: s.way.to, at: s.way } : null);
+  return spore(s) ?? cell(s, before, organ) ?? (s.way ? { do: "way", to: s.way.to, at: s.way } : null);
 }
 
 /** Whether a cell can be swum into in a straight line. */
@@ -156,11 +159,12 @@ function spore(s: Scene): Act | null {
   return best && { do: "wake", id: best.id, at: { x: best.x, y: best.y, z: best.z } };
 }
 /** A vessel under the crosshair. Only what one looks at, or people would be drawn back into the blood they have just left. */
+/** The vessel the player has swum up to and looks at. */
 function vessel(s: Scene): Act | null {
   const { space } = s;
   const { world } = space;
   const look = lookDir(s.yaw, s.pitch);
-  const end = ahead(space, TISSUE, s.p, look, 24, 0.35).p;
+  const end = ahead(space, TISSUE, s.p, look, AT_VESSEL, 0.35).p;
   const d = world.tube(end.x, end.y, end.z);
   const kind = world.data.tubes[world.nearTube]?.kind;
   if (d > WALL + 1.3 || kind === undefined || kind === "trunk" || world.organAt(end.x, end.y, end.z) < 0) return null;
@@ -467,19 +471,22 @@ export class Pilot {
     // It is there, or it burns by now.
     if (this.goal >= 0 && (organ === this.goal || s.space.leaving[this.goal])) this.goal = -1;
     if (s.where === TUBE) {
-      // From the needle or out of the great vessels: nobody chose to be in here.
-      if (moved && this.ticks > 1) this.broughtFor = null;
+      // From the needle or out of the great vessels: nobody chose to be in here. On the way to a cell it is only passing through: an air sac is
+      // walled in by vessels, and the next cell may be in the one beside it.
+      if (moved && this.ticks > 1) this.broughtFor = this.going?.do === "way" && this.going.to !== "blood" ? OUT_BY_ITSELF - PASSING : null;
       else if (organ !== this.wasAt) this.broughtFor = 0;
       else if (this.broughtFor !== null) this.broughtFor++;
     }
-    // What was begun in one kind of place is over in the next. Only a way goes through several.
-    if (moved && this.going && !(this.going.do === "way" && s.where !== TUBE)) this.going = null;
+    // What was begun in one kind of place is over in the next. Only a way goes through several, until it is in the blood or has got to a cell.
+    if (moved && this.going && !(this.going.do === "way" && (s.where !== TUBE || this.going.to !== "blood"))) this.going = null;
     this.wasIn = s.where;
     this.wasAt = organ;
     if (moved || this.ticks % 3 === 0) this.look(s, moved);
     if (!this.going && this.offer) {
       if ((this.leavesIn === 0 && this.offer.do === "out" && !s.busy) || (this.goal >= 0 && this.offer.do === "way" && this.offer.to === "blood")) this.begin(this.offer);
     }
+    // The server shows the way spot by spot. What the player looks at meanwhile has nothing to do with it.
+    if (this.going?.do === "way" && s.way?.to === this.going.to) this.going = { do: "way", to: s.way.to, at: s.way };
     const act = this.going;
     if (act) {
       const doing = this.carryOut(s, b, act);
@@ -515,12 +522,13 @@ export class Pilot {
     }
     this.stop = null;
     let next = offer(s, this.going ?? this.offer);
-    // Fresh out of the blood nobody wants back in, whatever they happen to look at.
-    this.gaze = next?.do === "blood" ? this.gaze + 1 : 0;
-    if (next?.do === "blood" && (this.outFor < 90 || this.gaze < GAZE)) next = cell(s, this.offer, this.wasAt) ?? next;
+    // Into a vessel only when somebody means it: they stay at its wall. Fresh out of the blood nobody wants back in.
+    const wall = s.where === TISSUE && (next === null || next.do === "enter" || (next.do === "way" && next.to === "cell")) && !s.space.leaving[this.wasAt] ? vessel(s) : null;
+    this.gaze = wall ? this.gaze + 1 : 0;
+    if (wall && this.outFor > 90 && this.gaze >= GAZE) next = wall;
     if (next?.do === "out" && s.where === TUBE && this.broughtFor !== null && this.goal < 0 && !this.lasts(s, next)) this.broughtFor = OUT_BY_ITSELF;
     // The place on the wall moves along with the stream, and a way goes on from spot to spot. A cell that comes in sight ends the search for one.
-    if (this.going && next && this.going.do !== "enter" && (same(this.going, next) || (this.going.do === "way" && this.going.to === "cell" && next.do === "enter"))) {
+    if (this.going && next && this.going.do !== "enter" && this.going.do !== "blood" && (same(this.going, next) || (this.going.do === "way" && this.going.to === "cell" && next.do === "enter"))) {
       if (this.going.do !== next.do) this.since = 0;
       this.going = next;
     }
@@ -570,9 +578,11 @@ export class Pilot {
       }
       case "way": {
         // It has come to an end: the germ is where it was going.
-        if (!s.way || s.way.to !== act.to) return null;
+        if (!s.way || s.way.to !== act.to || (act.to === "cell" && s.where >= 0)) return null;
         const d = gap(b, act.at);
-        return { dir: toward(b, act.at), buttons: (d < 5 || s.where >= 0 ? BTN.act : 0) | dash(d > 14) };
+        // Into a vessel only where the way itself leads into one, because on the way it brushes against vessels all the time. And out of a cell that lies on it.
+        const door = d < 5 && space.world.tube(act.at.x, act.at.y, act.at.z) < 0;
+        return { dir: toward(b, act.at), buttons: (door || s.where !== TISSUE ? BTN.act : 0) | dash(d > 14) };
       }
       case "wake": {
         const o = s.spores.find((x) => x.id === act.id && x.where === s.where);

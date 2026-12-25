@@ -53,6 +53,31 @@ test("one press takes a germ into a cell, from anywhere between them", () => {
   }
 });
 
+test("a cell behind something is reached as well, through a vessel if need be, even when most have burst", () => {
+  const rng = makeRng(12);
+  const lungs = ORGANS.indexOf("lungs");
+  const took: number[] = [];
+  for (let n = 0; n < 30; n++) {
+    const m = quiet();
+    const [me, other] = m.fighters;
+    m.fever.at.forEach((_, i) => (m.fever.at[i] = 1e6 + i));
+    world.data.cells.forEach((c, i) => (m.space.burst[i] = c.organ === lungs && rng() < 0.8 ? 1 : 0));
+    put(me, nav.random(nav.tissue[lungs], rng));
+    put(other, nav.spots[nav.tissue[0][3]]);
+    const player = presser(m, me, () => true);
+    let t = 0;
+    for (; t < 25 * TICK_HZ && me.where < 0; t++) {
+      m.receive(me, player.input());
+      m.tick();
+      m.immune.cells.length = 0;
+    }
+    if (me.where >= 0) took.push(t / TICK_HZ);
+  }
+  took.sort((a, b) => a - b);
+  console.log(`lungs with one cell in five left: ${took.length} of 30 in a cell, half within ${took[took.length >> 1].toFixed(1)} s, slowest ${took[took.length - 1].toFixed(1)} s`);
+  expect(took.length).toBe(30);
+});
+
 test("one press gets a germ out of the blood, anywhere in an organ", () => {
   const rng = makeRng(5);
   for (const [organ, id] of ORGANS.entries()) {

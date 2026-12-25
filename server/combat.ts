@@ -146,7 +146,9 @@ function lunging(match: Match, f: Fighter): void {
     match.strike(hit, l.dmg, f, l.cause, match.away(f.body, hit), 6);
     if (l.drinks) match.heal(f, l.dmg * 0.8);
     f.lunge = null;
+    // It stops there. With the speed of the lunge left, one shot past the target and had to look for it behind one's back.
     f.body.dashT = 0;
+    f.body.vx = f.body.vy = f.body.vz = 0;
   } else if (f.lungeT <= 0) f.lunge = null;
 }
 

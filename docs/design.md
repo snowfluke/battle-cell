@@ -44,7 +44,7 @@ around and shoots. `shared/act.ts` decides and steers; the game, the tests and t
 | Needle | Leave the needle | it empties into a vein |
 | Vessel of an organ | Leave the blood | out after 2.5 s, or sooner if there is no room behind the wall further on. Only for those the stream has brought there |
 | Great vessels | Ride on (past the next organ) | gets off at the next organ that stays open for 45 s or more |
-| Between cells | Infect this cell; Go in and fight, if an enemy is in it; Into the blood, for whoever looks at a vessel for 0.8 s | - |
+| Between cells | Infect this cell; Go in and fight, if an enemy is in it; Into the blood, for whoever swims up to a vessel and stays there for 0.8 s | - |
 | Inside a cell | nothing, or Leave the cell while an enemy is in it or a killer T cell works on it | bursts after 3 s |
 | Organ that burns | Swim to the way out | - |
 | Outside the last circle | Swim to the safe zone | - |
@@ -97,7 +97,8 @@ when it had, simulated beginners circled such things until somebody killed them.
 
 **Fighting.** Hold attack. The target nearest the crosshair is marked and shots go for it (`shared/aim.ts`). While attack is held the view
 goes with the target, at up to 4.2 radians a second, because nobody can keep a crosshair by hand on something that swims in three dimensions. A
-sharp swing of the view lets go of it. With nothing marked it turns to whoever has just hurt the player, or to the nearest germ; an arrow always
+sharp swing of the view lets go of it. Whoever holds nothing but Attack also swims after the target until it is well within reach, into a cell as
+well; any key or thumb of their own ends that. With nothing marked it turns to whoever has just hurt the player, or to the nearest germ; an arrow always
 points at that one. Out of a fight for 5 s, wounds close. The marker only lights when the attack will reach. A germ in its coat gets no such
 help: it has to be hit straight on. An enemy who flees into a cell can be followed with the button.
 

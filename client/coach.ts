@@ -49,7 +49,7 @@ export class Coach {
     const { place } = s;
     if (place.in === "needle") return "Infect cells to grow stronger. The last germ alive wins.";
     if (s.condemned) return "A killer T cell has found this cell and kills it.";
-    if (s.foeMarked && !this.knows("attack")) return s.touch ? "Hold Attack. Your view follows the marked germ." : "Hold the left button. Your view follows the marked germ.";
+    if (s.foeMarked && !this.knows("attack")) return `Hold ${s.touch ? "Attack" : "the left button"}. Your germ goes after the marked one.`;
     if (s.contested) return "Kill the enemy in here, and the cell is yours.";
     if (place.in === "cell" && !this.knows("infect")) return "The cell bursts in a moment. That makes you stronger.";
     if (s.trait && !this.knows(`trait-${s.trait}`)) return `${s.touch ? "Tap" : "Press E for"} ${GERM[s.trait].trait.name}. ${GERM_TEXT[s.trait].trait}`;

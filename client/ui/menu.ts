@@ -264,11 +264,11 @@ export class ResultsView {
 }
 
 const KEYS_HELP: [string, string][] = [
-  ["W A S D", "Swim where you look"], ["Mouse", "Look around"], ["F", "Do what the button at the bottom says"], ["Left button", "Attack. Hold it, and your view follows the target"],
+  ["W A S D", "Swim where you look"], ["Mouse", "Look around"], ["F", "Do what the button at the bottom says"], ["Left button", "Attack. Hold it, and your germ goes after the target"],
   ["E or right button", "Use your trait"], ["Shift", "Dash"], ["Space, C", "Swim up and down"], ["M", "Body map. Pick an organ to go there, with 1 to 5 or a click"], ["Z", "Mark a spot for your team"],
 ];
 const TOUCH_HELP: [string, string][] = [
-  ["Left thumb", "Swim"], ["Right thumb", "Look around"], ["Orange button", "Does what it says"], ["Attack", "Hold it, and your view follows the target"], ["Trait, Dash", "Tap them"], ["The small body", "Tap for the map. Tap an organ there to go to it"],
+  ["Left thumb", "Swim"], ["Right thumb", "Look around"], ["Orange button", "Does what it says"], ["Attack", "Hold it, and your germ goes after the target"], ["Trait, Dash", "Tap them"], ["The small body", "Tap for the map. Tap an organ there to go to it"],
 ];
 export class SettingsView {
   private readonly root = byId<HTMLDialogElement>("settings");

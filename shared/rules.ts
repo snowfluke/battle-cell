@@ -114,8 +114,8 @@ export function strain(cells: number): number {
   const level = CELLS_FOR.findIndex((_, i) => cells < CELLS_FOR[i + 1]);
   return level + (cells - CELLS_FOR[level]) / (CELLS_FOR[level + 1] - CELLS_FOR[level]);
 }
-/** What each strain level adds. */
-export const LEVEL = { dmg: 0.07, health: 8 } as const;
+/** What each strain level adds. `pace` is for infecting: the tenth cell should not take as long as the first. */
+export const LEVEL = { dmg: 0.07, health: 8, pace: 0.12 } as const;
 export const BURST_DMG = 24;
 export const BURST_RADIUS = 7;
 

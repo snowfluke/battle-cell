@@ -256,8 +256,10 @@ export class Match {
     if (status === "last" && this.tickNo >= this.fever.at[4] && gap(f.body, c) >= c.r * 0.8) {
       return along("zone", this.nav.guide(this.space, f.body, f.where, (s) => s.where === TISSUE && gap(s, c) < Math.max(8, c.r * 0.6), c) ?? c);
     }
-    if (f.where !== TISSUE || cellAhead({ space: this.space, p: f.body, yaw: f.yaw, pitch: f.pitch, taken: NOBODY, refuge: -1 }, null, organ)) return null;
-    return along("cell", this.nav.guide(this.space, f.body, TISSUE, (s) => s.where >= 0 && this.space.burst[s.where] === 0));
+    // An air sac is walled in by vessels, so the way to the next cell may lead through one. In there it goes on.
+    const passing = f.where === TUBE && f.way?.to === "cell";
+    if (!passing && (f.where !== TISSUE || cellAhead({ space: this.space, p: f.body, yaw: f.yaw, pitch: f.pitch, taken: NOBODY, refuge: -1 }, null, organ))) return null;
+    return along("cell", this.nav.guide(this.space, f.body, f.where, (s) => s.where >= 0 && this.space.burst[s.where] === 0));
   }
 
   /** The immune system notices noise. */
@@ -385,7 +387,7 @@ export class Match {
       // into it was healed when it burst, and the one who had followed them in got hurt.
       const fight = list.some((f) => f.team !== by.team);
       // Under the hands of a killer T cell nothing grows either. There is still time to get out.
-      const pace = fight || this.immune.condemned(cell) ? 0 : 1 + 0.5 * (list.length - 1);
+      const pace = fight || this.immune.condemned(cell) ? 0 : (1 + LEVEL.pace * by.level) * (1 + 0.5 * (list.length - 1));
       const progress = (s?.progress ?? 0) + (DT / INFECT_SECONDS) * pace;
       if (progress >= 1) this.lysis(cell, by, list);
       else this.sick.set(cell, { by, progress });

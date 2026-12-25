@@ -53,8 +53,8 @@ or stay until it breaks into a vein and let the blood take you.
   worth it, and out of its vessels, without doing anything. Pick an organ on the body map to go to that one.
 - **Take what you find.** Touching is enough. Whatever has a golden bubble is of use to you. Weapons have a few charges, sugar heals,
   membrane is armour.
-- **Hold attack.** The germ nearest your crosshair is marked, what you do goes for it, and your view follows it. A sharp swing of the
-  view lets go. With nobody in sight it turns you towards the nearest one.
+- **Hold attack.** The germ nearest your crosshair is marked, your shots and your view go for it, and as long as you press no other key you
+  swim after it, into a cell too. A sharp swing of the view lets go. With nobody in sight it turns you towards the nearest one.
 - **Stay quiet, or don't.** Fighting and infecting make the immune system notice you. Neutrophils follow you through walls, macrophages
   swallow what they reach, killer T cells kill the cell you hide in. Their home is the spleen, and so is the best loot.
 - **The fever** closes the organs in pairs, then shrinks what is left. The button takes you to the way out, and the blood carries you

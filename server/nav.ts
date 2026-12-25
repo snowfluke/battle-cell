@@ -201,6 +201,13 @@ export class Nav {
     });
   }
   /** Links through walls: vessel to tissue, into cells, and from cell to cell where they touch. */
+  /** Whether a straight swim through the tissue gets to a spot. A vessel or a cell counts when it ends at its wall: there one pushes through. */
+  private touches(space: Space, from: V3, s: Spot): boolean {
+    const k = space.reach(TISSUE, from, s, FIT);
+    if (k >= 1) return true;
+    const end = { x: from.x + (s.x - from.x) * k, y: from.y + (s.y - from.y) * k, z: from.z + (s.z - from.z) * k };
+    return s.where === TUBE ? gap(end, s) < DOOR_DEPTH + BODY_R + 1 : s.where >= 0 && this.world.cellDistance(s.where, end.x, end.y, end.z) < BODY_R + 0.6;
+  }
   private linkWalls(space: Space): void {
     const { data } = this.world;
     const n: V3 = { x: 0, y: 0, z: 0 };
@@ -234,6 +241,8 @@ export class Nav {
           const c = this.cellSpot.get(i);
           const m = this.world.cellDistance(i, p.x, p.y, p.z);
           if (c === undefined || m > 6) return;
+          // Near is not enough: the edge of the organ may stand between a spot and a cell that is set into it.
+          if (!this.touches(space, p, this.spots[c])) return;
           const s = gap(p, this.spots[c]) / SWIM + 0.7;
           this.link(a, c, s);
           this.link(c, a, s);
@@ -339,14 +348,11 @@ export class Nav {
     for (let i = path.length - 1; i > 0; i--) {
       const last = this.spots[path[i - 1]];
       const s = this.spots[path[i]].where === TUBE && last.where === TISSUE ? this.door(last) : this.spots[path[i]];
-      const k = space.reach(TISSUE, from, s, FIT);
-      if (k >= 1) return s;
-      // A vessel or a cell counts when the straight line ends at its wall: there one pushes through.
-      const end = { x: from.x + (s.x - from.x) * k, y: from.y + (s.y - from.y) * k, z: from.z + (s.z - from.z) * k };
-      if (s.where === TUBE ? gap(end, s) < DOOR_DEPTH + BODY_R + 1 : s.where >= 0 && this.world.cellDistance(s.where, end.x, end.y, end.z) < BODY_R + 0.6) return s;
+      if (this.touches(space, from, s)) return s;
     }
-    // Nothing further is in plain sight. Whoever has reached the first spot goes on to the second all the same: the links between spots are sound.
-    return this.spots[path[path.length > 1 && gap(from, this.spots[path[0]]) < 2.5 ? 1 : 0]];
+    // Nothing further is in plain sight. Whoever has reached the first spot goes on to the second all the same: the links between spots are sound,
+    // but only from the spot itself. A little beside it something may be in the way, and the germ would slide off and be sent back, for good.
+    return this.spots[path[path.length > 1 && gap(from, this.spots[path[0]]) < 1.2 ? 1 : 0]];
   }
   /** Along the vessel to where the way leaves it, and only there out through the wall. Anywhere else the wall leads to the wrong side, or holds. */
   private along(space: Space, from: V3, path: number[]): V3 {

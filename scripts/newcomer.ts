@@ -262,6 +262,7 @@ if (part !== undefined) {
   for (const [k, name] of [["out", "out of the blood"], ["cell", "first cell infected"], ["hit", "first hit landed"], ["kill", "first kill"]] as const) console.log(`  ${name.padEnd(20)} ${at(all.map((r) => r[k]), 0.5).padStart(6)} / ${at(all.map((r) => r[k]), 0.9)}`);
   const [blood, tissue, cells] = [0, 1, 2].map((i) => all.reduce((s, r) => s + r.spent[i], 0));
   console.log(`  time spent: blood ${Math.round((blood / (blood + tissue + cells)) * 100)}%, tissue ${Math.round((tissue / (blood + tissue + cells)) * 100)}%, cells ${Math.round((cells / (blood + tissue + cells)) * 100)}%`);
+  console.log(`  dead within a minute: ${share(all, (r) => r.end !== "won" && r.lived < 60)}`);
   line("all", all);
   for (const g of GERMS) line(g, all.filter((r) => r.germ === g));
   const ends = new Map<string, number>();

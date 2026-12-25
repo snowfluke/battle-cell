@@ -3,7 +3,7 @@ import { newBody, stepBody, BTN, type Input, type Limits } from "../shared/body.
 import { circleAt, closedCount, feverDps, medicineAt, organStatus, shutOrgans } from "../shared/fever.ts";
 import { canSee } from "../shared/aim.ts";
 import { ITEM_WEIGHTS, MEMBRANE_PIECE, SUGAR_HEAL, TAKE_REACH, WEAPONS, isWeapon, takes, type Item, type ItemKind } from "../shared/items.ts";
-import { clamp, gap, lookDir, makeRng, type Rng, type V3 } from "../shared/math.ts";
+import { clamp, gap, lerp, lookDir, makeRng, type Rng, type V3 } from "../shared/math.ts";
 import { NEEDLE_R, needleTip, riderAt } from "../shared/needle.ts";
 import { FLAG, type DeathCause, type FeverState, type FighterSnap, type GameEvent, type SelfSnap, type Snapshot, type Standing } from "../shared/protocol.ts";
 import {
@@ -488,7 +488,7 @@ export class Match {
       return;
     }
     if (t.life !== "alive") return;
-    if (by?.mind) amount *= t.mind ? BOT_HITS.bots : BOT_HITS.people;
+    if (by?.mind) amount *= t.mind ? BOT_HITS.bots : lerp(BOT_HITS.people.first, BOT_HITS.people.last, clamp((this.tickNo - this.emptyTick) / (this.fever.at[4] - this.emptyTick), 0, 1));
     if (!ambient && this.tickNo < t.safeUntil) return;
     if (t.engulfing && !ambient) {
       t.absorbed += amount;

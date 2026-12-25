@@ -103,7 +103,7 @@ bun run assets:audio           # synthesiser to public/audio
 | `archive/` | Earlier versions, zipped. Delete them if you do not want them |
 
 Change weapons in `shared/items.ts`, diseases, immune cells and the fever in `shared/rules.ts`, and organs in `assets-src/world/`.
-If matches are too hard or too easy, `BOT_HITS.people` in `shared/rules.ts` is the one number to turn.
+If matches are too hard or too easy, turn `BOT_HITS.people` in `shared/rules.ts`: how hard bots hit people at the start and at the end.
 [docs/design.md](docs/design.md) explains the ideas and the rules behind them.
 
 The person is built from Blender Studio's Human Base Meshes (CC0). The Rubik font is under the SIL Open Font License

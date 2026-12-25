@@ -108,9 +108,10 @@ reach. A germ in its coat gets no such help: it has to be hit straight on. An en
 
 **How hard it is.** A kill takes about two seconds of hits. When it took four, most targets got away: into a cell, out of reach, or healed.
 For the same reason a bot that a person has just hit stays in the open and faces them, instead of slipping away with its last bit of health.
-Bots hit people harder than each other (`BOT_HITS`), and that number alone sets how hard a match is. `bun run newcomer` plays clumsy made-up
-beginners (slow to react, half a circle a second, several degrees off, always holding "ahead"). They kill about four others a match, win four
-of five fights, and one in ten kills nobody. Similar ones under the rules before (1.7 times less damage, no button, no view that follows) killed
+On people bots begin gently and get dangerous until the last organ closes in (`BOT_HITS.people`). Those two numbers alone set how hard a match is.
+`bun run newcomer` plays clumsy made-up beginners (slow to react, half a circle a second, several degrees off, always holding "ahead"). They kill
+about four others a match, win five of six fights and two of five matches. When bots hit equally hard all the time, 41% of them were out within
+the first minute; now it is one in twenty. Similar beginners under the rules before (1.7 times less damage, no button, no view that follows) killed
 1.6 and won 43% of their fights.
 
 **First-time players.** Eight AI players who had never seen the game played one match each in the real page: it stood still while they looked at a

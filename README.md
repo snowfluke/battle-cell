@@ -141,5 +141,5 @@ Change weapons in `shared/items.ts`, diseases, immune cells and the fever in `sh
 If matches are too hard or too easy, turn `BOT_HITS.people` in `shared/rules.ts`: how hard bots hit people at the start and at the end.
 [docs/design.md](docs/design.md) explains the ideas and the rules behind them.
 
-The person is built from Blender Studio's Human Base Meshes (CC0). The Rubik font is under the SIL Open Font License
+Battle Cell is under the [MIT licence](LICENSE). The person is built from Blender Studio's Human Base Meshes (CC0). The Rubik font is under the SIL Open Font License
 (`public/fonts/OFL.txt`).

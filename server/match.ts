@@ -342,7 +342,7 @@ export class Match {
     f.seenTick = input.seenTick;
     if (f.life === "riding") {
       this.ride(f);
-      const wants = (input.buttons & BTN.leave) !== 0 && this.tickNo > this.downTick + TICK_HZ / 2;
+      const wants = (input.buttons & BTN.leave) !== 0 && this.tickNo > this.downTick + BITE.hold * TICK_HZ;
       if (wants || this.tickNo >= this.emptyTick) this.leaveNeedle(f);
       return;
     }

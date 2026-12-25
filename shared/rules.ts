@@ -133,7 +133,11 @@ export const REVIVED_HEALTH = 50;
 // ---------- The match ----------
 
 /** The opening: seconds from the person to the skin, then seconds the needle takes from the skin to the vein. */
-export const BITE = { intro: 15, descend: 11, /** Nobody can be hurt this long after leaving the needle. */ safe: 4 } as const;
+export const BITE = {
+  intro: 15, descend: 11,
+  /** A key pressed this soon after the film was meant to skip the film, not to leave the needle. */ hold: 0.5,
+  /** Nobody can be hurt this long after leaving the needle. */ safe: 4,
+} as const;
 
 /** Organs close in pairs: five are open, then three, then one, and that one shrinks to nothing. Seconds after the needle is empty. */
 export const FEVER = {

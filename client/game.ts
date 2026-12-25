@@ -7,7 +7,7 @@ import { WEAPONS, itemName, isWeapon, takes, type Item } from "../shared/items.t
 import { angleDelta, clamp, gap, lookDir, pitchOf, yawOf, type V3 } from "../shared/math.ts";
 import { riderAt } from "../shared/needle.ts";
 import { FLAG, encodeInput, type DeathCause, type FighterInfo, type FighterSnap, type GameEvent, type MatchMsg, type Snapshot } from "../shared/protocol.ts";
-import { ASSIST, CELLS_FOR, DT, FEVER, GERM, IMMUNE, ORGAN_TEXT, SPORE_SECONDS, TICK_HZ, strain, type Germ } from "../shared/rules.ts";
+import { ASSIST, BITE, CELLS_FOR, DT, FEVER, GERM, IMMUNE, ORGAN_TEXT, SPORE_SECONDS, TICK_HZ, strain, type Germ } from "../shared/rules.ts";
 import { ORGANS, TISSUE, TUBE, type OrganId, type Space, type Where } from "../shared/world.ts";
 import { Sounds } from "./audio.ts";
 import type { ChaseCamera } from "./camera.ts";
@@ -870,7 +870,8 @@ export class Game {
   /** What is written on the action button. */
   private button(riding: boolean, alive: boolean): HudState["act"] {
     const { going } = this.pilot;
-    if (riding) return { label: "Leave the needle", short: "Leave", icon: "leave", tone: "main", busy: false };
+    // Not before it works: a button that does nothing looks broken.
+    if (riding) return this.line.clock > this.m.downTick + BITE.hold * TICK_HZ ? { label: "Leave the needle", short: "Leave", icon: "leave", tone: "main", busy: false } : null;
     const a = alive ? this.shownAct : null;
     if (!a) return null;
     const busy = going !== null;

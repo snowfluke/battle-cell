@@ -89,7 +89,7 @@ export const TRAIT = {
  * Bots hit softer than people, because they never miss a beat. The first number sets how long bots fight each other, and with it how long a
  * match lasts. The second is what makes a match hard or easy, without making anything harder to do.
  */
-export const BOT_HITS = { bots: 0.28, people: 0.55 };
+export const BOT_HITS = { bots: 0.28, people: 0.5 };
 
 /**
  * In a body this size people would hardly meet anybody by chance. Whoever has seen no enemy for `after` seconds gets a visitor: a bot that comes

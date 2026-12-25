@@ -102,6 +102,7 @@ points at that one. Out of a fight for 5 s, wounds close. The marker only lights
 help: it has to be hit straight on. An enemy who flees into a cell can be followed with the button.
 
 **How hard it is.** A kill takes about two seconds of hits. When it took four, most targets got away: into a cell, out of reach, or healed.
+For the same reason a bot that a person has just hit stays in the open and faces them, instead of slipping away with its last bit of health.
 Bots hit people harder than each other (`BOT_HITS`), and that number alone sets how hard a match is. `bun run newcomer` plays clumsy made-up
 beginners (slow to react, half a circle a second, several degrees off, always holding "ahead"). They kill about four others a match, win four
 of five fights, and one in ten kills nobody. Similar ones under the rules before (1.7 times less damage, no button, no view that follows) killed

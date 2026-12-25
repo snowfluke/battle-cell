@@ -2,7 +2,8 @@ import { beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { Loop, Pilot, type Scene } from "../shared/act.ts";
 import { BTN, newBody, stepBody, type Body } from "../shared/body.ts";
 import { gap, makeRng, pitchOf, yawOf, type V3 } from "../shared/math.ts";
-import { TICK_HZ } from "../shared/rules.ts";
+import { decodeInput, encodeInput } from "../shared/protocol.ts";
+import { GERM, TICK_HZ } from "../shared/rules.ts";
 import { ORGANS, Space, TISSUE, TUBE, type Where, type World } from "../shared/world.ts";
 import { loadBody } from "../server/body-file.ts";
 import type { Fighter } from "../server/fighter.ts";
@@ -271,6 +272,41 @@ test("an organ picked on the map is where the germ ends up", () => {
   console.log(`from the skin into the liver in ${(t / TICK_HZ).toFixed(0)} s`);
   expect(m.organOf(me.body)).toBe(liver);
   expect(me.where).not.toBe(TUBE);
+});
+
+test("the client's guess and the server agree to the last digit, whatever the button does", () => {
+  const m = quiet();
+  const [me, other] = m.fighters;
+  put(me, nav.spots[nav.tissue[0][20]]);
+  m.fever.at.forEach((_, i) => (m.fever.at[i] = 1e6 + i));
+  const guess = { ...me.body };
+  const space = new Space(world);
+  const pilot = new Pilot(world);
+  const kinds = new Set<string>();
+  const liver = ORGANS.indexOf("liver");
+  let seq = 0;
+  for (let t = 0; t < 50 * TICK_HZ; t++) {
+    other.health = other.maxHealth;
+    // Five seconds of going into cells and out of them again, then a journey.
+    if (t === 5 * TICK_HZ) {
+      pilot.travel(liver);
+      me.goal = liver;
+    }
+    const s = { ...sceneOf(m, me), space, p: guess, where: guess.where };
+    const { led: _, ...keys } = pilot.drive(s, guess, { mx: 0, mz: 1, yaw: 1 + t / 90, pitch: Math.sin(t / 50) * 0.5, buttons: 0 });
+    if (t < 5 * TICK_HZ && t % 25 === 24) pilot.press();
+    const input = decodeInput(encodeInput({ seq: ++seq, seenTick: m.tickNo, ...keys }));
+    if (!input) throw new Error("An input got lost");
+    m.receive(me, input);
+    m.tick();
+    space.burst.set(m.space.burst);
+    stepBody(guess, input, space, { speed: GERM.virus.speed, rooted: false });
+    kinds.add(guess.where === TUBE ? "blood" : guess.where === TISSUE ? "tissue" : "cell");
+    expect(gap(guess, me.body)).toBeLessThan(1e-9);
+    expect(guess.where).toBe(me.where);
+  }
+  expect([...kinds].sort()).toEqual(["blood", "cell", "tissue"]);
+  expect(world.organAt(guess.x, guess.y, guess.z)).toBe(liver);
 });
 
 test("a journey to an organ that starts to burn on the way ends somewhere else, and not in the blood for good", () => {

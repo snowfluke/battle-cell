@@ -25,6 +25,8 @@ type Plan =
 
 /** Middle of the loop of great vessels. */
 const LOOP_Z = 600;
+/** Seconds for which a hit by a person keeps a bot from going about its business. */
+const PINNED = 1.5;
 /** How near each germ likes to fight. */
 const DISTANCE = { shots: 17, cloud: 8, lash: 8, lunge: 9, beam: 14 } as const;
 
@@ -80,6 +82,9 @@ export class BotMind {
     }
     this.unstick(f);
 
+    const hunter = this.hunter(match, f);
+    if (hunter) return this.fightFoe(match, f, hunter);
+
     let buttons = 0;
     if (this.foe && this.react <= 0) {
       const p = this.foe.body;
@@ -98,6 +103,17 @@ export class BotMind {
     if (this.through(match, f)) buttons |= BTN.act;
     if (this.plan?.do === "travel" && d > 25 && f.where === TISSUE && f.body.dashCd === 0 && this.rng() < 0.02) buttons |= BTN.dash;
     return this.input(match, dx / d, dy / d, dz / d, buttons);
+  }
+
+  /**
+   * The person who has just hit this bot. As long as they do, it stays and faces them, in the open. A target that slips into a cell or a vessel
+   * with its last bit of health is what made people say that killing is hard.
+   */
+  private hunter(match: Match, f: Fighter): Fighter | null {
+    const hit = f.lastHit;
+    if (!hit || match.tickNo - hit.tick > PINNED * TICK_HZ || f.where === TUBE) return null;
+    const by = match.fighters[hit.by];
+    return !by.mind && by.life === "alive" && by.where === f.where && gap(by.body, f.body) < 45 && !this.leaving(match, f) ? by : null;
   }
 
   private input(match: Match, dx: number, dy: number, dz: number, buttons: number): Input {
@@ -184,8 +200,10 @@ export class BotMind {
       this.rest = (1 - this.skill) * 0.9 + 0.15;
     }
     const aimed = Math.abs(angleDelta(this.yaw, yawOf(dx, dz))) < 0.5;
-    let buttons = d < range && aimed && this.burst > 0 ? BTN.attack : 0;
-    if (this.useTraitNow(match, f)) buttons |= BTN.trait;
+    // In the quiet start nobody hits back at people yet.
+    const mayHit = !(match.quiet && !o.mind);
+    let buttons = d < range && aimed && this.burst > 0 && mayHit ? BTN.attack : 0;
+    if (mayHit && this.useTraitNow(match, f)) buttons |= BTN.trait;
     if (b.dashCd === 0 && (d > range * 0.9 || f.calmT < 0.2) && this.rng() < 0.015 + this.skill * 0.03) buttons |= BTN.dash;
     return this.input(match, mx, my, mz, buttons);
   }

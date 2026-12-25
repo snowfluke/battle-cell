@@ -114,7 +114,8 @@ export class Signs {
       if (g.side === "mate" || (d > SHOW.foe && !smelled.has(g.id))) continue;
       // A name over a germ that nobody can see would give away the coat.
       if (g.flags & FLAG.trait && g.germ === "parasite") continue;
-      const near = smelled.has(g.id);
+      // In a cell an arrow points at whoever is in there too. Nobody else can do anything, and all arrows look the same.
+      const near = smelled.has(g.id) && (s.where < 0 || g.where === s.where);
       const p = this.spot(camera, g, 2.1, d, near);
       if (!p) continue;
       const locked = g.id === s.locked.germ;

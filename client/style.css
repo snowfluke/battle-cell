@@ -1236,9 +1236,13 @@ input[type="range"] {
 #health-text {
   position: absolute;
   inset: 0;
+  padding: 0 6px;
+  overflow: hidden;
   font-weight: 800;
-  line-height: 26px;
+  line-height: 24px;
   text-align: center;
+  /* A long name loses its end, never the number in front of it. */
+  text-overflow: ellipsis;
   white-space: nowrap;
   text-shadow: -1px -1px 0 var(--ink), 1px -1px 0 var(--ink), -1px 1px 0 var(--ink), 1px 1px 0 var(--ink), 0 0 5px var(--ink);
 }

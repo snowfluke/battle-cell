@@ -157,6 +157,8 @@ export class MarkerLayer {
     const g = this.g;
     g.lineJoin = "round";
     g.lineCap = "round";
+    // Beneath the signs: in a fight the names of what lay about covered those of the enemies.
+    this.numbers(o.numbers.filter((n) => n.kind === "took"));
 
     const placed: Placed[] = [];
     const tagged = markers.some((m) => m.kind === "you");
@@ -233,7 +235,7 @@ export class MarkerLayer {
       }
     }
     this.blows(o.blows);
-    this.numbers(o.numbers);
+    this.numbers(o.numbers.filter((n) => n.kind !== "took"));
   }
 
   /** Slides a sign off the player's own germ, the shortest way up or to a side. `tag` is the height of the word above it. */
@@ -684,7 +686,7 @@ export class MarkerLayer {
       const t = n.age / numberSeconds(n);
       this.g.globalAlpha = clamp((1 - t) * 2.5, 0, 1);
       const pop = t < 0.12 ? 1.35 - (t / 0.12) * 0.35 : 1;
-      const size = (n.kind === "crit" ? 27 : n.kind === "heal" ? 20 : 19) * pop;
+      const size = (n.kind === "crit" ? 27 : n.kind === "heal" ? 20 : n.kind === "took" ? 15 : 19) * pop;
       const color = n.kind === "crit" ? COLOR.searching : n.kind === "heal" ? COLOR.you : n.kind === "took" ? COLOR.item : COLOR.white;
       this.text(n.text, n.x + n.drift * t, n.y - 46 * (1 - (1 - t) * (1 - t)), Math.round(size), color, 900);
     }

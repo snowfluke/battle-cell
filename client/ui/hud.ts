@@ -22,6 +22,7 @@ export interface FeedEntry {
 
 const FEED_SECONDS = 6;
 const SAY_SECONDS = 3.8;
+const BLAME_SECONDS = 1.8;
 const WARNING = { fever: "The fever is burning here", circle: "The fever is burning here", medicine: "There is medicine in this vessel" } as const;
 
 interface Ability {
@@ -105,7 +106,7 @@ export class Hud {
   private bannerLeft = 0;
   private sayLeft = 0;
   private cardLeft = 0;
-  private readonly cards: { title: string; text: string; place: boolean }[] = [];
+  private readonly cards: { title: string; text: string; now: boolean }[] = [];
   private feedLines: { node: HTMLElement; left: number }[] = [];
   private numbers: Numbers[] = [];
   /** A lesson is on the screen. Its time only runs then. */
@@ -262,7 +263,7 @@ export class Hud {
     const armour = Math.ceil(me.membrane);
     this.healthFill.style.transform = `scaleX(${clamp(me.health / me.maxHealth, 0, 1)})`;
     this.armourFill.style.transform = `scaleX(${clamp(me.membrane / me.maxHealth, 0, 1)})`;
-    setText(this.healthText, me.safe ? "Nobody can hurt you yet" : this.blame.left > 0 ? `−${this.blame.dmg} from ${this.blame.what}` : armour > 0 ? `${health} + ${armour} armour` : `${health} health`);
+    setText(this.healthText, me.safe ? "Nobody can hurt you yet" : this.blame.left > 0 ? `${health} health, −${this.blame.dmg} from ${this.blame.what}` : armour > 0 ? `${health} + ${armour} armour` : `${health} health`);
     this.health.setAttribute("aria-label", `Health ${health} of ${me.maxHealth}${armour > 0 ? `, armour ${armour}` : ""}`);
     this.health.classList.toggle("low", me.health <= me.maxHealth * 0.3);
 
@@ -343,11 +344,11 @@ export class Hud {
     this.numbers.push({ x: x + side * (30 + Math.random() * 12), y: y + 26, text, kind, age: 0, drift: side * 22 });
   }
 
-  /** What has just cost health, when it was not a germ's plain attack: that one can be seen coming. */
+  /** Who or what has just cost health. What comes in one volley is one number. */
   private blame = { what: "", dmg: 0, left: 0 };
   felt(dmg: number, what: string): void {
-    const same = this.blame.left > 0 && this.blame.what === what;
-    this.blame = { what, dmg: Math.round(dmg) + (same ? this.blame.dmg : 0), left: 1.8 };
+    const same = this.blame.left > BLAME_SECONDS - 0.5 && this.blame.what === what;
+    this.blame = { what, dmg: Math.round(dmg) + (same ? this.blame.dmg : 0), left: BLAME_SECONDS };
   }
 
   /** Names what was picked up, where it was. */
@@ -400,16 +401,16 @@ export class Hud {
   }
 
   /** First meeting with something. One at a time, at the side, never over the middle. */
-  /** `place`: about where you are now. It goes first, and one about the place before is out of date. */
-  card(title: string, text: string, place = false): void {
+  /** `now`: about the weapon that has just changed the button under the thumb. It goes first, and one about the weapon before is out of date. */
+  card(title: string, text: string, now = false): void {
     if (this.cards.some((c) => c.title === title)) return;
-    if (place) {
-      const rest = this.cards.filter((c) => !c.place);
-      this.cards.splice(0, this.cards.length, { title, text, place }, ...rest.slice(0, 2));
+    if (now) {
+      const rest = this.cards.filter((c) => !c.now);
+      this.cards.splice(0, this.cards.length, { title, text, now }, ...rest.slice(0, 2));
       this.showCard();
       return;
     }
-    this.cards.push({ title, text, place });
+    this.cards.push({ title, text, now });
     // A backlog of lessons is noise; keep the one showing and the two after it.
     if (this.cards.length > 3) this.cards.splice(1, this.cards.length - 3);
     if (this.cards.length === 1) this.showCard();

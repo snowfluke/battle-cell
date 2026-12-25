@@ -56,12 +56,12 @@ on once it has begun, and only "back" stops it. On a longer way the player's own
 button says "Stop".
 
 People press a button twice to be sure, and they press it just as its words change. So a second press stops nothing at first, and a press in the
-quarter of a second after a change still means what the button said before. One player in nine took the sign on the cell for a direction to steer
+quarter of a second after a change still means what the button said before. One player in eleven took the sign on the cell for a direction to steer
 in and left the button alone; whoever does that for 2.5 s and has never used it is told, once.
 
 In the great vessels the germ keeps to the middle, where the stream is three times as quick as at the wall. At an opening the current pulls in
 whoever wants to get off (`Space.flow`), because nobody can swim across 150 units a second. From an organ that burns into the next one takes 15 to
-25 seconds, and the countdown on the screen is right to within a second.
+25 seconds, and the countdown on the screen is right to within a second, up to the end.
 
 Picking an organ on the body map does the whole journey: into the blood, round, off, and out.
 
@@ -95,9 +95,10 @@ grows, and whoever is left gets it. Before, a cell was a trap door: who fled int
 The levels take 1, 3, 7, 13 and 21 cells: the first come fast, the last is for whoever keeps at it to the end. The screen says "Level";
 players did not know what a strain is.
 
-**Items.** Swim close by to take them. A better weapon replaces a worse one; weapons have a few charges and then your own attack is back. Sugar heals,
-membrane is armour. `takes` in `shared/items.ts` decides what is taken. What it refuses has no golden bubble and no sign for that player:
-when it had, simulated beginners circled such things until somebody killed them.
+**Items.** Swim close by to take them. Weapons have a few charges, and then your own attack is back. Another weapon is only taken once two
+thirds of those are gone: before, people lost full ones by swimming past something. Sugar heals, membrane is armour. `takes` in
+`shared/items.ts` decides what is taken. What it refuses has no golden bubble and no sign for that player: when it had, simulated beginners
+circled such things until somebody killed them.
 
 **Fighting.** Hold attack. The target nearest the crosshair is marked and shots go for it (`shared/aim.ts`). While attack is held the view
 goes with the target, at up to 4.2 radians a second, because nobody can keep a crosshair by hand on something that swims in three
@@ -105,28 +106,34 @@ dimensions. A sharp swing of the view lets go of it. Whoever holds nothing but A
 reach, into a cell as well; any key or thumb of their own ends that. With nothing marked it turns to whoever has just hurt the player, or to
 the nearest germ; an arrow always points at that one. Out of a fight for 5 s, wounds close. The marker only lights when the attack will
 reach. A germ in its coat gets no such help: it has to be hit straight on. An enemy who flees into a cell can be followed with the button.
+White cells do not get in the way of all this: a germ is marked before any of them, shots at it pass them, and one that hides the player or
+the target turns thin. Before, the largest thing in sight won the aim, and every macrophage was a shield. Who or what has just cost health
+is written in the health bar, beside the number, and what gives some back shows as a green number.
 
 **How hard it is.** A kill takes about two seconds of hits. When it took four, most targets got away: into a cell, out of reach, or healed.
 For the same reason a bot that a person has just hit stays in the open and faces them, instead of slipping away with its last bit of health.
-On people bots begin gently and get dangerous until the last organ closes in (`BOT_HITS.people`). Those two numbers alone set how hard a match is.
-`bun run newcomer` plays clumsy made-up beginners (slow to react, half a circle a second, several degrees off, always holding "ahead"). They kill
-about four others a match, win five of six fights and two of five matches. When bots hit equally hard all the time, 41% of them were out within
-the first minute; now it is one in twenty. Similar beginners under the rules before (1.7 times less damage, no button, no view that follows) killed
-1.6 and won 43% of their fights.
+On people bots begin gently and get dangerous until the last organ closes in (`BOT_HITS.people`). Those two numbers alone set how hard a
+match is. `bun run newcomer` plays clumsy made-up beginners (slow to react, half a circle a second, several degrees off, always holding
+"ahead"). They kill about four others a match, and win six of seven fights and a third of the matches. When bots hit equally hard all the
+time, one in five of them was out within the first minute; now it is one in thirty. Similar beginners under the rules before (1.7 times less
+damage, no button, no view that follows) killed 1.6 and won 43% of their fights.
 
-**First-time players.** Eight AI players who had never seen the game played one match each in the real page: it stood still while they looked at a
-picture and decided what their hands do for the next second. They are no replacement for people, who have no time to think, but they press a button
-twice, get lost and get bored. Out of ten, 1 for very hard:
+**First-time players.** Thirteen AI players who had never seen the game played one match each in the real page, five of them on a phone. It
+stood still while they looked at a picture and decided what their hands do for the next second. They are no replacement for people, who have
+no time to think, but they press a button twice, get lost and get bored. After each round the game was changed by what they had said. Out of
+ten, 1 for very hard:
 
-| | Rules before | With the button | After what they said about it |
-|---|---|---|---|
-| Players | 2 | 2 | 4, two of them on a phone |
-| Get out of the blood | 2, 3 | 8, 9 | 9, 9, 10, 9 |
-| Infect a cell | 2, 9 | 9, 9 | 10, 10, 10, 10 |
-| Fight and kill | 2, 3 | 4, 5 | 7, 8, 6, 7 |
-| Kills | 0, 0 | 0, 0 | 3, 5, 2, 1 |
+| | Rules before | Round 1, with the button | Round 2 | Round 3 | Round 4 |
+|---|---|---|---|---|---|
+| Players | 2 | 2 | 4 | 3 | 2 |
+| Get out of the blood | 2, 3 | 8, 9 | 9, 9, 10, 9 | 9, 9 (one never got there) | nobody got there |
+| Infect a cell | 2, 9 | 9, 9 | 10, 10, 10, 10 | 8, 10, 10 | 10, 10 |
+| Fight and kill | 2, 3 | 4, 5 | 7, 8, 6, 7 | 3, 8, 8 | 7, 8 |
+| Kills | 0, 0 | 0, 0 | 3, 5, 2, 1 | 0, 4, 5 | 2, 3 |
 
-What still bores them is the ride in the great vessels and the tenth cell.
+The one with the 3 left the button alone at first and was dead after half a minute. Since then bots begin gently and there is a hint for the
+button. In round 4 somebody else played that very match. What bores them is waiting for cells to burst, from about the fifth on, and the
+ride in the great vessels.
 
 **Visitors.** In a body this size people hardly meet anybody by chance. Whoever has seen no enemy for 8 s gets a visitor (`VISIT`): a bot that
 comes close and waits for them to come out of their cell. One at a time.
@@ -135,8 +142,8 @@ comes close and waits for them to come out of their cell. One at a time.
 
 **Immune system.** Attacking and infecting make you noticed (0-100). Noticed germs are searched for, hunted ones are chased through vessel
 walls. Nothing immune can get into a cell, but killer T cells spot sick cells and kill them with you inside. That takes them 2.4 s, in which
-the infection stands still and you are told to get out, which takes about one. They come with the first organ that closes. The immune system
-is gentle until then. The spleen is its home: most guards, best loot.
+the infection stands still and you are told to get out, which takes about one. The button never leads into a cell they are at work on. They
+come with the first organ that closes. The immune system is gentle until then. The spleen is its home: most guards, best loot.
 
 **Dying in a team** leaves a spore. A teammate next to it for 2.4 s wakes you. In a vessel it drifts with the blood, as the teammate does.
 

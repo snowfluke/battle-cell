@@ -110,7 +110,7 @@ export class Game {
   private wasReady = true;
   private wasHunted = false;
   private lastWeapon: string | null = null;
-  private lastHealth = Infinity;
+  private lastHealth: number | null = null;
   /** How far each cell nearby is infected, eased, for its glow. */
   private readonly glow = new Map<number, number>();
   private announced = new Set<string>();
@@ -191,8 +191,9 @@ export class Game {
             hud.hurt(ambient ? null : this.bearing(e.by, at), clamp(e.dmg / 30, 0.15, 1));
             sounds.play(e.dmg > 14 ? "hurt1" : "hurt0", { gain: ambient ? 0.5 : 0.9 });
             if (!ambient) chase.jolt(e.dmg / 50);
-            // For the fever and the medicine there is a warning as long as they last.
-            if (!ambient && e.w !== "attack") hud.felt(e.dmg, this.how(e.w, e.by));
+            // Who it was says more than what: "nerve shock" sounded like a thing in the body. For the fever and the medicine there is a warning
+            // as long as they last.
+            if (!ambient) hud.felt(e.dmg, e.by !== null && e.by !== you ? this.info[e.by].name : this.how(e.w, e.by));
           }
           if (!ambient) fx.spawn({ kind: "hit", at, side: this.side(e.by) });
           if (e.by === you && e.to !== you) {
@@ -297,7 +298,7 @@ export class Game {
             const p = this.signs.project(chase.camera, i, 1.6);
             if (!p.behind) hud.took(p.x, p.y, itemName(i.kind));
           }
-          if (e.by === you && coach.learn(`item-${i.kind}`)) hud.card(itemName(i.kind), isWeapon(i.kind) ? WEAPONS[i.kind].does : i.kind === "sugar" ? "Closes wounds at once." : "Armour. It is hit before you are.");
+          if (e.by === you && coach.learn(`item-${i.kind}`)) hud.card(itemName(i.kind), isWeapon(i.kind) ? WEAPONS[i.kind].does : i.kind === "sugar" ? "Closes wounds at once." : "Armour. It is hit before you are.", isWeapon(i.kind));
           break;
         }
         case "revive":
@@ -945,7 +946,7 @@ export class Game {
   private button(riding: boolean, alive: boolean): HudState["act"] {
     const { going } = this.pilot;
     // Not before it works: a button that does nothing looks broken.
-    if (riding) return this.line.clock > this.m.downTick + BITE.hold * TICK_HZ ? { label: "Leave the needle", short: "Leave", icon: "leave", tone: "main", busy: false } : null;
+    if (riding) return this.line.clock > this.m.downTick + BITE.hold * TICK_HZ ? { label: "Leave the needle", short: "Get out", icon: "leave", tone: "main", busy: false } : null;
     const a = alive ? this.shownAct : null;
     if (!a) return null;
     const busy = going !== null;
@@ -1073,9 +1074,10 @@ export class Game {
     if (!l) return;
     this.wasIn = this.where;
     // Health that comes back all at once, from sugar, a cell or a trait, is told. Wounds that close by themselves only do so in drops.
-    const health = hud.self?.health ?? Infinity;
+    const health = hud.self?.health ?? null;
+    const gained = health !== null && this.lastHealth !== null ? health - this.lastHealth : 0;
     const at = this.signs.project(this.s.chase.camera, this.at, 1.6);
-    if (health - this.lastHealth > 6 && !at.behind) ui.damage(at.x, at.y, health - this.lastHealth, "heal");
+    if (gained > 6 && !at.behind) ui.damage(at.x, at.y, gained, "heal");
     this.lastHealth = health;
     const organ = hud.place.in === "needle" ? -2 : space.world.organAt(this.at.x, this.at.y, this.at.z);
     if (organ !== this.lastOrgan) {

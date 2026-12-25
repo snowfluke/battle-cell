@@ -1,5 +1,7 @@
 # Battle Cell
 
+[![A person lies on their back, open like a map: brain, lungs under arches of ribs, heart, gut, and blood vessels like rivers. 24 germs fall in a long trail towards the heart. The nearest one, a virus, is green, and all others have a pink edge](docs/banner.jpg)](https://battlecell.awala.my.id)
+
 A mosquito bites one person and lets 24 diseases in. Their island is that person: a land in the shape of a human body, with the heart as a mountain, the lungs as a forest
 and the blood as rivers. They fight each other there while the immune system hunts all of them and the fever closes in. It is a battle royale for the browser, on phones and
 computers. Play solo, in duos or in squads of four. Bots fill every empty place.

@@ -2,11 +2,10 @@ import type { Input } from "../shared/body.ts";
 import { encodeSnapshot, type ClientMsg, type GameEvent, type JoinMsg, type RoomMsg, type ServerMsg, type Standing } from "../shared/protocol.ts";
 import { MODES, SLOTS, SNAP_EVERY, TICK_HZ, type Germ, type Mode } from "../shared/rules.ts";
 import { gap, type V3 } from "../shared/math.ts";
-import type { World } from "../shared/world.ts";
 import type { Fighter } from "./fighter.ts";
 import { Match } from "./match.ts";
 import { PlayLog } from "./playlog.ts";
-import type { Nav } from "./nav.ts";
+import type { Ground } from "./land-file.ts";
 
 export interface Socket {
   sendText(text: string): void;
@@ -73,7 +72,7 @@ export class Room {
     readonly code: string,
     readonly isPrivate: boolean,
     private mode: Mode,
-    private readonly body: { world: World; nav: Nav },
+    private readonly ground: Ground,
     /** Whether the server can take on one more match. */
     private readonly mayStart: () => boolean,
   ) {}
@@ -252,9 +251,6 @@ export class Room {
         if (all.length > 0) c.watch = all[(all.findIndex((f) => f.id === c.watch) + 1) % all.length].id;
         return;
       }
-      case "go":
-        if (this.phase.name === "match" && c.fighter) c.fighter.goal = msg.organ;
-        return;
       case "ping":
         if (this.phase.name !== "match" || !c.fighter || this.clock - c.pingAt < PING_SECONDS * TICK_HZ) return;
         c.pingAt = this.clock;
@@ -313,7 +309,7 @@ export class Room {
       return;
     }
     const people = this.people;
-    const match = new Match(this.mode, people, Math.floor(Math.random() * 2 ** 31), this.body.world, this.body.nav);
+    const match = new Match(this.mode, people, Math.floor(Math.random() * 2 ** 31), this.ground);
     // Match keeps entrants in order, so the first fighters are the people.
     people.forEach((c, i) => {
       c.fighter = match.fighters[i];
@@ -400,8 +396,8 @@ export class Room {
   }
   private sendMatch(c: Client, match: Match, tookOver: boolean): void {
     this.send(c, {
-      t: "match", mode: match.mode, private: this.isPrivate, you: c.fighter?.id ?? null, fighters: match.fighters.map((f) => f.info()), items: [...match.items.values()],
-      downTick: match.downTick, emptyTick: match.emptyTick, fever: match.fever, burst: [...match.space.burst.keys()].filter((i) => match.space.burst[i]), tookOver,
+      t: "match", mode: match.mode, private: this.isPrivate, you: c.fighter?.id ?? null, kills: c.fighter?.kills ?? 0, fighters: match.fighters.map((f) => f.info()), items: [...match.items.values()],
+      downTick: match.downTick, emptyTick: match.emptyTick, flight: match.flight, fever: match.fever, drop: match.drop, burst: [...match.space.burst.keys()].filter((i) => match.space.burst[i]), tookOver,
     });
   }
   private sendState(match: Match): void {

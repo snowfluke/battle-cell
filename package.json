@@ -1,6 +1,6 @@
 {
   "name": "battle-cell",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -13,7 +13,9 @@
     "play": "bun scripts/play.ts",
     "sim": "bun scripts/sim.ts",
     "newcomer": "bun scripts/newcomer.ts",
-    "assets:world": "bun assets-src/world/bake.ts",
+    "land-check": "bun scripts/land-check.ts",
+    "assets:land": "bun assets-src/land/bake.ts && bun assets-src/land/detail.ts",
+    "assets:land-models": "/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup -P assets-src/land/models/build.py",
     "assets:models": "/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup -P assets-src/blender/build_all.py",
     "assets:audio": "uv run --with numpy --with scipy python assets-src/audio/synth.py"
   },

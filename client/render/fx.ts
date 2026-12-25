@@ -4,7 +4,7 @@ import { WEAPONS } from "../../shared/items.ts";
 import { makeRng, type V3 } from "../../shared/math.ts";
 import type { Burst, Doer, Side } from "../state.ts";
 import { ball } from "./ball.ts";
-import { lin, shader } from "./shaders.ts";
+import { PARTS, lin, shader } from "./shaders.ts";
 import { BODY_HEX, SIDE_HEX } from "./shots-view.ts";
 
 /**
@@ -15,7 +15,7 @@ import { BODY_HEX, SIDE_HEX } from "./shots-view.ts";
  * Nothing may hide the fight: whatever is right before the lens thins out, and what is over goes quickly.
  */
 
-const SHAPE = { drop: 0, spark: 1, ring: 2, puff: 3, spore: 4, mote: 5, cross: 6, flash: 7, glint: 8, shard: 9 } as const;
+const SHAPE = { drop: 0, spark: 1, ring: 2, puff: 3, spore: 4, mote: 5, cross: 6, flash: 7, glint: 8 } as const;
 const STRAND = { lash: 0, sprout: 1, fibrin: 2 } as const;
 
 const acidCloud = WEAPONS.acid.kind === "blob" ? WEAPONS.acid.cloud.seconds : 3;
@@ -100,12 +100,6 @@ void main() {
     along = len > 1e-4 ? along / len : right;
     vec3 side = cross(along, toEye);
     p += along * position.x * (size + len * 0.07) + side * position.y * size * 0.42;
-  } else if (shape == 9) {
-    // A shard points the way it flew, and keeps its length when the water has stopped it.
-    vec3 toEye = normalize(uCam - p);
-    vec3 along = aVel.xyz - toEye * dot(aVel.xyz, toEye);
-    along = length(along) > 1e-4 ? normalize(along) : right;
-    p += along * position.x * size + cross(along, toEye) * position.y * size * 0.3;
   } else {
     p += (right * position.x + up * position.y) * size;
   }
@@ -154,12 +148,6 @@ void main() {
   } else if (vShape == 8) {
     float glint = max(0.0, 1.0 - pow(abs(vUv.x), 0.45) - pow(abs(vUv.y), 0.45));
     a = smoothstep(0.0, 0.25, glint); add = glint * 1.6 + pow(1.0 - r, 3.0) * 0.4;
-  } else if (vShape == 9) {
-    // A sliver of ice: sharp, longer at the outer end, one face bright and one cold, so that it shows against light and dark alike.
-    float edge = (vUv.x > -0.35 ? (1.0 - vUv.x) / 1.35 : (vUv.x + 1.0) / 0.65) - abs(vUv.y);
-    a = smoothstep(0.0, fwidth(edge) + 0.02, edge);
-    col *= vUv.y > 0.0 ? vec3(1.15) : vec3(0.42, 0.55, 0.72);
-    add = vUv.y > 0.0 ? a * 0.25 : 0.0;
   } else if (vShape == 6) {
     float arm = max(smoothstep(0.2, 0.08, abs(vUv.x)) * step(abs(vUv.y), 0.85), smoothstep(0.2, 0.08, abs(vUv.y)) * step(abs(vUv.x), 0.85));
     a = arm; add = arm * 0.3 + pow(1.0 - r, 2.0) * 0.35; col *= 1.25;
@@ -218,7 +206,7 @@ void main() {
   float m = textureLod(uNoise, vec3(vUv * 0.8 + 0.4, vSeed), 0.0).a;
   float edge = length(vUv * vec2(0.92, 1.0)) + (n - 0.5) * 1.5 + (m - 0.5) * 0.3;
   if (edge > 0.95 - smoothstep(0.55, 1.0, vK) * 0.95) discard;
-  if (dither() < smoothstep(0.75, 1.0, vK)) discard;
+  cut(0.5 - smoothstep(0.75, 1.0, vK), 1.0);
   // A burst is worth seeing, but never at the price of seeing nothing else.
   partForPlayer(vWorld, 5.0);
   vec3 V = normalize(uCam - vWorld); vec3 N = normalize(vN);
@@ -229,7 +217,7 @@ void main() {
   vec3 col = base * (0.22 + 1.05 * key * key) * (1.0 - 0.3 * smoothstep(0.5, 0.8, grain));
   col += vColor * smoothstep(0.66, 0.93, edge) * 0.5;
   col += vec3(1.0) * pow(max(dot(N, normalize(uKey + V)), 0.0), 40.0) * 0.4 + base * pow(1.0 - ndv, 2.0) * 0.6;
-  frag = vec4(tone(mix(col, foggy(col, vWorld), 0.7)), 1.0);
+  frag = vec4(tone(mix(col, foggy(col, vWorld), 0.7)), shown);
 }`;
 
 // ---------- Pressure shells ----------
@@ -296,10 +284,10 @@ void main() {
   // Nothing alive is straight. The ends stay where they belong.
   float whole0 = mix(aTime.z, aTime.w, t);
   float phase = aColor.w * 40.0;
-  // An arm sways in long waves; threads and fibrin kink.
-  float wave = mode == 0 ? 0.55 : 1.0;
+  // All in long soft waves: short sharp ones made a thin thread look like a wire.
+  float wave = mode == 0 ? 0.55 : 0.3;
   vec3 kink = vec3(sin(whole0 * 11.0 * wave + phase - age * 9.0), sin(whole0 * 13.0 * wave + phase * 1.7 - age * 7.0), sin(whole0 * 9.0 * wave + phase * 2.3 - age * 8.0));
-  float slack = mode == 0 ? 0.6 : mode == 1 ? 0.6 : 0.22;
+  float slack = mode == 0 ? 0.6 : mode == 1 ? 0.2 : 0.12;
   c += kink * slack * sin(min(t, 0.999) * 3.14159);
   if (mode == 2) {
     // A net thrown wide that snaps shut about the middle of the burst, overshooting once.
@@ -315,7 +303,8 @@ void main() {
     slope = r * (arm(whole + e, out_, age, phase) - arm(whole - e, out_, age, phase)) / (2.0 * e * length_);
     r *= arm(whole, out_, age, phase);
   }
-  if (mode == 1) r *= smoothstep(out_, out_ - 0.14, whole) * 0.75 + 0.25;
+  // A hypha is stout where it comes out and pointed while it grows.
+  if (mode == 1) r *= (smoothstep(out_, out_ - 0.14, whole) * 0.75 + 0.25) * (1.0 + 0.6 * exp(-whole * 9.0));
   // Thinner towards the lens, but never a hair: a hair breaks up into dashes. What is right at it goes.
   float near = distance(uCam, c);
   r *= mix(0.4, 1.0, smoothstep(6.0, 16.0, near)) * smoothstep(2.0, 5.0, near);
@@ -339,7 +328,7 @@ void main() {
     col = mix(col, vColor * 1.25, smoothstep(0.45, 0.85, 1.0 - ndv));
   }
   col += vec3(1.0) * pow(max(dot(N, normalize(uKey + V)), 0.0), 30.0) * 0.25 + vColor * pow(1.0 - ndv, 2.0) * 0.5;
-  frag = vec4(tone(mix(col, foggy(col, vWorld), 0.6)), 1.0);
+  frag = vec4(tone(mix(col, foggy(col, vWorld), 0.6)), shown);
 }`;
 
 const ARC_VERT = /* glsl */ `
@@ -391,7 +380,6 @@ const SIDE: Record<Side, Colour> = { me: rgb(SIDE_HEX.me), mate: rgb(SIDE_HEX.ma
 const TINT = {
   white: rgb("#ffffff"), black: rgb("#000000"), gold: rgb("#ffc21a"),
   // A way the player can take. Darker than their lime: a ring adds white on top, which would turn it yellow.
-  way: rgb("#8cc800"),
   membrane: rgb("#d9a6b4"), pale: rgb("#efe6f4"),
   /** The immune system's own. */
   body: rgb(BODY_HEX),
@@ -432,11 +420,11 @@ export class Fx {
     const u = { uNow: this.time };
     const over = { transparent: true, depthWrite: false, side: THREE.DoubleSide, premultipliedAlpha: true };
     this.sprites = new Pool(new THREE.PlaneGeometry(2, 2), ["aPos", "aVel", "aSize", "aColor"], high ? 1400 : 700, shader(SPRITE_VERT, SPRITE_FRAG, u, over), 10);
-    this.flaps = new Pool(new THREE.PlaneGeometry(2, 2, high ? 8 : 5, high ? 8 : 5), ["aCentre", "aDir", "aTime", "aColor"], high ? 72 : 36, shader(FLAP_VERT, FLAP_FRAG, u, { side: THREE.DoubleSide }), 0);
+    this.flaps = new Pool(new THREE.PlaneGeometry(2, 2, high ? 8 : 5, high ? 8 : 5), ["aCentre", "aDir", "aTime", "aColor"], high ? 72 : 36, shader(FLAP_VERT, FLAP_FRAG, u, { ...PARTS, side: THREE.DoubleSide }), 0);
     this.shells = new Pool(ball(high ? 8 : 5), ["aCentre", "aTime", "aColor"], 10, shader(SHELL_VERT, SHELL_FRAG, u, over), 9);
     // A tube along z from 0 to 1, one unit in radius.
     const tube = new THREE.CylinderGeometry(1, 1, 1, high ? 10 : 7, high ? 18 : 10, true).rotateX(Math.PI / 2).translate(0, 0, 0.5);
-    this.strands = new Pool(tube, ["aA", "aB", "aMid", "aTime", "aColor", "aHub"], high ? 220 : 130, shader(STRAND_VERT, STRAND_FRAG, u, { side: THREE.DoubleSide }), 0);
+    this.strands = new Pool(tube, ["aA", "aB", "aMid", "aTime", "aColor", "aHub"], high ? 220 : 130, shader(STRAND_VERT, STRAND_FRAG, u, { ...PARTS, side: THREE.DoubleSide }), 0);
     this.arcs = new Pool(new THREE.PlaneGeometry(2, 1, 1, 8), ["aA", "aB", "aTime", "aColor"], high ? 48 : 32, shader(ARC_VERT, ARC_FRAG, u, over), 11);
     for (const p of [this.flaps, this.strands, this.shells, this.sprites, this.arcs]) this.group.add(p.mesh);
   }
@@ -525,33 +513,29 @@ export class Fx {
     return { x: (a.x + b.x) / 2 + d[0] * l, y: (a.y + b.y) / 2 + d[1] * l, z: (a.z + b.z) / 2 + d[2] * l };
   }
 
-  /** The body's blow: splinters of ice and a hard white star, nothing round and nothing in a germ's colour. */
-  private splinters(at: V3): void {
-    const n = this.count(11);
+  /** The body's blow: thick white drops thrown out round the germ, and nothing in a germ's colour. Splinters of ice made the hunt look like frost. */
+  private milk(at: V3): void {
+    const n = this.count(12);
     for (let i = 0; i < n; i++) {
       // Spread evenly, so that every one is seen as its own, and starting outside the germ, which they must not hide.
       const y = 1 - (2 * (i + 0.5)) / n;
       const r = Math.sqrt(1 - y * y);
       const a = i * 2.39996 + this.rnd() * 0.6;
       const d = [Math.cos(a) * r, y, Math.sin(a) * r];
-      const drag = 9;
-      const v = this.between(2.2, 3.8) * drag;
-      this.sprite({ at: { x: at.x + d[0] * 1.3, y: at.y + d[1] * 1.3, z: at.z + d[2] * 1.3 }, colour: TINT.body, shape: SHAPE.shard, size: this.between(1, 1.6), to: 0.7, life: this.between(0.34, 0.48), vel: [d[0] * v, d[1] * v, d[2] * v], drag });
+      const drag = 8;
+      const v = this.between(1.8, 3.4) * drag;
+      this.sprite({ at: { x: at.x + d[0] * 1.3, y: at.y + d[1] * 1.3, z: at.z + d[2] * 1.3 }, colour: TINT.body, shape: SHAPE.drop, size: this.between(0.34, 0.72), to: 0.35, life: this.between(0.36, 0.55), vel: [d[0] * v, d[1] * v, d[2] * v], drag });
     }
-    this.sprite({ at, colour: TINT.body, shape: SHAPE.glint, size: 4.2, to: 1.2, life: 0.2 });
+    this.flash(at, TINT.body, 2.4, 0.18);
   }
 
   // ---------- Effects ----------
 
   spawn(b: Burst): void {
     switch (b.kind) {
-      case "door":
-        // Larger when there is no time to lose.
-        this.ring(b.at, TINT.way, b.urgent ? 4.6 : 3.4, 1.1, 1, 0, 0.6);
-        break;
       case "hit": {
         if (b.side === "body") {
-          this.splinters(b.at);
+          this.milk(b.at);
           break;
         }
         const c = SIDE[b.side];
@@ -661,22 +645,19 @@ export class Fx {
         const c = SIDE[b.side];
         const hold = WEAPONS.clot.kind === "net" ? WEAPONS.clot.hold : 1.5;
         this.hold(b.at, r, hold, b.side);
-        // Knots scattered over a ball, each tied to its neighbours and one or two across. Open enough to see who is in it.
-        const n = this.count(17);
-        const knots: V3[] = Array.from({ length: n }, (_, i) => {
+        // Curled fibres over a low dome, none tied to another: tied, they were a cage of thin bars across the picture. It snaps shut and is soon
+        // gone, and from then on the threads round each germ say who is caught.
+        const n = this.count(18);
+        for (let i = 0; i < n; i++) {
           const y = 1 - (2 * (i + 0.5)) / n;
           const q = Math.sqrt(1 - y * y);
           const a = i * 2.39996;
-          const l = r * this.between(0.62, 0.98);
-          return { x: b.at.x + Math.cos(a) * q * l, y: b.at.y + y * l, z: b.at.z + Math.sin(a) * q * l };
-        });
-        const apart = (p: V3, q: V3) => Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z);
-        const tie = (p: V3, q: V3, thick: number) => this.strand(p, this.bent(p, q, 0.16), q, thick, thick * 0.8, STRAND.fibrin, hold, c, 0, 1, this.rnd() * 0.05, b.at);
-        knots.forEach((p, i) => {
-          const near = knots.map((q, j) => ({ q, j, d: apart(p, q) })).filter((x) => x.j !== i).sort((x, y) => x.d - y.d);
-          for (const { q, j } of near.slice(0, 3)) if (j > i) tie(p, q, this.between(0.08, 0.12));
-          if (i % 4 === 0) tie(p, knots[Math.floor(this.rnd() * knots.length)], 0.07);
-        });
+          const l = r * this.between(0.35, 0.65);
+          const from = { x: b.at.x + Math.cos(a) * q * l, y: b.at.y + Math.abs(y) * l * 0.6 - 0.5, z: b.at.z + Math.sin(a) * q * l };
+          const d = this.way();
+          const to = { x: from.x + d[0] * 2.4, y: from.y + d[1] * 1.2, z: from.z + d[2] * 2.4 };
+          this.strand(from, this.bent(from, to, 0.7), to, this.between(0.2, 0.3), 0.04, STRAND.fibrin, 0.7, c, 0, 1, this.rnd() * 0.05, b.at);
+        }
         this.spray(b.at, 9, SHAPE.drop, c, [0.25, 0.5], [r * 0.4, r * 0.8], [0.45, 0.75], 8, 0, 0.5);
         this.ring(b.at, c, r * 1.4, r * 0.7, 0.22);
         this.flash(b.at, c, r * 0.5, 0.14, 0.12, 0.6);
@@ -685,25 +666,18 @@ export class Fx {
       case "sprout": {
         const r = b.radius;
         const c = SIDE[b.side];
-        const n = this.count(17);
-        const life = TRAIT.sprout.hold + 0.15;
         this.hold(b.at, r, TRAIT.sprout.hold, b.side);
+        // Hyphae burst out of the fungus along the ground, curled and short, so that none crosses the picture. Those it has caught are held by their own.
+        const n = this.count(12);
         for (let i = 0; i < n; i++) {
-          const y = 1 - (2 * (i + 0.5)) / n;
-          const q = Math.sqrt(1 - y * y);
-          const a = i * 2.39996;
-          const d = [Math.cos(a) * q, y, Math.sin(a) * q];
-          const l = r * this.between(0.75, 1.05);
-          const tip = { x: b.at.x + d[0] * l, y: b.at.y + d[1] * l, z: b.at.z + d[2] * l };
-          const mid = this.bent(b.at, tip, 0.2);
-          this.strand(b.at, mid, tip, 0.17, 0.07, STRAND.sprout, life, c);
-          // A side branch from half way.
-          const fork = { x: (b.at.x + 2 * mid.x + tip.x) / 4, y: (b.at.y + 2 * mid.y + tip.y) / 4, z: (b.at.z + 2 * mid.z + tip.z) / 4 };
-          const w = this.way();
-          const end = { x: fork.x + (d[0] + w[0]) * l * 0.22, y: fork.y + (d[1] + w[1]) * l * 0.22, z: fork.z + (d[2] + w[2]) * l * 0.22 };
-          this.strand(fork, this.bent(fork, end, 0.15), end, 0.09, 0.06, STRAND.sprout, life - 0.1, c, 0, 1, 0.1);
-          this.sprite({ at: tip, colour: c, shape: SHAPE.spore, size: 0.1, to: 0.42, life: life - 0.2, delay: 0.18 });
+          const a = ((i + this.rnd() * 0.5) / n) * Math.PI * 2;
+          const far = this.between(3, 4.8);
+          const curl = (i % 2 ? 1 : -1) * this.between(0.5, 1);
+          const out = (turn: number, l: number, up: number): V3 => ({ x: b.at.x + Math.cos(a + turn) * l, y: b.at.y + up, z: b.at.z + Math.sin(a + turn) * l });
+          this.strand(out(0, 0.6, -0.4), out(curl, far * 0.6, this.between(0.2, 1.4)), out(curl * 0.3, far, -0.8), 0.36, 0.05, STRAND.sprout, this.between(0.75, 0.95), c);
         }
+        // Spores and a ring tell how far it reaches.
+        this.spray(b.at, 24, SHAPE.spore, c, [0.16, 0.3], [r * 0.6, r], [0.4, 0.7], 8);
         this.ring(b.at, c, 1, r, 0.3, 0, 0.8);
         break;
       }

@@ -1,4 +1,4 @@
-import type { OrganId } from "./world.ts";
+import type { PlaceId } from "./land.ts";
 
 export const TICK_HZ = 30;
 export const DT = 1 / TICK_HZ;
@@ -40,16 +40,16 @@ export interface GermDef {
 export const GERM: Record<Germ, GermDef> = {
   virus: {
     name: "Virus", health: 90, speed: 1.06,
-    attack: { name: "Virions", kind: "shots", dmg: 12, every: 0.85, range: 36, count: 3, speed: 38, homing: 5 },
+    attack: { name: "Virions", kind: "shots", dmg: 12, every: 0.9, range: 36, count: 3, speed: 38, homing: 5 },
     trait: { name: "Drain", cooldown: 8, hostile: true },
   },
   bacterium: {
     name: "Bacterium", health: 108, speed: 1.03,
-    attack: { name: "Toxin", kind: "shots", dmg: 12, every: 0.3, range: 40, count: 1, speed: 60, homing: 1.6 },
+    attack: { name: "Toxin", kind: "shots", dmg: 13, every: 0.3, range: 40, count: 1, speed: 60, homing: 1.6 },
     trait: { name: "Divide", cooldown: 16, hostile: true },
   },
   fungus: {
-    name: "Fungus", health: 130, speed: 0.98,
+    name: "Fungus", health: 130, speed: 1,
     attack: { name: "Spores", kind: "cloud", dmg: 24, every: 0.5, range: 15, arc: 0.65 },
     trait: { name: "Sprout", cooldown: 11, hostile: true },
   },
@@ -88,7 +88,7 @@ export const TRAIT = {
 /**
  * Bots hit softer than people, because they never miss a beat. The first number sets how long bots fight each other, and with it how long a
  * match lasts. The others are what makes a match hard or easy, without making anything harder to do: on people bots begin gently, because nobody
- * wants to be out before they have understood anything, and they get dangerous until the last organ closes in, slowly at first.
+ * wants to be out before they have understood anything, and they get dangerous until the last circle, slowly at first.
  */
 export const BOT_HITS = { bots: 0.28, people: { first: 0.28, last: 0.75, /** Share of that for as long as somebody has not killed anybody. Nobody should be out before their first kill. */ novice: 0.3 } };
 /**
@@ -98,17 +98,23 @@ export const BOT_HITS = { bots: 0.28, people: { first: 0.28, last: 0.75, /** Sha
 export const MERCY = { at: { first: 26, last: 60 }, per: { first: 12, last: 28 }, rest: 0.35 } as const;
 
 /**
- * How many bots go for the same person at once: with five organs open, with three, and in the last one. Whoever that person has hit may always hit
+ * How many bots go for the same person at once: early, in the middle of a match, and at its end. Whoever that person has hit may always hit
  * back. Without this, three of them took somebody from full health to nothing within a second, before there was anything to understand.
  */
 export const BOT_CROWD = [1, 2, 3] as const;
 
 /**
- * An organ is so large that two of a dozen germs in it are near each other one time in fifty. Somebody who only infected cells met nobody for a minute.
- * Whoever has had no enemy within `near` units for `after` seconds gets a visitor: the nearest bot that has nothing better to do comes close and stays
- * around for up to `stay` seconds, because people spend half their time in cells. That begins at once, and in the quiet start it does not hit back.
+ * The land is so large that somebody who only infected cells met nobody for a minute. Whoever has had no enemy within `near` units for `after` seconds gets
+ * a visitor: the nearest bot that has nothing better to do, from up to `from` units away, comes close and stays around for up to `stay` seconds, because people
+ * spend half their time in cells. In the quiet start it does not hit back.
  */
-export const VISIT = { near: 45, after: 3, stay: 16 };
+export const VISIT = { near: 55, after: 2.5, stay: 16, from: 420, /** So many bots come down near everybody who jumps, this far away. Nobody should have to look for the first enemy. */ land: { bots: 2, from: 45, to: 90 } };
+
+/**
+ * The airdrop. The needle comes back and lets a drop of spit fall that is full of things: `at` so many seconds after it was empty. From then on everybody
+ * sees where, and `warn` seconds later it is down. The last `fall` of them it is on its way.
+ */
+export const DROP = { at: [36, 94], warn: 11, fall: 2.4, /** Units from its middle at which the things lie. */ ring: 4.2, weapons: 3, membranes: 2, sugar: 1 } as const;
 
 /** How far off the crosshair a target may be and still be picked, in radians. Thumbs get more help than a mouse. */
 export const ASSIST = { mouse: 0.4, touch: 0.62 } as const;
@@ -147,25 +153,27 @@ export const REVIVED_HEALTH = 50;
 
 // ---------- The match ----------
 
-/** The opening: seconds from the person to the skin, then seconds the needle takes from the skin to the vein. */
+/** The opening: seconds from the person to the inside of the skin, then seconds the needle feels its way over the land. */
 export const BITE = {
-  intro: 15, descend: 11,
+  intro: 15, flight: 17,
   /** A key pressed this soon after the film was meant to skip the film, not to leave the needle. */ hold: 0.5,
-  /** Nobody can be hurt this long after leaving the needle. */ safe: 4,
+  /** Nobody can be hurt this long after coming down. */ safe: 3.5,
 } as const;
 
-/** Organs close in pairs: five are open, then three, then one, and that one shrinks to nothing. Seconds after the needle is empty. */
+/**
+ * The circle, round by round: seconds until it begins to shrink, seconds that takes, how large it is then, and the health it costs a second to be outside
+ * of it. The clock starts when the needle is empty.
+ */
 export const FEVER = {
-  /** When each of the first four organs starts to burn. The warning comes `warn` seconds before. */
-  close: [62, 62, 122, 122],
-  warn: 22,
-  /** Health lost a second in a closed organ, by how many are closed. */
-  dps: [5, 5, 9, 9],
-  /** Share of that for whoever has made it into the blood there. */
-  inBlood: 0.5,
-  /** The last organ: from its full size to `r` over `shrink` seconds, after `wait`. */
-  last: { wait: 26, shrink: 60, r: 9, dps: 12, /** Until the great vessels burn too. */ grace: 24 },
-  temps: [37, 38, 39, 40, 41, 41.6],
+  /** Everybody is in the first circle: it goes round the whole body. */
+  middle: { x: 0, z: -60 }, whole: 1080,
+  rounds: [
+    { wait: 58, shrink: 42, r: 430, dps: 3 },
+    { wait: 26, shrink: 30, r: 235, dps: 5 },
+    { wait: 22, shrink: 26, r: 115, dps: 8 },
+    { wait: 18, shrink: 24, r: 45, dps: 11 },
+    { wait: 14, shrink: 34, r: 0, dps: 15 },
+  ],
 } as const;
 
 // ---------- The immune system ----------
@@ -192,15 +200,14 @@ export const IMMUNE: Record<ImmuneKind, ImmuneRule> = {
   neutrophil: { name: "Neutrophil", health: 60, speed: 10.8, r: 4.4, core: 1.3, dmg: 14, reach: 1.6, every: 1.2, windup: 0.3, sense: 13 },
   macrophage: { name: "Macrophage", health: 190, speed: 5.6, r: 8, core: 1.9, dmg: 32, reach: 3.2, every: 2.4, windup: 0.75, sense: 14 },
   tcell: { name: "Killer T cell", health: 85, speed: 12.8, r: 3.3, core: 1.2, dmg: 19, reach: 1.6, every: 1.1, windup: 0.3, sense: 26 },
-  twin: { name: "Twin", health: 45, speed: 14, r: 1.1, core: 0.95, dmg: 10, reach: 16, every: 0.7, windup: 0, sense: 34 },
+  twin: { name: "Twin", health: 45, speed: 19, r: 1.1, core: 0.95, dmg: 10, reach: 16, every: 0.7, windup: 0, sense: 34 },
 };
 /**
- * Seconds for which every white cell of the organ hunts a germ after it has killed somebody, and how much faster they run out in a cell or in the great
- * vessels, where nobody finds it. One cause, one cure. It used to be noise, and fights made it: then the alarm went off in the middle of every fight,
+ * Seconds for which every white cell near by hunts a germ after it has killed somebody, and how much faster they run out in a cell, where nobody finds it. One cause, one cure. It used to be noise, and fights made it: then the alarm went off in the middle of every fight,
  * and the screen said to hide just as the enemy was about to fall.
  */
-export const HUNT = { kill: 14, inside: 9, /** Seconds after it for which they do not even mind being bumped into. */ lost: 6 } as const;
-/** What calls more white cells to an organ. */
+export const HUNT = { kill: 14, /** Seconds before any of them strikes, to read what the screen says and to get away. */ start: 3, inside: 9, /** Seconds after it for which they do not even mind being bumped into. */ lost: 6, /** Units within which they hear of it. */ far: 110 } as const;
+/** What calls more white cells to a place. */
 export const NOISE = { kill: 60, burst: 8 } as const;
 /** Killer T cells do not see germs in cells. They see sick cells, and kill those. Seconds it takes. */
 export const EXECUTE = { seconds: 2.4, dmg: 34 } as const;
@@ -216,12 +223,9 @@ export const GERM_TEXT: Record<Germ, { attack: string; trait: string; size: stri
   parasite: { attack: "Dashes straight at its target.", trait: "Hides you from everyone.", size: "14 µm long, but only 1 µm thin." },
   prion: { attack: "Hurts more while it holds.", trait: "An immune cell changes sides.", size: "Far below 0.1 µm. You are a tangle." },
 };
-export const ORGAN_TEXT: Record<OrganId, { name: string; fact: string }> = {
-  skin: { name: "Skin", fact: "Room to swim, few places to hide." },
-  brain: { name: "Brain", fact: "Narrow gaps between large nerve cells." },
-  liver: { name: "Liver", fact: "Packed with cells to infect." },
-  spleen: { name: "Spleen", fact: "Home of the immune system. The best loot." },
-  lungs: { name: "Lungs", fact: "Wide air sacs. Few cells, long views." },
+export const PLACE_NAME: Record<PlaceId, string> = {
+  scalp: "Scalp", brain: "Brain", mouth: "Mouth", lungs: "Lungs", heart: "Heart", liver: "Liver", stomach: "Stomach", spleen: "Spleen", kidneys: "Kidneys", gut: "Gut", bladder: "Bladder", biceps: "Biceps",
+  hand: "Hand", thigh: "Thigh", knee: "Knee", foot: "Foot",
 };
 export const PATIENT_LINES = [
   "it's just a mosquito bite", "is it hot in here?", "I'll sleep it off", "I looked it up online", "my mum said drink water", "do I feel warm to you?",

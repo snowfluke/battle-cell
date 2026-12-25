@@ -1,7 +1,7 @@
 import { angleDelta, lerp, type V3 } from "../shared/math.ts";
 import type { FighterSnap, ImmuneSnap, ShotSnap, Snapshot } from "../shared/protocol.ts";
 import { TICK_HZ } from "../shared/rules.ts";
-import { TUBE, type Space, type Where } from "../shared/world.ts";
+import { OPEN, type Space, type Where } from "../shared/land.ts";
 
 /** Others are drawn this many ticks in the past, so there is always a snapshot on either side to blend between. */
 const BEHIND = 4;
@@ -60,15 +60,15 @@ export class Timeline {
     return { a: this.snaps[0], b: this.snaps[0], k: 0 };
   }
 
-  /** Blood keeps running while the picture is a moment old: carry things along, or a whole stream would seem to lag behind the player. */
+  /** Blood keeps running while the picture is a moment old: carry things along, or a whole river would seem to lag behind the player. */
   private carry(p: V3, where: Where): V3 {
-    if (where !== TUBE) return p;
+    // High over it, on the way down, a river carries nobody.
+    if (where !== OPEN || !this.space.drifts(p) || p.y > this.space.land.floor(p.x, p.z) + 3) return p;
     const steps = 3;
     const h = BEHIND / TICK_HZ / steps;
     for (let i = 0; i < steps; i++) {
       this.space.flow(p, flow);
       p.x += flow.x * h;
-      p.y += flow.y * h;
       p.z += flow.z * h;
     }
     return p;

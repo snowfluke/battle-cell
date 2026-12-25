@@ -1,8 +1,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import vessels from "../../assets-src/blender/human/vessels.json";
 import { BITE } from "../../shared/rules.ts";
-import { skin as skinLook } from "../render/looks/skin.ts";
+import { AIR } from "../render/land/air.ts";
 import { makeGround, makeSky } from "./backdrop.ts";
 import { biteFrame, inFrame, smooth, type BiteFrame } from "./frame.ts";
 import { film } from "./light.ts";
@@ -11,6 +10,9 @@ import { CASTS, Mosquito } from "./mosquito.ts";
 import { FOV, scaleBarFor, shotAt } from "./path.ts";
 import { Lens } from "./post.ts";
 import { cutPatch, dressMaterial, makeHairs, skinMaterial } from "./skin.ts";
+
+/** Where the mosquito bites, and which way the skin faces there: metres on the person in public/models/human.glb. assets-src/blender/human/build.py works both out and prints them. */
+const PUNCTURE = { at: [0.3214, 1.1606, 0.1955], normal: [0.2852, 0.9582, 0.0214] } as const;
 
 export { OPENER_CUES } from "./cues.ts";
 
@@ -50,7 +52,7 @@ export class Opener {
 
   constructor(private readonly renderer: THREE.WebGLRenderer, private readonly quality: "high" | "low") {
     const low = quality === "low";
-    this.lens = new Lens(low, new THREE.Color(skinLook.tissue.a), new THREE.Color(skinLook.tissue.b));
+    this.lens = new Lens(low, new THREE.Color(AIR.open.a), new THREE.Color(AIR.open.b));
     const size = low ? 768 : 1536;
     this.shadow = new THREE.WebGLRenderTarget(size, size, { depthTexture: new THREE.DepthTexture(size, size, THREE.FloatType) });
     this.shadow.depthTexture!.minFilter = this.shadow.depthTexture!.magFilter = THREE.NearestFilter;
@@ -76,9 +78,9 @@ export class Opener {
       if (!(mesh instanceof THREE.Mesh)) throw new Error(`human.glb has no part "${name}"`);
       return mesh;
     };
-    const frame = biteFrame(new THREE.Vector3().fromArray(vessels.biteNormal));
+    const frame = biteFrame(new THREE.Vector3(...PUNCTURE.normal));
     const bitten = part("skin");
-    const { patch, origin } = await cutPatch(bitten.geometry, new THREE.Vector3().fromArray(vessels.bite), frame, low, pause);
+    const { patch, origin } = await cutPatch(bitten.geometry, new THREE.Vector3(...PUNCTURE.at), frame, low, pause);
     await pause();
 
     const scene = new THREE.Scene();

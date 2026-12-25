@@ -1,9 +1,10 @@
 import { canSee, cellMark } from "../shared/aim.ts";
-import { organStatus } from "../shared/fever.ts";
-import { gap, len3, yawOf, type V3 } from "../shared/math.ts";
+import { safety } from "../shared/fever.ts";
+import { OPEN, PLACES, type PlaceId, type Where } from "../shared/land.ts";
+import { gap, len3, lookDir, yawOf, type V3 } from "../shared/math.ts";
 import type { DeathCause, ImmuneSnap, Mood } from "../shared/protocol.ts";
 import { DT, EXECUTE, HUNT, IMMUNE, TICK_HZ, TRAIT, type ImmuneKind, type ImmuneRule } from "../shared/rules.ts";
-import { ORGANS, TISSUE, TUBE, type OrganId, type Where } from "../shared/world.ts";
+import { Route } from "../shared/ways.ts";
 import type { Fighter } from "./fighter.ts";
 import type { Match } from "./match.ts";
 import type { Prey } from "./shots.ts";
@@ -15,7 +16,8 @@ export interface ImmuneCell extends V3 {
   /** The team it fights for, and who turned or made it. Null is the body. */
   team: number | null;
   owner: Fighter | null;
-  organ: number;
+  /** Where it keeps watch: it wanders about there while nothing happens. */
+  home: { x: number; z: number; r: number };
   where: Where;
   vx: number;
   vy: number;
@@ -27,13 +29,15 @@ export interface ImmuneCell extends V3 {
   /** Where it last knew its target to be. */
   trace: V3 | null;
   traceT: number;
-  path: number[];
+  /** Where it is going, and how it gets there. */
+  goal: V3 | null;
+  route: Route;
   thinkT: number;
   windup: number;
   cooldown: number;
-  /** Squeezing through a vessel wall: seconds left and where it comes out. */
+  /** Seconds left of squeezing out of a cell, and where to. */
   squeezeT: number;
-  exit: { x: number; y: number; z: number; where: Where } | null;
+  exit: V3 | null;
   /** Seconds a twin or a converted cell has left. */
   left: number;
   heldUntil: number;
@@ -43,55 +47,63 @@ export interface ImmuneCell extends V3 {
   patient: number | null;
   stuckT: number;
 }
-const START: Record<OrganId, Partial<Record<ImmuneKind, number>>> = {
-  skin: { neutrophil: 4, macrophage: 3 },
-  brain: { neutrophil: 1, macrophage: 5 },
-  liver: { neutrophil: 3, macrophage: 5 },
-  spleen: { neutrophil: 7, macrophage: 5 },
-  lungs: { neutrophil: 3, macrophage: 5 },
+/** The guards of each place at the start. The spleen is their barracks, and marrow, in the thigh, is where they are made. */
+const START: Partial<Record<PlaceId | "open", Partial<Record<ImmuneKind, number>>>> = {
+  scalp: { neutrophil: 1 }, brain: { macrophage: 3 }, mouth: { neutrophil: 2 }, lungs: { macrophage: 4, neutrophil: 2 }, heart: { macrophage: 1, neutrophil: 1 }, liver: { macrophage: 3, neutrophil: 1 },
+  stomach: { macrophage: 1, neutrophil: 1 }, spleen: { neutrophil: 4, macrophage: 3 }, kidneys: { macrophage: 1, neutrophil: 1 }, gut: { macrophage: 2, neutrophil: 2 }, bladder: { neutrophil: 1 }, biceps: { macrophage: 1, neutrophil: 1 },
+  hand: { neutrophil: 2 }, thigh: { neutrophil: 4, macrophage: 1 }, knee: { macrophage: 1 }, foot: { neutrophil: 2 }, open: { neutrophil: 4, macrophage: 3 },
 };
-/** Most the body sends to one organ. */
-const CROWD = 13;
-const SQUEEZE_SECONDS = 0.8;
+/** Most of them within so many units of a noise that calls for more. */
+const CROWD = 9;
+const HEARD = 120;
+/** Units they come from when they are called: out of the blood, if a river is there. */
+const COMES = { from: 45, to: 95 };
+/** How far one wanders from the place it guards. */
+const BEAT = 60;
+const SQUEEZE_SECONDS = 0.5;
 /** Units from its surface at which any germ is felt. */
 const BUMP = 1.5;
-/** Noise in an organ that calls for one more neutrophil. */
+/** Noise at a spot that calls for one more neutrophil. */
 const CALL = 40;
 
 export class Immune {
   readonly cells: ImmuneCell[] = [];
-  /** How much noise each organ has heard. */
-  private readonly noise = new Float32Array(ORGANS.length);
+  /** Where there was noise, and how much of it nobody has answered yet. */
+  private readonly noises: { x: number; z: number; loud: number }[] = [];
   private nextId = 1;
   private sentKillers = 0;
 
   constructor(private readonly match: Match) {
-    ORGANS.forEach((id, organ) => {
-      for (const [kind, n] of Object.entries(START[id]) as [ImmuneKind, number][]) for (let i = 0; i < n; i++) this.spawn(kind, organ);
-    });
+    const { ground, rng } = match;
+    for (const [place, kinds] of Object.entries(START) as [PlaceId | "open", Partial<Record<ImmuneKind, number>>][]) for (const [kind, n] of Object.entries(kinds) as [ImmuneKind, number][]) {
+      for (let i = 0; i < n; i++) {
+        const p = ground.random(rng, place === "open" ? -1 : PLACES.indexOf(place));
+        this.add(kind, p, OPEN, { x: p.x, z: p.z, r: BEAT }, null);
+      }
+    }
   }
 
-  private spawn(kind: ImmuneKind, organ: number): void {
-    const { nav, rng } = this.match;
-    // Neutrophils travel in the blood; the others live in the tissue.
-    const list = kind === "neutrophil" ? nav.vessels[organ] : nav.tissue[organ];
-    let at = nav.random(list, rng);
-    for (let i = 0; i < 20 && this.match.fighters.some((f) => f.inPlay && gap(f.body, at) < 50); i++) at = nav.random(list, rng);
-    this.add(kind, at, at.where, organ, null);
-  }
-  private add(kind: ImmuneKind, p: V3, where: Where, organ: number, owner: Fighter | null): ImmuneCell {
+  private add(kind: ImmuneKind, p: V3, where: Where, home: ImmuneCell["home"], owner: Fighter | null): ImmuneCell {
     const rule = IMMUNE[kind];
     const c: ImmuneCell = {
-      id: this.nextId++ & 0xffff, kind, rule, team: owner?.team ?? null, owner, organ, where, x: p.x, y: p.y, z: p.z, vx: 0, vy: 0, vz: 0, yaw: this.match.rng() * 6.28,
-      health: rule.health, mood: "calm", target: null, trace: null, traceT: 0, path: [], thinkT: this.match.rng() * 0.5, windup: 0, cooldown: 0, squeezeT: 0, exit: null,
+      id: this.nextId++ & 0xffff, kind, rule, team: owner?.team ?? null, owner, home, where, x: p.x, y: this.match.space.land.floor(p.x, p.z) + rule.core, z: p.z, vx: 0, vy: 0, vz: 0, yaw: this.match.rng() * 6.28,
+      health: rule.health, mood: "calm", target: null, trace: null, traceT: 0, goal: null, route: new Route(this.match.ground.ways), thinkT: this.match.rng() * 0.5, windup: 0, cooldown: 0, squeezeT: 0, exit: null,
       left: Infinity, heldUntil: 0, angry: null, patient: null, stuckT: 0,
     };
     this.cells.push(c);
     return c;
   }
-  addTwin(f: Fighter, p: V3): void {
-    const c = this.add("twin", p, f.where, this.match.organOf(p), f);
+  addTwin(f: Fighter): void {
+    const p = this.beside(f, 0.5);
+    const c = this.add("twin", p, f.where, { x: p.x, z: p.z, r: BEAT }, f);
     c.left = TRAIT.divide.seconds;
+    this.match.space.settle(c.where, c, c.rule.core, 3);
+  }
+  /** Where a twin stays while there is nobody to fight: ahead of its owner and to their left. Born inside of them, and trailing behind, it was never seen by anybody. */
+  private beside(f: Fighter, share = 1): V3 {
+    const a = lookDir(f.yaw, 0);
+    const { x, y, z } = f.body;
+    return { x: x + (a.x * 5 + a.z * 4.5) * share, y, z: z + (a.z * 5 - a.x * 4.5) * share };
   }
   convert(c: ImmuneCell, f: Fighter): void {
     c.team = f.team;
@@ -113,9 +125,11 @@ export class Immune {
       if (c.target === f) c.target = c.trace = null;
     }
   }
-  /** Noise from a fight or a burst cell calls help to that organ. */
-  hear(organ: number, amount: number): void {
-    if (organ >= 0) this.noise[organ] += amount;
+  /** Noise from a fight or a burst cell calls help to that spot. */
+  hear(p: V3, amount: number): void {
+    const near = this.noises.find((n) => Math.hypot(n.x - p.x, n.z - p.z) < HEARD * 0.6);
+    if (near) Object.assign(near, { x: p.x, z: p.z, loud: near.loud + amount });
+    else this.noises.push({ x: p.x, z: p.z, loud: amount });
   }
 
   hurt(c: ImmuneCell, amount: number, by: Fighter | null, w: DeathCause): void {
@@ -156,12 +170,8 @@ export class Immune {
           continue;
         }
       }
-      if (c.organ < 0 && c.team === null) {
-        // Taken back by the body somewhere in the great vessels: the stream carries it off.
-        this.cells.splice(this.cells.indexOf(c), 1);
-        continue;
-      }
-      if (c.organ >= 0 && organStatus(match.fever, c.organ, match.tickNo - 12 * TICK_HZ) === "closed") {
+      // What the fire has overtaken is gone.
+      if (c.team === null && safety(match.circle, c.x, c.z) < -70) {
         this.cells.splice(this.cells.indexOf(c), 1);
         continue;
       }
@@ -172,21 +182,34 @@ export class Immune {
   private reinforce(): void {
     const { match } = this;
     if (match.tickNo % 30 !== 0 || match.quiet) return;
-    const closed = match.closed;
-    ORGANS.forEach((_, organ) => {
-      this.noise[organ] = Math.max(0, this.noise[organ] - 1.5);
-      if (this.noise[organ] < CALL || organStatus(match.fever, organ, match.tickNo) === "closed") return;
-      if (this.cells.filter((c) => c.organ === organ && c.team === null).length >= CROWD) return;
-      this.noise[organ] -= CALL;
-      this.spawn(closed > 0 && match.rng() < 0.4 ? "tcell" : "neutrophil", organ);
-    });
-    // With the first organ that closes, the body has learned what it is looking for.
-    if (closed > this.sentKillers) {
-      this.sentKillers = closed;
-      ORGANS.forEach((_, organ) => {
-        if (organStatus(match.fever, organ, match.tickNo) !== "closed") this.spawn("tcell", organ);
-      });
+    for (const n of this.noises) {
+      n.loud = Math.max(0, n.loud - 1.5);
+      if (n.loud < CALL || this.cells.filter((c) => c.team === null && Math.hypot(c.x - n.x, c.z - n.z) < HEARD).length >= CROWD) continue;
+      n.loud -= CALL;
+      this.send(match.closed > 0 && match.rng() < 0.4 ? "tcell" : "neutrophil", n);
     }
+    for (let i = this.noises.length - 1; i >= 0; i--) if (this.noises[i].loud === 0) this.noises.splice(i, 1);
+    // With each circle that has closed in, the body knows better what it is looking for.
+    if (match.closed <= this.sentKillers) return;
+    this.sentKillers = match.closed;
+    const c = match.circle;
+    for (let i = 0; i < 5; i++) {
+      const p = match.ground.near(match.rng, c, 0, Math.max(30, c.r * 0.9));
+      if (p) this.send("tcell", p);
+    }
+  }
+  /** One more comes to a spot. White cells travel in the blood, so it climbs out of a river if there is one near, and never right beside somebody. */
+  private send(kind: ImmuneKind, to: { x: number; z: number }): void {
+    const { match } = this;
+    const alone = (p: V3) => !match.fighters.some((f) => f.inPlay && gap(f.body, p) < 35) && safety(match.circle, p.x, p.z) > 0;
+    const wet: V3[] = [];
+    for (const { pts } of match.space.land.data.rivers) for (let i = 0; i < pts.length; i += 5) {
+      const d = Math.hypot(pts[i] - to.x, pts[i + 2] - to.z);
+      if (d > COMES.from && d < COMES.to) wet.push({ x: pts[i], y: pts[i + 1], z: pts[i + 2] });
+    }
+    const river = wet.filter(alone);
+    const p = river.length > 0 ? river[Math.floor(match.rng() * river.length)] : match.ground.near(match.rng, to, COMES.from, COMES.to, alone);
+    if (p) this.add(kind, p, OPEN, { x: to.x, z: to.z, r: BEAT }, null);
   }
 
   // ---------- One cell ----------
@@ -195,15 +218,13 @@ export class Immune {
     const { match } = this;
     c.cooldown = Math.max(0, c.cooldown - DT);
     c.thinkT -= DT;
-    // The body's cells keep to their organ. A germ's own go wherever it goes, even into the great vessels.
-    if (c.owner) c.organ = match.organOf(c);
     if (c.squeezeT > 0 && c.exit) {
       const k = Math.min(1, DT / c.squeezeT);
       c.x += (c.exit.x - c.x) * k;
       c.y += (c.exit.y - c.y) * k;
       c.z += (c.exit.z - c.z) * k;
       c.squeezeT -= DT;
-      if (c.squeezeT < SQUEEZE_SECONDS / 2) c.where = c.exit.where;
+      if (c.squeezeT < SQUEEZE_SECONDS / 2) c.where = OPEN;
       if (c.squeezeT <= 0) c.exit = null;
       return;
     }
@@ -229,8 +250,7 @@ export class Immune {
   /** A tissue cell has burst: what was in it is now in the space around it. */
   release(cell: number): void {
     for (const c of this.cells) {
-      if (c.where === cell) c.where = TISSUE;
-      if (c.exit?.where === cell) c.exit.where = TISSUE;
+      if (c.where === cell) c.where = OPEN;
     }
   }
 
@@ -238,13 +258,13 @@ export class Immune {
   private notices(c: ImmuneCell, f: Fighter): boolean {
     const { match } = this;
     // Germs in tissue cells are out of sight, except for a twin in the same one.
-    if (f.life !== "alive" || f.cloaked || (f.where >= 0 && f.where !== c.where) || match.tickNo < f.safeUntil) return false;
+    if (f.life !== "alive" || f.body.glide || f.cloaked || (f.where >= 0 && f.where !== c.where) || match.tickNo < f.safeUntil) return false;
     // Only at whoever has hurt it. Before, one that anybody had ever hit went on hunting the next germ it saw, long after the screen had said that it was over.
     const angry = c.angry !== null && c.angry.at === f.id && match.tickNo < c.angry.until;
     if (c.team === null && !angry && (match.quiet || match.tickNo < f.lostUntil)) return false;
     const d = gap(c, f.body) - c.rule.r;
     if (c.team === null) {
-      if (f.hunted > 0 && match.organOf(f.body) === c.organ) return true;
+      if (f.hunted > 0 && d < HUNT.far) return true;
       // It lets every other germ be, unless that one bumps into it or has hurt it.
       if (d > BUMP && !angry) return false;
     }
@@ -279,29 +299,30 @@ export class Immune {
       c.trace = { ...match.spotOf(best) };
       c.traceT = 5;
       c.mood = "hunting";
-      if ("germ" in best) this.route(c, match.spotOf(best), match.placeOf(best));
+      if ("germ" in best) this.go(c, match.spotOf(best));
       return;
     }
     c.target = null;
     c.traceT -= 0.3;
     if (c.trace && c.traceT > 0) {
       c.mood = "searching";
-      if (c.path.length === 0) this.route(c, c.trace, c.where);
+      if (!c.goal) this.go(c, c.trace);
       return;
     }
     c.trace = null;
     c.mood = "calm";
     if (c.owner?.inPlay) {
       // Turned cells and twins stay with whoever they fight for.
-      if (gap(c, c.owner.body) > 9 + c.rule.r) this.route(c, c.owner.body, c.owner.where);
-      else c.path = [];
-    } else if (c.path.length === 0 && c.organ >= 0) {
-      const list = c.where === TUBE ? match.nav.vessels[c.organ] : match.nav.tissue[c.organ];
+      c.goal = null;
+      // In a cell it is with them anyway, and a step aside would take it out through the membrane.
+      const [to, far] = c.kind === "twin" && c.where === OPEN ? [this.beside(c.owner), 2] : [c.owner.body, 9 + c.rule.r];
+      if (c.where !== c.owner.where || gap(c, to) > far) this.go(c, to);
+    } else if (!c.goal) {
       // White cells drift towards trouble long before they find it: of a few places to go, take the one nearest to a germ that is hunted.
-      const near = Array.from({ length: 14 }, () => match.nav.random(list, match.rng)).filter((s) => gap(s, c) < 80);
-      const trouble = (s: V3) => Math.min(...match.fighters.map((f) => (f.life === "alive" && !f.cloaked && f.hunted > 0 ? gap(f.body, s) : 1e9)));
+      const near = Array.from({ length: 6 }, () => match.ground.near(match.rng, c.home, 0, c.home.r)).filter((p) => p !== null);
+      const trouble = (p: V3) => Math.min(...match.fighters.map((f) => (f.life === "alive" && !f.cloaked && f.hunted > 0 ? gap(f.body, p) : 1e9)));
       const goal = near.sort((a, b) => trouble(a) - trouble(b))[0];
-      if (goal) this.route(c, goal, goal.where);
+      if (goal) this.go(c, goal);
     }
   }
 
@@ -312,73 +333,43 @@ export class Immune {
     if (c.patient === null) {
       let bestD = c.rule.sense + 26;
       for (const [cell, s] of match.sick) {
-        const data = match.world.data.cells[cell];
-        if (data.organ !== c.organ || s.progress < 0.12) continue;
-        const d = gap(c, { x: data.p[0], y: data.p[1], z: data.p[2] });
-        if (d < bestD) {
+        const { p } = match.space.land.data.cells[cell];
+        const d = gap(c, { x: p[0], y: p[1], z: p[2] });
+        if (s.progress > 0.12 && d < bestD) {
           bestD = d;
           c.patient = cell;
         }
       }
     }
     if (c.patient === null) return false;
-    const [x, y, z] = match.world.data.cells[c.patient].p;
-    const d = match.world.cellDistance(c.patient, c.x, c.y, c.z);
+    const [x, y, z] = match.space.land.data.cells[c.patient].p;
+    const d = match.space.land.cellDistance(c.patient, c.x, c.y, c.z);
     c.mood = "hunting";
-    if (d < c.rule.r + 2.5 && c.where === TISSUE) {
+    if (d < c.rule.r + 2.5 && c.where === OPEN) {
       c.windup = EXECUTE.seconds;
       c.mood = "striking";
-      c.path = [];
-    } else this.route(c, { x, y, z }, TISSUE);
+      c.goal = null;
+    } else this.go(c, { x, y, z });
     return true;
   }
 
-  private route(c: ImmuneCell, goal: V3, where: Where): void {
-    const { nav } = this.match;
-    if (c.where >= 0 && where !== c.where) {
-      // A twin born in a tissue cell squeezes out after its owner.
-      const spot = nav.spots[nav.nearest(c, TISSUE)];
-      c.exit = { x: spot.x, y: spot.y, z: spot.z, where: TISSUE };
-      c.squeezeT = SQUEEZE_SECONDS;
-      return;
-    }
-    if (where === c.where && gap(c, goal) < 60 && this.match.space.reach(c.where, c, goal, c.rule.core * 0.8) > 0.97) {
-      c.path = [];
-      c.trace = { x: goal.x, y: goal.y, z: goal.z };
-      return;
-    }
-    // Following a path that still leads there is steadier than a new one every time.
-    if (c.path.length > 0 && gap(nav.spots[c.path[c.path.length - 1]], goal) < 16) return;
-    const from = nav.nearest(c, c.where);
-    const to = nav.nearest(goal, where >= 0 ? TISSUE : where);
-    // Some pockets can only be reached through cells, where it cannot go.
-    const cut = from < 0 || to < 0 || nav.zone[from] !== nav.zone[to];
-    const path = cut ? null : nav.path(from, to, (id) => ((nav.spots[id].where >= 0 && !this.match.space.burst[nav.spots[id].where]) || (c.team === null && nav.spots[id].organ !== c.organ) ? Infinity : 0));
-    c.path = path ?? [];
-    // No use asking again at once.
-    if (!path) c.thinkT = 1.5;
+  private go(c: ImmuneCell, goal: V3): void {
+    c.goal = { x: goal.x, y: goal.y, z: goal.z };
+    if (c.where === OPEN) return;
+    // A twin born in a cell squeezes out after its owner.
+    const out = this.match.space.room(c, c.rule.core, 6, 30);
+    if (!out) return;
+    c.exit = out;
+    c.squeezeT = SQUEEZE_SECONDS;
   }
 
+  /** After a kill whoever did it has a moment to get away. The big one that happened to stand beside them had swallowed half their health before they had read a word. */
+  private holdsBack(c: ImmuneCell, prey: Prey): boolean {
+    return c.team === null && "germ" in prey && this.match.tickNo < prey.headStart && c.angry?.at !== prey.id;
+  }
   private move(c: ImmuneCell): void {
     const { match } = this;
-    const spots = match.nav.spots;
-    let goal: V3 | null = null;
-    while (c.path.length > 0) {
-      const next = spots[c.path[0]];
-      const place = next.where >= 0 ? TISSUE : next.where;
-      if (place === c.where && gap(c, next) < 3.5 + c.rule.core) {
-        c.path.shift();
-        continue;
-      }
-      if (place !== c.where) {
-        c.exit = { x: next.x, y: next.y, z: next.z, where: place };
-        c.squeezeT = SQUEEZE_SECONDS;
-        c.path.shift();
-        return;
-      }
-      goal = next;
-      break;
-    }
+    let { goal } = c;
     const prey = c.target && match.canBeHit(c.target) ? c.target : null;
     if (prey && match.placeOf(prey) === c.where) {
       const p = match.spotOf(prey);
@@ -393,13 +384,13 @@ export class Immune {
           c.vx = c.vy = c.vz = 0;
           return;
         }
-      } else if (d < close && c.cooldown <= 0) {
+      } else if (d < close && c.cooldown <= 0 && !this.holdsBack(c, prey)) {
         c.windup = c.rule.windup;
         c.mood = "striking";
         return;
       }
-      if (c.path.length === 0) goal = p;
-    } else if (!goal && c.mood === "searching" && c.trace) goal = c.trace;
+      goal = p;
+    }
     if (!goal) {
       c.vx *= 0.8;
       c.vy *= 0.8;
@@ -411,36 +402,47 @@ export class Immune {
     this.glide(c, goal, c.rule.speed * pace * slowed);
   }
 
+  /** Crawls towards a spot, straight on where the way is free and round things where it is not. */
   private glide(c: ImmuneCell, goal: V3, speed: number): void {
-    const { space, world } = this.match;
-    const d = gap(c, goal) || 1;
-    const x0 = c.x;
-    const y0 = c.y;
-    const z0 = c.z;
-    c.x += ((goal.x - c.x) / d) * speed * DT;
-    c.y += ((goal.y - c.y) / d) * speed * DT;
-    c.z += ((goal.z - c.z) / d) * speed * DT;
-    if (c.where === TUBE) {
-      // White cells roll along the wall; the stream only nudges them.
-      const f = world.flow(c.x, c.y, c.z, flow);
-      const k = Math.min(1, 9 / (len3(f.x, f.y, f.z) || 1)) * 0.5;
-      c.x += f.x * k * DT;
-      c.y += f.y * k * DT;
-      c.z += f.z * k * DT;
+    const { match } = this;
+    const { space } = match;
+    const d = Math.hypot(goal.x - c.x, goal.z - c.z) || 1;
+    // In a tissue cell there is nothing to go round.
+    let to: { x: number; z: number } | null = { x: (goal.x - c.x) / d, z: (goal.z - c.z) / d };
+    if (c.where === OPEN && d > 7) {
+      const may = match.searches > 0;
+      const before = c.route.length(c);
+      to = c.route.lead(space, c, goal, may);
+      if (may && c.route.length(c) > before + 1) match.searches--;
+      if (!to && c.route.lost) {
+        c.goal = c.trace = null;
+        return;
+      }
     }
+    if (!to || d < 1) {
+      if (c.goal === goal || d < 2) c.goal = null;
+      c.vx = c.vz = 0;
+      return;
+    }
+    const [x0, z0] = [c.x, c.z];
+    c.x += to.x * speed * DT;
+    c.z += to.z * speed * DT;
+    // They hold on to the ground, and the blood only nudges them.
+    const f = space.flow(c, flow);
+    c.x += f.x * 0.35 * DT;
+    c.z += f.z * 0.35 * DT;
     space.settle(c.where, c, c.rule.core, 3);
+    c.y = space.land.floor(c.x, c.z) + c.rule.core;
     c.vx = (c.x - x0) / DT;
-    c.vy = (c.y - y0) / DT;
     c.vz = (c.z - z0) / DT;
+    c.vy = 0;
     if (len3(c.vx, 0, c.vz) > 0.5) c.yaw = yawOf(c.vx, c.vz);
-    if (len3(c.vx, c.vy, c.vz) < speed * 0.25) {
+    if (len3(c.vx, 0, c.vz) < speed * 0.25) {
       c.stuckT += DT;
       if (c.stuckT > 1.2) {
         c.stuckT = 0;
-        c.path = [];
-        c.trace = null;
-        const spot = this.match.nav.nearest(c, c.where);
-        if (spot >= 0) c.path = [spot];
+        c.goal = c.trace = null;
+        c.route.clear();
       }
     } else c.stuckT = 0;
   }
@@ -476,11 +478,11 @@ export class Immune {
     else match.slow(t, 0.7);
   }
 
-  snaps(): (ImmuneSnap & { organ: number })[] {
+  snaps(): ImmuneSnap[] {
     return this.cells.map((c) => ({
       id: c.id, kind: c.kind, team: c.team, x: c.x, y: c.y, z: c.z, where: c.where, yaw: c.yaw, health: c.health / c.rule.health, mood: c.mood,
       // One that puts a tissue cell down is after whoever is in it.
-      target: c.patient !== null && c.windup > 0 ? (this.match.sick.get(c.patient)?.by.id ?? 255) : c.target && "germ" in c.target ? c.target.id : 255, organ: c.organ,
+      target: c.patient !== null && c.windup > 0 ? (this.match.sick.get(c.patient)?.by.id ?? 255) : c.target && "germ" in c.target ? c.target.id : 255,
     }));
   }
 }

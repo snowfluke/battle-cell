@@ -1,5 +1,5 @@
-"""The six playable diseases as an electron microscope would show them, plus the spore capsule and the threads that
-hold a germ. Nose toward -z, up +y, centre at the origin; the wall ball is 0.95, the look reaches about 1.5.
+"""The six playable diseases as an electron microscope would show them, plus the spore capsule.
+Nose toward -z, up +y, centre at the origin; the wall ball is 0.95, the look reaches about 1.5.
 
 Every mesh has a near and a `_far` version. The shaders move the parts by their kind:
 
@@ -330,7 +330,7 @@ def prion(far):
     return m
 
 
-# ---------- Spore and threads ----------
+# ---------- Spore ----------
 
 
 def spore():
@@ -348,26 +348,6 @@ def spore():
     return m
 
 
-def threads():
-    """Hyphae wound round a germ that is being held."""
-    m = Mesh()
-    rnd = random.Random(31)
-    for k in range(6):
-        axis = Vector((rnd.uniform(-1, 1), rnd.uniform(-1, 1), rnd.uniform(-1, 1))).normalized()
-        a = axis.orthogonal().normalized()
-        b = axis.cross(a)
-        start, sweep_by = rnd.uniform(0, TAU), rnd.uniform(3.8, 5.6)
-        path = []
-        for i in range(33):
-            t = i / 32
-            angle = start + sweep_by * t
-            r = 1.38 + 0.09 * math.sin(t * 19 + k)
-            path.append((a * math.cos(angle) + b * math.sin(angle)) * r + axis * (math.sin(t * 7 + k * 2) * 0.22))
-        v, f, info = sweep(path, lambda t: 0.012 + 0.052 * math.sin(math.pi * t) ** 0.5, 4, cap=False)
-        m.add(v, f, (1.0, 0.0, SKIN), lambda i, p, info=info, k=k: (k, info[i][0], 0.0))
-    return m
-
-
 def build():
     out = {}
     for far in (False, True):
@@ -377,5 +357,4 @@ def build():
         for name, make in (("bacterium", bacterium), ("fungus", fungus), ("amoeba", amoeba), ("parasite", parasite), ("prion", prion)):
             out[name + tail] = make(far)
     out["spore"] = spore()
-    out["threads"] = threads()
     return out

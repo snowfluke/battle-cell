@@ -3,15 +3,25 @@ import type { Act } from "../shared/act.ts";
 import { gap, type V3 } from "../shared/math.ts";
 import { FLAG, type MateSnap } from "../shared/protocol.ts";
 import { IMMUNE } from "../shared/rules.ts";
-import { ORGANS, type Where } from "../shared/world.ts";
+import { itemName } from "../shared/items.ts";
+import type { Where } from "../shared/land.ts";
 import type { GermState, ImmuneState, ItemState, Marker } from "./state.ts";
-import { unit } from "./ui/markers.ts";
+import { CORNER, thumbs, unit } from "./ui/markers.ts";
 
 /** Distance of a teammate's sign from the border of the screen, in CSS pixels. With keys the action stands at the lower edge, and what is said at the upper one. */
 const EDGE = { x: 38, top: 84, bottom: 0 };
 /** Whatever has to be found or got away from is pointed at from a ring round the crosshair, because that is where the player looks. Its radius in units, and as a share of a narrow screen. */
 const RING = { units: 21, share: 0.36 };
+/** Units within which a thing has its name written over it. */
+const NAMED = 30;
 
+/** Where on the screen a sign stands. `edge`: what it is about is out of view, and it only says where. */
+interface Spot {
+  x: number;
+  y: number;
+  dist: number;
+  edge: boolean;
+}
 /** An enemy the player has to do with. */
 export interface Foe {
   mark: "none" | "aimed" | "locked";
@@ -33,8 +43,16 @@ export interface Seen {
   alive: boolean;
   /** What the action button does, or is doing. */
   act: Act | null;
-  /** The opening through which the germ gets out of the great vessels. */
-  exit: { organ: number; at: V3; far: number } | null;
+  /** The way into the circle, while the player is outside of it or soon will be. */
+  safe: { at: V3; /** Units on foot. */ far: number } | null;
+  /** The places, by name, while one comes down from the needle. */
+  names: { name: string; at: V3; near: boolean }[];
+  /** What the player has marked to come down at. */
+  pin: V3 | null;
+  /** The cell is to hide in, and there is no time to look for it. */
+  hiding: boolean;
+  /** There is time to read what lies around. */
+  calm: boolean;
   pings: { by: string; at: V3 }[];
   /** Point out the player's own germ. */
   tag: V3 | null;
@@ -52,8 +70,21 @@ export interface Seen {
 export class Signs {
   private readonly v = new THREE.Vector3();
   private touch = false;
-  /** Where the crosshair points, if that is something to swim to. */
+  /** Where the crosshair points, if that is something to run to. */
   under: V3 | null = null;
+  /** The names of places on the screen. */
+  private readonly places: { x: number; y: number; at: V3 }[] = [];
+
+  /** The place whose name stands at a point of the screen, or as good as there. */
+  placeAt(x: number, y: number): V3 | null {
+    let least = Math.max(44, 7 * unit());
+    let found: V3 | null = null;
+    for (const p of this.places) {
+      const d = Math.hypot(p.x - x, p.y - y);
+      if (d < least) [least, found] = [d, p.at];
+    }
+    return found;
+  }
 
   project(camera: THREE.PerspectiveCamera, p: V3, lift = 0): { x: number; y: number; behind: boolean } {
     const v = this.v.set(p.x, p.y + lift, p.z).applyMatrix4(camera.matrixWorldInverse);
@@ -68,7 +99,7 @@ export class Signs {
     return (r * innerHeight) / (2 * Math.tan((camera.fov * Math.PI) / 360) * Math.max(deep, 1));
   }
   /** On screen, or else on the ring round the crosshair or at the border, in the right direction. */
-  private spot(camera: THREE.PerspectiveCamera, p: V3, lift: number, dist: number, stick: "ring" | "border" | false): { x: number; y: number; dist: number; edge: boolean } | null {
+  private spot(camera: THREE.PerspectiveCamera, p: V3, lift: number, dist: number, stick: "ring" | "border" | false): Spot | null {
     const s = this.project(camera, p, lift);
     const w = innerWidth;
     const h = innerHeight;
@@ -92,14 +123,15 @@ export class Signs {
     let y = h / 2 + dy * k;
     const u = unit();
     // Not behind the thumbs, and not where the germ itself and the word of the action button are.
-    const upright = w < h;
-    const thumbs = upright ? { x: w - 40 * u, y: h - 38 * u } : { x: w - 61 * u, y: h - 53 * u };
-    if (this.touch && x > thumbs.x && y > thumbs.y) {
+    if (this.touch) for (const [wide, high] of thumbs(w, h)) {
+      if (x <= w - wide * u || y <= h - high * u) continue;
       // Sideways only where there is room beside them: on an upright phone that would be the wrong side of the screen.
-      if (upright || x > w - EDGE.x - 1) y = thumbs.y;
-      else x = thumbs.x;
+      if (w < h || x > w - EDGE.x - 1) y = h - high * u;
+      else x = w - wide * u;
     }
     if (y > h - EDGE.bottom - 1 && Math.abs(x - w / 2) < 15 * u) x = w / 2 + (x < w / 2 ? -15 : 15) * u;
+    // Nor on the corner map.
+    if (x < CORNER * u && y < (CORNER + 9) * u) y = (CORNER + 9) * u;
     return { x, y, dist, edge: true };
   }
 
@@ -111,7 +143,7 @@ export class Signs {
     this.under = null;
     // About seven degrees round the crosshair.
     let reach = innerHeight * 0.11;
-    const swimTo = (at: V3) => {
+    const runTo = (at: V3) => {
       const p = this.project(camera, at);
       const d = Math.hypot(p.x - innerWidth / 2, p.y - innerHeight / 2);
       if (p.behind || d > reach) return;
@@ -136,7 +168,7 @@ export class Signs {
       // Only someone who is alive can wake a teammate.
       else if (s.alive) {
         out.push({ ...p, kind: "spore", name: s.nameOf(m.id) });
-        swimTo(at);
+        runTo(at);
       }
     }
     // White cells that are after this player. Of those out of view only one gets a pointer: whichever has just bitten, or else the nearest.
@@ -146,9 +178,12 @@ export class Signs {
       const far = gap(c, s.eye);
       const bites = c.id === s.biter;
       const means = bites || (c.onMe && (c.mood === "hunting" || c.mood === "striking"));
-      const p = this.spot(camera, c, IMMUNE[c.kind].r * 1.05 + 0.8, far, means && !pointed && "ring");
+      // One that towers over the player has its top out of the picture. That does not make it out of sight, and an arrow on its belly pointed at nothing.
+      const lift = IMMUNE[c.kind].r * 1.05 + 0.8;
+      const middle = this.spot(camera, c, 0, far, false);
+      const p: Spot | null = this.spot(camera, c, lift, far, false) ?? (middle && { ...middle, y: innerHeight * 0.3 }) ?? this.spot(camera, c, lift, far, means && !pointed && "ring");
       if (!p) continue;
-      const seen = !p.edge && far < 55 && c.where === s.where && Math.abs(p.x / innerWidth - 0.5) < 0.38 && p.y > innerHeight * 0.26 && p.y < innerHeight * 0.72;
+      const seen = !p.edge && far < 55 && c.where === s.where && Math.abs(p.x / innerWidth - 0.5) < 0.28 && p.y > innerHeight * 0.26 && p.y < innerHeight * 0.72;
       const word = seen ? s.wordFor(c) : null;
       // One that comes shows it by its light and its spikes. The "!" over each of them was read as a broken character.
       if (!p.edge && !word && !bites) continue;
@@ -160,21 +195,44 @@ export class Signs {
       const p = this.spot(camera, s.scent, 0, gap(s.scent, s.eye), "ring");
       if (p) out.push({ ...p, kind: "scent" });
     }
-    const { act, exit } = s;
-    if (s.alive) for (const i of s.items) if (i.where === s.where && i.useful && gap(i, s.eye) < 46) swimTo(i);
-    if (act && act.do !== "off" && act.do !== "wake") swimTo(act.at);
+    const { act } = s;
+    if (s.alive) for (const i of s.items) if (i.where === s.where && i.useful && gap(i, s.eye) < 46) runTo(i);
+    // What lies there is told before it is taken, as nobody knows a lipid membrane by its looks. One at a time.
+    const thing = s.alive && s.calm ? s.items.filter((i) => i.where === s.where && i.useful && gap(i, s.eye) < NAMED).sort((a, b) => gap(a, s.eye) - gap(b, s.eye))[0] : undefined;
+    const lies = thing && this.spot(camera, thing, 1.6, gap(thing, s.eye), false);
+    if (thing && lies && Math.abs(lies.x / innerWidth - 0.5) < 0.42 && lies.y < innerHeight * 0.8) out.push({ ...lies, kind: "item", name: itemName(thing.kind) });
+    if (act?.do === "enter") runTo(act.at);
     // In a fight it would only be one more thing beside the enemy.
     if (act?.do === "enter" && ![...s.foes.values()].some((f) => f.mark === "locked")) {
-      // Well outside of the picture. Of a cell that is partly in it one sees the lime edge.
+      // Well outside of the picture. Of a cell that is partly in it one sees the lime edge. Whoever flees has no eye for that.
       const q = this.project(camera, act.at);
-      const away = q.behind || Math.abs(q.x / innerWidth - 0.5) > 0.7 || Math.abs(q.y / innerHeight - 0.5) > 0.8;
+      const [wide, high] = s.hiding ? [0.42, 0.36] : [0.7, 0.8];
+      const away = q.behind || Math.abs(q.x / innerWidth - 0.5) > wide || Math.abs(q.y / innerHeight - 0.5) > high;
       const p = this.spot(camera, act.at, 0, gap(act.at, s.eye), away && "ring");
       // Not right under the crosshair, where one looks for enemies.
-      if (p) out.push(p.edge ? { ...p, kind: "cell" } : { ...p, y: Math.hypot(p.x - innerWidth / 2, p.y - innerHeight / 2) < 6 * unit() ? innerHeight / 2 + 6 * unit() : p.y, kind: "cell" });
+      if (p) out.push({ ...p, y: !p.edge && Math.hypot(p.x - innerWidth / 2, p.y - innerHeight / 2) < 6 * unit() ? innerHeight / 2 + 6 * unit() : p.y, kind: "cell", hide: s.hiding });
     }
-    if (exit) {
-      const p = this.spot(camera, exit.at, 0, exit.far, "ring");
-      if (p) out.push({ ...p, kind: "exit", organ: ORGANS[exit.organ] });
+    if (s.safe) {
+      const p = this.spot(camera, s.safe.at, 0, s.safe.far, "ring");
+      if (p) out.push({ ...p, kind: "safe" });
+    }
+    // The mark carries the name of its place. Beside it, the name was often hidden, and nobody knew whether their click had meant that place.
+    const { pin } = s;
+    const meant = pin && s.names.find((n) => Math.hypot(n.at.x - pin.x, n.at.z - pin.z) < 1);
+    if (pin) {
+      const p = this.spot(camera, pin, 0, gap(pin, s.eye), "border");
+      if (p) out.push({ ...p, kind: "pin", name: meant?.name ?? null });
+    }
+    // The nearest ones first: those behind them make way.
+    this.places.length = 0;
+    for (const n of s.names) {
+      const p = this.spot(camera, n.at, 0, gap(n.at, s.eye), false);
+      if (p) this.places.push({ ...p, at: n.at });
+    }
+    const aimed = s.touch ? null : this.placeAt(innerWidth / 2, innerHeight / 2);
+    for (const n of [...s.names].sort((a, b) => Number(b.at === aimed) - Number(a.at === aimed) || gap(a.at, s.eye) - gap(b.at, s.eye))) {
+      const p = n === meant ? null : this.spot(camera, n.at, 0, gap(n.at, s.eye), false);
+      if (p) out.push({ ...p, kind: "place", name: n.name, near: n.near, aimed: n.at === aimed });
     }
     if (s.tag) {
       const p = this.spot(camera, s.tag, 2.3, 0, false);
@@ -184,7 +242,7 @@ export class Signs {
       const p = this.spot(camera, g.at, 0, gap(g.at, s.eye), "border");
       if (!p) continue;
       out.push({ ...p, kind: "ping", name: g.by });
-      swimTo(g.at);
+      runTo(g.at);
     }
     return out;
   }

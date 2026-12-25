@@ -11,20 +11,22 @@ export function useTrait(match: Match, f: Fighter): boolean {
   switch (f.germ) {
     case "virus": {
       const t = mark(match, f, TRAIT.inject.reach, ASSIST.touch);
-      startLunge(match, f, t?.prey ?? null, TRAIT.inject.seconds, TRAIT.inject.dmg * f.power, "trait", true);
+      if (!startLunge(match, f, t?.prey ?? null, TRAIT.inject.seconds, TRAIT.inject.dmg * f.power, "trait", true)) return false;
       break;
     }
-    case "bacterium": {
-      const p = { x: f.body.x, y: f.body.y, z: f.body.z };
-      match.immune.addTwin(f, p);
+    case "bacterium":
+      match.immune.addTwin(f);
       break;
-    }
-    case "fungus":
-      for (const t of match.foesNear(f, f.body, TRAIT.sprout.radius, f.where)) {
+    case "fungus": {
+      const near = match.foesNear(f, f.body, TRAIT.sprout.radius, f.where);
+      // Nobody to hold: keep the trait for later.
+      if (near.length === 0) return false;
+      for (const t of near) {
         match.strike(t, TRAIT.sprout.dmg * f.power, f, "trait", null, 0);
         match.hold(t, TRAIT.sprout.hold);
       }
       break;
+    }
     case "amoeba":
       f.traitT = TRAIT.engulf.seconds;
       f.absorbed = 0;

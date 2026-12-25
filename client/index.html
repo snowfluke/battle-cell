@@ -26,12 +26,12 @@
     <section id="results" class="stage" aria-label="Results" hidden></section>
 
     <div id="hud" hidden>
-      <div id="edge" data-edge="none" aria-hidden="true"></div>
+      <div id="edge" data-edge="none" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
       <div id="faint" aria-hidden="true"></div>
       <div id="flash" aria-hidden="true"></div>
       <canvas id="marks" aria-hidden="true"></canvas>
 
-      <button id="body" type="button" aria-label="Body map"><canvas></canvas><kbd>M</kbd></button>
+      <button id="body" type="button" aria-label="Map"><canvas></canvas><span class="clock" hidden><b></b></span><kbd>M</kbd></button>
       <p id="left" aria-label="Germs left"></p>
       <p id="banner" role="timer" hidden><i></i><b></b><b></b><span></span></p>
       <p id="voice" role="status" hidden><b></b><span></span></p>
@@ -41,6 +41,7 @@
       <button id="btn-attack" class="cell" type="button"></button>
       <button id="btn-trait" class="cell later" type="button"></button>
       <button id="btn-dash" class="cell later" type="button" aria-label="Dash"></button>
+      <button id="btn-jump" class="cell" type="button" aria-label="Jump"></button>
 
       <div id="out" class="keys" hidden>
         <button id="leave" class="cell side" type="button"><span>Leave</span></button>
@@ -49,9 +50,11 @@
 
       <div id="stick"><i id="knob"></i></div>
 
-      <div id="bodymap" role="dialog" aria-label="Body map" hidden>
+      <div id="bodymap" role="dialog" aria-label="Map" hidden>
         <canvas></canvas>
-        <h2>Where to?</h2>
+        <h2>Where to?<span></span></h2>
+        <span class="clock" hidden><b></b></span>
+        <button id="btn-map-close" class="cell corner back" type="button" aria-label="Close the map"><kbd>M</kbd></button>
         <button id="btn-menu" class="cell corner" type="button" aria-label="Settings"></button>
       </div>
     </div>

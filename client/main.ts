@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { ROOM_CODE, type FighterInfo, type RoomMsg, type ServerMsg } from "../shared/protocol.ts";
-import { ORGANS, Space, World, type WorldData } from "../shared/world.ts";
+import { Land, Space } from "../shared/land.ts";
+import { Ways } from "../shared/ways.ts";
 import { Sounds } from "./audio.ts";
 import { ChaseCamera } from "./camera.ts";
 import { Coach } from "./coach.ts";
@@ -12,11 +13,14 @@ import { Fx } from "./render/fx.ts";
 import { GermsView } from "./render/germs-view.ts";
 import { ImmuneView } from "./render/immune-view.ts";
 import { ItemsView } from "./render/items-view.ts";
+import { loadLand } from "./render/land/files.ts";
+import { Beacon } from "./render/beacon.ts";
+import { LandView, QUALITY } from "./render/land-view.ts";
 import { loadModels } from "./render/models.ts";
 import { NeedleView } from "./render/needle-view.ts";
 import { env } from "./render/shaders.ts";
+import { Shadows } from "./render/shadows.ts";
 import { ShotsView } from "./render/shots-view.ts";
-import { QUALITY, WorldView } from "./render/world-view.ts";
 import { loadSettings, saveSettings } from "./settings.ts";
 import { MenuScene } from "./stage.ts";
 import { byId, setText, show } from "./ui/dom.ts";
@@ -40,6 +44,7 @@ function makeRenderer(): THREE.WebGLRenderer {
     throw err;
   }
 }
+env.uSmooth.value = renderer.getContext().getContextAttributes()?.antialias ? 1 : 0;
 // The shaders write finished display colours.
 renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
 renderer.setClearColor("#1c0b26");
@@ -93,9 +98,7 @@ function openMenuScene(): void {
   controls.enabled = false;
   if (document.pointerLockElement) document.exitPointerLock();
   stage.space.burst.fill(0);
-  stage.space.shut.fill(0);
-  stage.space.leaving.fill(0);
-  sounds.place("blood", "skin");
+  sounds.place("land", null);
   sounds.music("lobby", 0);
 }
 function toMenu(): void {
@@ -172,17 +175,19 @@ function onMessage(m: ServerMsg): void {
     case "results": {
       const { standings } = m;
       const played = game !== null;
-      game?.end();
+      const names = standings[0]?.members.map((x) => x.name) ?? [];
+      const place = standings.find((t) => t.members.some((x) => x.id === lastMe))?.place ?? null;
+      game?.end(place, names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)} win` : `${names[0] ?? "Nobody"} wins`);
       if (document.pointerLockElement) document.exitPointerLock();
       const podium = () => {
         openMenuScene();
         // Someone who only just came in has not lost anything.
-        if (played) sounds.play(standings[0]?.members.some((x) => x.id === lastMe) ? "win" : "lose");
+        if (played) sounds.play(place === 1 ? "win" : "lose");
         results.visible(true);
         results.render(standings, lastMe, (id) => lastCast.find((f) => f.id === id)?.tint ?? 0);
       };
       // One breath to see how it ended.
-      if (played) curtain = window.setTimeout(podium, 1100);
+      if (played) curtain = window.setTimeout(podium, 2300);
       else podium();
       return;
     }
@@ -246,7 +251,7 @@ const results = new ResultsView({ leave: toMenu, again: () => net?.send({ t: "sk
 controls.onMenu = openSettings;
 controls.onPing = () => game?.ping();
 controls.onAct = () => game?.act();
-controls.onTap = () => (game?.opening ? game.skip() : game?.next());
+controls.onTap = (x, y) => (game?.opening ? game.skip() : game?.tap(x, y));
 // A button pressed with the mouse must not keep the keyboard.
 document.addEventListener("click", (e) => e.detail > 0 && e.target instanceof Element && e.target.closest<HTMLElement>(".stage button")?.blur());
 for (const kind of ["pointerdown", "keydown"]) window.addEventListener(kind, () => sounds.unlock(), { capture: true });
@@ -317,21 +322,19 @@ function frame(ms: number): void {
     setText(byId("scale-text"), ready ? text : "Loading");
     byId("scale-bar").style.width = ready ? `${Math.round(share * innerWidth)}px` : "0";
   }
-  show(byId("look-hint"), game !== null && !opening && controls.enabled && !controls.touch && !controls.watching && document.pointerLockElement === null);
+  // In the needle a click means a place to land, and says so itself.
+  show(byId("look-hint"), game !== null && !opening && !game.aboard && controls.enabled && !controls.touch && !controls.watching && document.pointerLockElement === null);
   root.classList.toggle("touch", controls.touch);
 }
 
 /** Fetches the rest in the order it is needed, one after the other. All at once would mean everything late on a slow line. */
 async function fetchRest(): Promise<void> {
-  const { world, opener, scene, chase } = stage;
-  const others = ORGANS.filter((id) => id !== "skin");
+  const { opener, scene, chase } = stage;
   let filmIsHere = () => {};
   sounds.hold = new Promise<void>((resolve) => (filmIsHere = resolve));
   const steps: (() => Promise<unknown>)[] = [
     // Compiled as soon as it is there, or the first moment in the needle would freeze.
-    () => world.load("skin"), () => renderer.compileAsync(scene, chase.camera),
-    () => opener.load().finally(filmIsHere), () => world.load("trunk"), () => renderer.compileAsync(scene, chase.camera),
-    ...others.map((id) => () => world.load(id)),
+    () => renderer.compileAsync(scene, chase.camera), () => opener.load().finally(filmIsHere),
   ];
   // What fails is asked for again when it is needed.
   for (const step of steps) await step().catch((err: unknown) => console.warn(err));
@@ -339,28 +342,24 @@ async function fetchRest(): Promise<void> {
 
 async function boot(): Promise<void> {
   const text = byId("boot-text");
-  const [data, models] = await Promise.all([
-    fetch("/world/world.json").then((r) => {
-      if (!r.ok) throw new Error(`world.json: ${r.status}`);
-      return r.json() as Promise<WorldData>;
-    }),
-    loadModels((done, total) => setText(text, `Loading ${Math.round((done / total) * 100)}%`)),
-    document.fonts.ready,
-  ]);
-  const space = new Space(new World(data));
-  const scene = new THREE.Scene();
   const q = quality();
-  const vec = (p: [number, number, number]) => ({ x: p[0], y: p[1], z: p[2] });
+  // Eight files of the land and two of models.
+  let done = 0;
+  const step = () => setText(text, `Loading ${Math.round((++done / 10) * 100)}%`);
+  const [files, models] = await Promise.all([loadLand(QUALITY[q].tile, step), loadModels(step), document.fonts.ready]);
+  const land = new Land(files.data, files.grids);
+  const space = new Space(land);
+  const scene = new THREE.Scene();
   stage = {
-    renderer, scene, space, world: new WorldView(space, QUALITY[q]), germs: new GermsView(models, q), items: new ItemsView(models), immune: new ImmuneView(space, q), shots: new ShotsView(q), fx: new Fx(q),
-    needle: new NeedleView(vec(data.needle.from), vec(data.needle.to)), opener: new Opener(renderer, q), chase: new ChaseCamera(), hud: new Hud(controls), controls, sounds, coach: new Coach(),
+    renderer, scene, space, ways: new Ways(land), land: new LandView(space, files, QUALITY[q]), shadows: new Shadows(land), beacon: new Beacon(), germs: new GermsView(models, q), items: new ItemsView(models), immune: new ImmuneView(space, q), shots: new ShotsView(q),
+    fx: new Fx(q), needle: new NeedleView(), opener: new Opener(renderer, q), chase: new ChaseCamera(), hud: new Hud(controls, { image: files.map, places: files.data.places }), controls, sounds, coach: new Coach(),
   };
   stage.hud.onAgain = () => connect({ code: null, private: false });
   stage.hud.onLeave = toMenu;
-  stage.hud.onTravel = (organ) => game?.travel(organ);
-  scene.add(stage.world.scene, stage.germs.group, stage.items.group, stage.immune.group, stage.shots.group, stage.fx.group, stage.needle.group);
+  stage.hud.onPin = (x, z) => game?.mark(x, z);
+  scene.add(stage.land.scene, stage.shadows.mesh, stage.beacon.mesh, stage.germs.group, stage.items.group, stage.immune.group, stage.shots.group, stage.fx.group, stage.needle.group);
   stage.needle.group.visible = false;
-  menuScene = new MenuScene(space, stage.world, stage.germs);
+  menuScene = new MenuScene(space, stage.land, stage.germs);
   scene.add(menuScene.group);
   resize();
   applySettings();

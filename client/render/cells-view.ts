@@ -1,7 +1,7 @@
 import * as THREE from "three";
-import type { CellData } from "../../shared/world.ts";
+import type { CellData } from "../../shared/land.ts";
 import { ball } from "./ball.ts";
-import { CELL_FRAG, CELL_VERT, env, lin, shader } from "./shaders.ts";
+import { CELL_FRAG, CELL_VERT, PARTS, env, lin, shader } from "./shaders.ts";
 
 export interface CellLook {
   cyto: string;
@@ -27,8 +27,6 @@ const LEVELS = [
   { detail: 2, to: 1e9 },
 ];
 
-const NONE: [number, number, number, number] = [0, 0, 0, 0];
-
 interface Entry {
   id: number;
   matrix: THREE.Matrix4;
@@ -36,8 +34,6 @@ interface Entry {
   radius: number;
   seed: number;
   box: number;
-  /** Rooms a germ can enter are worth the finest shape; packing in between is not. */
-  fine: boolean;
   nuc: [number, number, number, number];
 }
 
@@ -49,7 +45,7 @@ class CellKindView {
     const material = shader(CELL_VERT, CELL_FRAG, {
       uCyto: { value: lin(look.cyto) }, uDeep: { value: lin(look.deep) }, uNuc: { value: lin(look.nuc) }, uOrg: { value: lin(look.org) },
       uLobes: { value: 1 }, uRim: { value: look.rim ?? 0.5 }, uGrain: { value: look.grain ?? 0.62 }, uGloss: { value: look.gloss ?? 1 }, uFibre: { value: look.fibre ?? 0 }, uSpots: { value: look.spots ?? 1 }, uGlowColor: { value: lin(glow) },
-    }, { defines: { TISSUE: 1 } });
+    }, { ...PARTS, defines: { TISSUE: 1 } });
     this.levels = LEVELS.map(({ detail }) => {
       const g = ball(detail);
       const n = entries.length;
@@ -75,8 +71,7 @@ class CellKindView {
       if (burst[e.id] || e.id === skip) continue;
       const d = e.centre.distanceTo(cam) - e.radius;
       if (d > range || !view.intersectsSphere(sphere.set(e.centre, e.radius))) continue;
-      // Small cells never fill the screen, so they never need the finest shape.
-      const k = d < LEVELS[0].to && e.fine ? 0 : d < LEVELS[1].to * (e.fine ? 1 : 0.6) ? 1 : 2;
+      const k = d < LEVELS[0].to ? 0 : d < LEVELS[1].to ? 1 : 2;
       const l = this.levels[k];
       const i = n[k]++;
       l.mesh.setMatrixAt(i, e.matrix);
@@ -95,16 +90,15 @@ class CellKindView {
 }
 const sphere = new THREE.Sphere();
 
-/** The tissue cells of one organ. */
+/** All cells of the land that one can go into. */
 export class CellsView {
   readonly group = new THREE.Group();
   private readonly kinds: CellKindView[] = [];
-  constructor(cells: { id: number; data: CellData }[], looks: Record<string, CellLook>, glow: string) {
+  constructor(cells: readonly CellData[], looks: Record<string, CellLook>, glow: string) {
     const byType = new Map<string, Entry[]>();
-    for (const { id, data } of cells) {
+    for (const [id, data] of cells.entries()) {
       const matrix = new THREE.Matrix4().compose(new THREE.Vector3(...data.p), new THREE.Quaternion(...data.q), new THREE.Vector3(...data.r));
-      // Only a cell that one can go into shows a nucleus.
-      const entry = { id, matrix, centre: new THREE.Vector3(...data.p), radius: Math.max(...data.r) * (data.box ? 1.25 : 1.08), seed: ((id * 0.6180339) % 1) + 0.01, box: data.box ? 1 : 0, fine: data.enter, nuc: data.enter ? data.n : NONE };
+      const entry = { id, matrix, centre: new THREE.Vector3(...data.p), radius: Math.max(...data.r) * (data.box ? 1.25 : 1.08), seed: ((id * 0.6180339) % 1) + 0.01, box: data.box ? 1 : 0, nuc: data.n };
       const list = byType.get(data.type);
       if (list) list.push(entry);
       else byType.set(data.type, [entry]);

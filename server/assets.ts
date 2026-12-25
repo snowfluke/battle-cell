@@ -28,7 +28,8 @@ export class Assets {
       const file = Bun.file(join(DIST, name));
       const body = new Uint8Array(await file.arrayBuffer());
       const packed = /\.(html|js|css|json|glb|bin|svg|webmanifest)$/.test(name) ? Bun.gzipSync(body) : null;
-      files.set(`/${name}`, { body, gzip: packed, type: file.type, etag: `"${Bun.hash(body).toString(36)}"` });
+      // On Windows the folders come with backslashes, and no page asks for /land\land.json.
+      files.set(`/${name.replaceAll("\\", "/")}`, { body, gzip: packed, type: file.type, etag: `"${Bun.hash(body).toString(36)}"` });
     }
     this.files = files;
   }

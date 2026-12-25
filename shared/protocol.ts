@@ -1,9 +1,10 @@
-import type { Way } from "./act.ts";
 import type { Body, Input } from "./body.ts";
-import { WEAPON_IDS, type Carried, type Item, type WeaponId } from "./items.ts";
+import type { FeverState } from "./fever.ts";
+import type { Flight } from "./flight.ts";
+import { WEAPON_IDS, type Carried, type Item, type ItemKind, type WeaponId } from "./items.ts";
 import { TAU, clamp } from "./math.ts";
-import { IMMUNE_KINDS, type Germ, type ImmuneKind, type Mode } from "./rules.ts";
-import type { Where } from "./world.ts";
+import { DT, IMMUNE_KINDS, type Germ, type ImmuneKind, type Mode } from "./rules.ts";
+import type { Where } from "./land.ts";
 
 /** What a room code looks like. Long enough that nobody guesses their way into someone else's room. */
 export const CODE_LENGTH = 5;
@@ -36,8 +37,6 @@ export type ClientMsg =
   /** While dead: look through the next one's eyes. The server picks, so both sides always mean the same germ. */
   | { t: "watch" }
   | { t: "ping"; x: number; y: number; z: number }
-  /** Picked an organ on the body map to go to, or -1 for none. The server then shows the way into the blood. */
-  | { t: "go"; organ: number }
   | { t: "sync"; at: number };
 
 // ---------- Server to client ----------
@@ -70,20 +69,6 @@ export interface FighterInfo {
   team: number;
   bot: boolean;
 }
-/** The fever. Organs close in `order`; the last one never closes but shrinks around x, y, z. */
-export interface FeverState {
-  /** Organ indices, first to close first. */
-  order: number[];
-  /** Tick at which each of them starts to burn. For the last one: the tick its circle starts to shrink. */
-  at: number[];
-  /** End of the match's last shrink. */
-  endTick: number;
-  x: number;
-  y: number;
-  z: number;
-  r0: number;
-  r1: number;
-}
 export interface MatchMsg {
   t: "match";
   mode: Mode;
@@ -91,12 +76,17 @@ export interface MatchMsg {
   private: boolean;
   /** Your fighter, or null when you only watch. */
   you: number | null;
+  /** How many it has killed already, for whoever comes back. */
+  kills: number;
   fighters: FighterInfo[];
   items: Item[];
-  /** The bite: the needle starts to go down, and when it is empty. */
+  /** The bite: when the needle is through the skin and sets out over the land, when it is at the end of its way and empty, and that way. */
   downTick: number;
   emptyTick: number;
+  flight: Flight;
   fever: FeverState;
+  /** The airdrop that has been told already, for whoever comes in while it is under way. */
+  drop: Extract<GameEvent, { e: "drop" }> | null;
   /** Every cell that has burst. */
   burst: number[];
   /** True when you took over a living bot. */
@@ -119,6 +109,8 @@ export type GameEvent =
   | { e: "strike"; by: number; kind: "cloud" | "lash" | "arc"; pts: number[] }
   | { e: "boom"; kind: "acid" | "clot"; by: number; x: number; y: number; z: number; r: number }
   | { e: "items"; list: Item[] }
+  /** An airdrop: where it will come down, at which tick, and what is in it. */
+  | { e: "drop"; x: number; z: number; tick: number; list: { kind: ItemKind; x: number; z: number }[] }
   | { e: "took"; id: number; by: number }
   | { e: "say"; text: string }
   | { e: "ping"; by: number; x: number; y: number; z: number }
@@ -182,6 +174,8 @@ export const FLAG = {
   safe: 32, reviving: 64, infecting: 128,
   /** Holding the attack: a prion's ray is on. */
   firing: 256,
+  /** On the way down from the needle, in a drop of spit. */
+  gliding: 512,
 } as const;
 
 export interface FighterSnap {
@@ -252,14 +246,12 @@ export interface SelfSnap {
   speed: number;
   rooted: boolean;
   weapon: Carried | null;
-  /** Seconds for which every white cell of the organ is still after this germ. */
+  /** Seconds for which every white cell near by is still after this germ. */
   hunted: number;
   /** Seconds until the trait is ready. */
   traitIn: number;
   /** 0..1: the infection of the cell you are in, or the revival of a teammate. */
   progress: number;
-  /** Where to swim next, for whoever needs to be told. */
-  way: Way | null;
 }
 /** Cells near the player that are being infected: the cell, who does it, how far 0..1. */
 export interface SickSnap {
@@ -282,12 +274,11 @@ export interface Snapshot {
   sick: SickSnap[];
 }
 
-const WAYS: readonly Way["to"][] = ["blood", "zone", "cell", "foe"];
 /** Positions of things near the player go out relative to a corner, in 1/128 units: enough for 250 units either way. */
 const FINE = 128;
-/** Mates can be anywhere in the body. */
+/** Mates can be anywhere on the land. */
 const COARSE = 16;
-const SELF_BYTES = 4 + 18 * 4 + 2 + 2 + 8 + 6;
+const SELF_BYTES = 4 + 17 * 4 + 2 + 2 + 8;
 const FIGHTER_BYTES = 22;
 const MATE_BYTES = 9;
 const IMMUNE_BYTES = 16;
@@ -341,18 +332,18 @@ export function encodeSnapshot(s: Snapshot, eye: { x: number; y: number; z: numb
     const { body: b } = s.self;
     v.setUint32(o, s.self.ack);
     o += 4;
-    for (const n of [b.x, b.y, b.z, b.vx, b.vy, b.vz, b.kx, b.ky, b.kz, b.push, b.crossT, b.tx, b.ty, b.tz, b.dashT, b.dashX, b.dashY, b.dashZ]) f32(n);
+    for (const n of [b.x, b.y, b.z, b.vx, b.vy, b.vz, b.kx, b.ky, b.kz, b.crossT, b.tx, b.ty, b.tz, b.dashT, b.dashX, b.dashY, b.dashZ]) f32(n);
     i16(b.where);
     i16(b.to);
     u8((b.dashHeld ? 1 : 0) | (s.self.rooted ? 2 : 0) | (s.self.weapon ? 4 + (WEAPON_IDS.indexOf(s.self.weapon.id) << 3) : 0));
     u8(s.self.weapon?.charges ?? 0);
     u8(Math.round(s.self.speed * 100));
-    u8(Math.round(b.dashCd * 100));
+    // In whole ticks, or the page would now and then wait one tick longer than the server before it dashes again.
+    u8(Math.round(b.dashCd / DT));
     u8(Math.ceil(s.self.hunted * 10));
-    u8(s.self.way ? WAYS.indexOf(s.self.way.to) + 1 : 0);
+    u8((b.jumpHeld ? 1 : 0) | (b.ground ? 2 : 0) | (b.glide ? 4 : 0));
     u8(Math.min(255, Math.ceil(s.self.traitIn * 10)));
     u8(Math.round(clamp(s.self.progress, 0, 1) * 255));
-    near(s.self.way ?? eye);
   }
   for (const f of s.fighters) {
     u8(f.id);
@@ -433,22 +424,21 @@ export function decodeSnapshot(buf: ArrayBuffer): Snapshot {
   if (hasSelf) {
     const ack = v.getUint32(o);
     o += 4;
-    const [x, y, z, vx, vy, vz, kx, ky, kz, push, crossT, tx, ty, tz, dashT, dashX, dashY, dashZ] = Array.from({ length: 18 }, f32);
+    const [x, y, z, vx, vy, vz, kx, ky, kz, crossT, tx, ty, tz, dashT, dashX, dashY, dashZ] = Array.from({ length: 17 }, f32);
     const where = i16();
     const to = i16();
     const bits = u8();
     const charges = u8();
     const speed = u8() / 100;
-    const dashCd = u8() / 100;
+    const dashCd = u8() * DT;
     const hunted = u8() / 10;
-    const goes = u8();
+    const feet = u8();
     const traitIn = u8() / 10;
     const progress = u8() / 255;
-    const way = near();
     self = {
-      ack, speed, hunted, traitIn, progress, way: goes ? { ...way, to: WAYS[goes - 1] } : null, rooted: (bits & 2) !== 0,
+      ack, speed, hunted, traitIn, progress, rooted: (bits & 2) !== 0,
       weapon: bits & 4 ? { id: WEAPON_IDS[(bits >> 3) & 7], charges } : null,
-      body: { x, y, z, vx, vy, vz, kx, ky, kz, push, crossT, tx, ty, tz, dashT, dashX, dashY, dashZ, dashCd, where, to, dashHeld: (bits & 1) !== 0 },
+      body: { x, y, z, vx, vy, vz, kx, ky, kz, crossT, tx, ty, tz, dashT, dashX, dashY, dashZ, dashCd, where, to, dashHeld: (bits & 1) !== 0, jumpHeld: (feet & 1) !== 0, ground: (feet & 2) !== 0, glide: (feet & 4) !== 0 },
     };
   }
   const fighters: FighterSnap[] = [];

@@ -21,7 +21,7 @@ export function angleDelta(a: number, b: number): number {
   return d;
 }
 
-/** The direction a swimmer looks. Yaw 0, pitch 0 is -z, like a three.js camera. Positive pitch is up. */
+/** The direction a germ looks. Yaw 0, pitch 0 is -z, like a three.js camera. Positive pitch is up. */
 export function lookDir(yaw: number, pitch: number): V3 {
   const c = Math.cos(pitch);
   return { x: -Math.sin(yaw) * c, y: Math.sin(pitch), z: -Math.cos(yaw) * c };

@@ -1,6 +1,7 @@
 """Makes every sound in the game from noise, sines and filters. Output: public/audio/*.mp3 and loops.json.
 
 Everything happens under water, inside a living body: muffled, wet, close, with the patient's heart always somewhere.
+The land of a match is wide and open, so its sounds have room around them, and whoever runs over it hears their own small wet feet.
 Phone speakers have nothing below 200 Hz, so every cue that matters also has a body between 400 Hz and 4 kHz.
 
 The mix is baked into the files: each sound has a target loudness, so the client plays everything at gain 1.
@@ -28,6 +29,7 @@ CLIENT = os.path.join(HERE, "..", "..", "client", "audio.ts")
 CUE_SHEET = os.path.join(HERE, "..", "..", "client", "intro", "cues.ts")
 MAX_BYTES = 2_500_000
 CEILING = 0.84  # -1.5 dBFS, so the encoder's overshoot still fits under full scale.
+SHORTEST = 0.12  # Seconds, for a one-shot.
 
 rng = np.random.default_rng(0)
 
@@ -358,6 +360,68 @@ def dash():
     return mix((whoosh(d, 450, 2100, 500, 1.6, 0.25), 0, 1), (bubbles(d, 26, 700, 2600, env(d, 0.02, 0.1)), 0, 0.45), (thump(0.1, 160, 70), 0, 0.3))
 
 
+def patter(lo, hi, f):
+    """Soft ground: a small wet foot pats down and peels off."""
+    return lp(mix((squelch(0.085, lo, hi, 4.5, 0), 0, 1), (thump(0.05, 190, 90), 0, 0.35), (bubble(f, 0.12, 0.7), 0.028, 0.18)), 1500)
+
+
+def tap(f):
+    """Bone and cartilage: the same foot on something hard. A small hollow tick."""
+    click = bp(noise(0.012), 1400, 3800) * env(0.012, 0.0005, 0.004)
+    return mix((knock(f, 0.05, (1, 2.3, 3.7), 0.009), 0, 1), (click, 0, 0.5), (squelch(0.05, 500, 1400, 4, 0), 0.006, 0.3))
+
+
+def slosh(lo, hi):
+    """Wading: the foot goes in and takes a little with it."""
+    push = unit(bp(noise(0.14), lo, hi * 1.3)) * env(0.14, 0.014, 0.04)
+    drops = unit(bubbles(0.18, 7, lo, hi, env(0.18, 0.01, 0.05), 0.2))
+    return mix((push, 0, 0.55), (drops, 0.012, 0.7), (squelch(0.1, lo * 0.6, hi * 0.5, 4, 0), 0, 0.5))
+
+
+# Steps come several times a second, so each ground has a few of them and all are very quiet.
+for _i, _a in enumerate([(320, 760, 460), (290, 690, 540), (360, 850, 420), (310, 730, 600)]):
+    SOUNDS[f"step_soft{_i}"] = (lambda a=_a: patter(*a), -36)
+for _i, _f in enumerate([620, 740, 540]):
+    SOUNDS[f"step_bone{_i}"] = (lambda f=_f: tap(f), -36)
+for _i, _a in enumerate([(800, 2600), (700, 2300), (920, 2900), (760, 2450)]):
+    SOUNDS[f"wade{_i}"] = (lambda a=_a: slosh(*a), -30)
+
+
+@sound(-28)
+def jump():
+    """A push off the ground and a little spring upwards."""
+    d = 0.2
+    spring = gliss(d, 240, 560, 0.7) * env(d, 0.012, 0.05)
+    return mix((squelch(0.09, 320, 900, 5, 0.3), 0, 0.8), (spring, 0.01, 0.55), (bubble(700, 0.4, 2), 0.04, 0.35))
+
+
+@sound(-25)
+def land():
+    """Down again, softly. The client plays it louder after a fall."""
+    wet = bubbles(0.2, 7, 500, 1500, env(0.2, 0.005, 0.05))
+    return lp(mix((thump(0.18, 150, 55, 0.05), 0, 0.9), (squelch(0.15, 240, 850, 5, 0.6), 0, 0.8), (knock(520, 0.07, tau=0.012), 0, 0.7), (wet, 0.02, 0.35)), 3000)
+
+
+@sound(-19)
+def bounce():
+    """Thrown up by a globe of fat: a round, rubbery boing that wobbles as it goes."""
+    d = 0.6
+    t = T(d)
+    f = seg(d, (0, 150), (0.09, 330), (d, 470)) * (1 + 0.16 * np.sin(TAU * 13 * t) * np.exp(-t / 0.16))
+    boing = (osc(f) + 0.7 * osc(2 * f) + 0.4 * osc(3 * f)) * env(d, 0.006, 0.17)
+    return verb(mix((drive(boing, 2), 0, 0.9), (bubble(330, 0.5, 5), 0, 0.7), (squelch(0.1, 300, 800, 5, 0), 0, 0.35)), 0.12, 0.18, 2500)
+
+
+@sound(-21)
+def splash():
+    """Into a river: the slap, the rush, the bubbles that come up, a few drops after."""
+    d = 0.7
+    slap = bp(noise(0.08), 600, 4000) * env(0.08, 0.002, 0.02)
+    under = unit(bubbles(d, 50, 300, 1600, env(d, 0.02, 0.18), 0.14, 1.3))
+    drops = unit(bubbles(0.45, 9, 900, 2600, seg(0.45, (0, 1), (0.45, 0.2)), 0.25, 1.6))
+    return verb(mix((thump(0.2, 140, 50), 0, 0.6), (slap, 0, 0.8), (whoosh(0.4, 2200, 1100, 500, 1.1, 0.1), 0, 0.6), (under, 0.02, 0.7), (drops, 0.25, 0.25)), 0.25, 0.18, 3000)
+
+
 # ---------- Fighting ----------
 
 for _i, (_lo, _hi, _f) in enumerate([(600, 2300, 940), (700, 2700, 1080), (540, 2000, 830)]):
@@ -670,24 +734,25 @@ def immune_die():
 # ---------- The fever and the dead ----------
 
 
-@sound(-14)
-def organ_warning():
-    """A body-wide alarm that is still a body: two long low horns and a bell through water."""
-    def call(f):
-        d = 0.75
-        shape = seg(d, (0, 0), (0.05, 1), (0.55, 0.8), (d, 0))
-        return horn(f, d, shape, 2200) + 0.8 * horn(f * 1.5, d, shape, 2200) + 0.4 * horn(f * 1.01, d, shape, 1600)
+@sound(-16)
+def circle_closes():
+    """The fever begins to close in. All hear it, five times a match, so it is round and warm: two notes upwards over a drum, and a breath of fire."""
+    def call(f, d):
+        shape = seg(d, (0, 0), (0.07, 1), (d * 0.6, 0.7), (d, 0))
+        return horn(f, d, shape, 1700) + 0.6 * horn(f * 1.5, d, shape, 1500)
 
-    x = mix((call(294), 0, 1), (call(277), 0.82, 1), (bell(587, 0.7, (1, 2.4, 3.9), 0.3), 0, 0.35), (bell(554, 0.9, (1, 2.4, 3.9), 0.35), 0.82, 0.35), (drive(thump(0.35, 120, 48), 2), 0, 0.7), (drive(thump(0.35, 120, 48), 2), 0.82, 0.7))
-    return verb(wobble(x, 0.0008, 3.5), 0.7, 0.28, 2600)
+    drum = mix((drive(thump(0.35, 120, 48), 2), 0, 1), (knock(430, 0.14, tau=0.035), 0, 0.5))
+    flare = (unit(bp(noise(1.2), 900, 3200)) * 0.5 + grains(1.2, 40, 1500, 4500, 0.008, False) * 2) * swell(1.2, 0.7, 2)
+    x = mix((call(294, 0.55), 0, 0.8), (call(392, 1.15), 0.42, 1), (bell(587, 0.8, tau=0.3), 0, 0.45), (bell(784, 1.2, tau=0.45), 0.42, 0.55), (drum, 0, 0.6), (drum, 0.42, 0.75), (flare, 0.45, 0.14))
+    return verb(x, 0.6, 0.25, 2800)
 
 
-@sound(-13)
-def organ_closed():
-    """The vessels clamp shut."""
-    slam = mix((drive(thump(0.7, 120, 30, 0.22), 3), 0, 0.75), (knock(410, 0.55, (1, 1.47, 2.09, 2.9, 3.8), 0.18), 0, 1.1), (knock(830, 0.4, (1, 1.47, 2.3), 0.11), 0.005, 0.8), (squelch(0.3, 350, 1400, 6), 0, 0.9), (bp(noise(0.08), 600, 3500) * env(0.08, 0.001, 0.022), 0, 2))
-    wring = creak(0.8, [130, 25], (390, 640, 1020), 0.35, 14) * env(0.8, 0.05, 0.3)
-    return verb(mix((slam, 0, 1), (wring, 0.18, 0.9), (horn(294, 1.1, seg(1.1, (0, 0), (0.1, 1), (1.1, 0)), 1500), 0.1, 0.3)), 0.8, 0.3, 2400)
+@sound(-17)
+def circle_closed():
+    """It has arrived: one deep soft stroke, two low glass notes going down, embers."""
+    embers = sizzle(0.8, seg(0.8, (0, 1), (0.8, 0)), 80, 1500, 4000)
+    x = mix((drive(thump(0.5, 105, 36, 0.16), 2.5), 0, 0.5), (knock(440, 0.45, (1, 1.5, 2.01, 3.0), 0.14), 0, 1.3), (bell(294, 0.9, tau=0.3, a=0.01), 0.03, 0.55), (bell(196, 1.0, tau=0.4, a=0.02), 0.24, 0.5), (embers, 0.05, 0.12))
+    return verb(x, 0.6, 0.25, 2200)
 
 
 @sound(-17)
@@ -846,6 +911,15 @@ def groan():
     return chest(unit(x * seg(d, (0, 0), (0.18, 1), (1.0, 0.75), (d, 0))))
 
 
+@sound(-17)
+def heart_great():
+    """The heart from beside it: every beat of the match, deep and close. The knocks and the rush are what a phone can play of it."""
+    lub = mix((drive(thump(0.34, 78, 34, 0.11), 2.8), 0, 0.6), (knock(190, 0.2, (1, 1.9, 2.8, 4.1), 0.06), 0.004, 0.8), (knock(440, 0.14, (1, 1.52, 2.21), 0.035), 0.006, 1.3), (bp(noise(0.1), 420, 1200) * env(0.1, 0.006, 0.03), 0, 2.2))
+    dub = mix((drive(thump(0.24, 96, 44, 0.07), 2.4), 0, 0.55), (knock(240, 0.14, (1, 2.1, 3.1), 0.04), 0.003, 0.7), (knock(580, 0.1, (1, 1.48, 2.3), 0.025), 0.004, 1.2), (bp(noise(0.07), 560, 1500) * env(0.07, 0.004, 0.02), 0, 1.9))
+    surge = whoosh(0.55, 160, 560, 130, 1.2, 0.25)
+    return lp(verb(mix((lub, 0, 1), (dub, 0.21, 0.65), (surge, 0.04, 0.35)), 0.35, 0.2, 1600), 2200)
+
+
 # ---------- Loops. Each is exactly periodic ----------
 
 
@@ -896,53 +970,65 @@ def pulse(d, beats, sharp=3.0):
     return (np.clip(ph / 0.14, 0, 1) * np.exp(-np.maximum(0, ph - 0.14) * sharp)) * (1 - np.clip((ph - 0.9) / 0.1, 0, 1))
 
 
-def farheart(d, beats):
-    return lay(d, [(lubdub(), i * d / beats, 1) for i in range(beats)])
+def slow(d, fastest):
+    """A wandering value that repeats with the loop, around zero and seldom beyond a half."""
+    return cnoise(d, lambda f: np.where(f < fastest, 1.0, 0.0))
 
 
-# Every bed with a heart in it beats 72 times a minute: twelve beats in ten seconds.
-@loop(10, -30)
-def amb_blood():
-    """A small vessel: fluid rushing close by, red cells brushing past."""
+@loop(10, -36)
+def amb_land():
+    """The open land inside a body: a wide soft air, and far off in it fibres that give, drops that fall, blood going by."""
     d = 10.0
-    push = pulse(d, 12, 2.6)
-    rush = cnoise(d, band(430, 1.0)) * (0.55 + 0.45 * push) + cnoise(d, band(1500, 0.7)) * (0.07 + 0.2 * push) + cnoise(d, band(120, 0.8)) * 0.3
+    t = T(d)
+    air = cnoise(d, band(250, 1.1)) * (0.8 + 0.2 * np.sin(TAU * turns(d, 0.2) * t))
+    glint = cnoise(d, band(950, 0.7)) * (0.5 + 0.5 * np.sin(TAU * turns(d, 0.3) * t + 2)) * 0.08
+    far = []
+    for s in np.arange(6) * d / 6 + rng.uniform(-0.5, 0.5, 6):
+        n, f = rng.uniform(0.5, 1.2), rng.uniform(250, 560)
+        fibre = creak(n, [rng.uniform(25, 60), rng.uniform(40, 110), rng.uniform(18, 50)], (f, f * 1.6), 0.35, 22) * swell(n, 0.5, 1.5)
+        far.append((fibre, s, rng.uniform(0.3, 0.7)))
+    far += [(bubble(f, 0.25, 3), s, g) for f, s, g in zip(rng.uniform(500, 1300, 14), rng.uniform(0, d, 14), rng.uniform(0.1, 0.4, 14))]
+    far += [(whoosh(n, 240, 720, 200, 2), s, 0.35) for n, s in zip(rng.uniform(1.4, 2.4, 3), (0.8, 4.3, 7.6))]
+    return air * 0.7 + glint + cverb(lay(d, far), 2.2, 1.1, 2000) * 1.3
+
+
+@loop(7.5, -30)
+def river():
+    """A river of blood close by: it rushes, surges a little with each beat, gurgles, and carries red cells past."""
+    d = 7.5
+    push = pulse(d, 9, 2.4)
+    rush = cnoise(d, band(430, 1.0)) * (0.65 + 0.35 * push) + cnoise(d, band(1300, 0.6)) * (0.05 + 0.09 * push) + cnoise(d, band(140, 0.8)) * 0.25
     brush = []
-    for s in np.arange(22) * d / 22 + rng.uniform(-0.15, 0.15, 22):
-        n = rng.uniform(0.14, 0.34)
-        f = rng.uniform(450, 1700)
+    for s in np.arange(18) * d / 18 + rng.uniform(-0.15, 0.15, 18):
+        n, f = rng.uniform(0.14, 0.34), rng.uniform(450, 1700)
         brush.append((whoosh(n, f * 0.6, f * 1.5, f * 0.5, 3.5), s, rng.uniform(0.35, 1)))
-        if rng.random() < 0.3:
-            brush.append((creak(n * 0.6, [rng.uniform(120, 240), rng.uniform(60, 150)], (f * 1.1, f * 1.7), 0.2, 18) * swell(n * 0.6, 0.4), s + 0.03, 0.16))
-    gurgle = lay(d, [(bubble(f, 0.15, 2), s, 0.35) for f, s in zip(rng.uniform(300, 1100, 30), rng.uniform(0, d, 30))])
-    return rush * 0.75 + cverb(lay(d, brush) * 0.95 + gurgle * 0.35, 0.3, 0.3) + lp(farheart(d, 12), 800) * 0.15
+    gurgle = lay(d, [(bubble(f, 0.15, 2), s, 0.4) for f, s in zip(rng.uniform(300, 1200, 40), rng.uniform(0, d, 40))])
+    return rush * 0.75 + cverb(lay(d, brush) * 0.95 + gurgle * 0.4, 0.3, 0.3)
 
 
-@loop(10, -27)
-def amb_trunk():
-    """The great vessels: a torrent that surges with every beat."""
-    d = 10.0
-    push = pulse(d, 12, 3.6)
-    roar = cnoise(d, band(300, 1.3)) * (0.3 + 0.9 * push)
-    churn = around(cnoise(d, band(900, 1.6)), lambda x: moving(x, np.tile(400 + 1200 * np.concatenate([push[::2000], push[:1]]), 2), 1.3))
-    deep = cnoise(d, band(75, 0.7)) * (0.4 + 0.9 * push)
-    swirl = 1 + 0.35 * cnoise(d, lambda f: np.where(f < 4, 1.0, 0.0))
-    debris = lay(d, [(whoosh(n, f * 0.6, f * 1.6, f * 0.5, 2), s, 0.3) for n, f, s in zip(rng.uniform(0.1, 0.2, 40), rng.uniform(500, 1800, 40), rng.uniform(0, d, 40))])
-    return (roar * 0.8 + unit(churn) * (0.12 + 0.4 * push) + deep * 0.6) * swirl + debris * 0.3 + farheart(d, 12) * 0.55
+@loop(4, -25, "64k")
+def glide():
+    """On the way down from the needle: the wind, and one's own soft wall fluttering in it."""
+    d = 4.0
+    t = T(d)
+    gust = 0.8 + 0.2 * np.sin(TAU * turns(d, 0.5) * t) + 0.12 * np.sin(TAU * turns(d, 1.25) * t + 1)
+    centres = 620 + 300 * np.sin(TAU * np.arange(64) / 32)
+    wind = unit(around(cnoise(d, band(700, 1.6)), lambda x: moving(x, np.tile(centres, 2), 1.0)))
+    flap = (0.5 + 0.5 * np.sin(TAU * turns(d, 13) * t + 1.5 * np.sin(TAU * turns(d, 0.75) * t))) ** 3
+    skin = cnoise(d, band(480, 0.6)) * flap
+    return (wind * 0.7 + cnoise(d, band(220, 0.9)) * 0.5 + cnoise(d, band(3200, 0.6)) * 0.07) * gust + skin * 1.2
 
 
-@loop(10, -35)
-def amb_tissue():
-    """Between the cells: still water, fibres creaking, the heart a long way off."""
-    d = 10.0
-    still = cnoise(d, band(260, 1.2)) * 0.22 + cnoise(d, band(1100, 1.0)) * 0.03
-    creaks = []
-    for s in np.arange(9) * d / 9 + rng.uniform(-0.4, 0.4, 9):
-        n = rng.uniform(0.3, 0.9)
-        f = rng.uniform(380, 900)
-        creaks.append((creak(n, [rng.uniform(25, 70), rng.uniform(50, 140), rng.uniform(20, 60)], (f, f * 1.63, f * 2.4), 0.35, 20) * swell(n, 0.5, 1.5), s, rng.uniform(0.55, 1)))
-    drips = [(bubble(f, 0.2, 2.5), s, rng.uniform(0.12, 0.3)) for f, s in zip(rng.uniform(450, 1500, 16), rng.uniform(0, d, 16))]
-    return still * 0.8 + cverb(lay(d, creaks + drips), 0.8, 0.6, 2600) * 1.1 + lp(farheart(d, 12), 650) * 0.2
+@loop(6, -24, "64k")
+def fire():
+    """The wall of flames from outside it: a roar that billows, flames that flap, and single loud cracks."""
+    d = 6.0
+    roar = cnoise(d, band(150, 0.9)) * np.clip(1 + 1.6 * slow(d, 7), 0.2, None)
+    flames = cnoise(d, band(520, 0.8)) * np.clip(1 + 2.2 * slow(d, 11), 0, None) ** 2
+    cracks = [(bp(noise(0.03), f * 0.7, f * 1.5) * env(0.03, 0.0005, 0.006), s, rng.uniform(0.2, 1) ** 2) for f, s in zip(rng.uniform(900, 4000, 80), rng.uniform(0, d, 80))]
+    wood = [(knock(f, 0.04, (1, 1.7, 2.9), 0.006), s, rng.uniform(0.2, 1)) for f, s in zip(rng.uniform(500, 1100, 16), rng.uniform(0, d, 16))]
+    gusts = [(whoosh(0.9, 200, 950, 160, 1.4), s, 1) for s in (0.4, 2.3, 4.1)]
+    return roar * 0.65 + flames * 0.4 + unit(lay(d, cracks)) * 1.3 + lay(d, wood) * 0.3 + lay(d, gusts) * 0.35
 
 
 @loop(10, -31)
@@ -1004,6 +1090,36 @@ def amb_spleen():
         voices.append((unit(v), s, rng.uniform(0.15, 0.7)))
     wet = lay(d, [(bubble(f, 0.2, 2), s, 0.25) for f, s in zip(rng.uniform(250, 900, 40), rng.uniform(0, d, 40))])
     return cverb(around(lay(d, voices), lambda x: lp(x, 1900)) + wet, 0.6, 0.5, 1800) * 0.6 + cnoise(d, band(340, 1.0)) * 0.12
+
+
+@loop(8, -33)
+def amb_gut():
+    """The gut at work: gas and pulp squeezed along, in long gurgling runs."""
+    d = 8.0
+    runs = []
+    for s in np.arange(6) * d / 6 + rng.uniform(-0.4, 0.4, 6):
+        n = rng.uniform(0.4, 1.1)
+        f = rng.uniform(170, 320)
+        stutter = (0.5 + 0.5 * np.sin(TAU * rng.uniform(9, 17) * T(n))) ** 2
+        squeeze = moving(noise(n), [f, f * rng.uniform(1.6, 3), f * rng.uniform(0.7, 1.4)], 9) * stutter * swell(n, 0.5, 1.2)
+        runs.append((unit(squeeze), s, rng.uniform(0.45, 0.9)))
+        at = s + n * 0.3
+        for _ in range(int(rng.integers(5, 13))):
+            runs.append((bubble(rng.uniform(200, 650), 0.3, 3), at, rng.uniform(0.2, 0.6)))
+            at += rng.uniform(0.035, 0.11)
+    return cverb(lay(d, runs), 0.5, 0.4, 1600) * 0.8 + cnoise(d, band(130, 0.8)) * 0.1
+
+
+@loop(8, -34)
+def amb_stomach():
+    """The lake of acid: it seethes all the time, and now and then a big slow bubble breaks."""
+    d = 8.0
+    fizz = [(bp(noise(0.012), f * 0.7, f * 1.4) * env(0.012, 0.0005, 0.003), s, rng.uniform(0.2, 1) ** 2) for f, s in zip(rng.uniform(1600, 5000, 500), rng.uniform(0, d, 500))]
+    simmer = [(bubble(f, 0.2, 1.6), s, rng.uniform(0.15, 0.5)) for f, s in zip(rng.uniform(300, 1300, 110), rng.uniform(0, d, 110))]
+    big = [(mix((bubble(f, 0.4, 5), 0, 1), (bp(noise(0.04), 900, 3500) * env(0.04, 0.001, 0.01), 0.09, 0.5)), s, 0.45) for f, s in zip(rng.uniform(140, 320, 7), np.arange(7) * d / 7 + rng.uniform(-0.3, 0.3, 7))]
+    churn = cnoise(d, band(220, 0.8)) * (1 + 1.2 * slow(d, 1.5))
+    seethe = lay(d, fizz)
+    return seethe / np.std(seethe) * 0.07 + cverb(lay(d, simmer + big), 0.35, 0.3, 2400) * 0.55 + churn * 0.05
 
 
 @loop(4, -24, "64k")
@@ -1131,7 +1247,7 @@ def music_match():
 
 @loop(32 * BEAT, -23, "64k")
 def music_last():
-    """The last organ: the same pulse doubled and doubled again, low drums, a rising line."""
+    """The last circle: the same pulse doubled and doubled again, low drums, a rising line."""
     d = 32 * BEAT
     parts = []
     for i, c in enumerate([(-12, -5, 0, 3), (-11, -4, 1, 4), (-9, -2, 3, 6), (-11, -4, 1, 7)]):
@@ -1202,6 +1318,8 @@ def finish_one(x, level):
     n, m = int(0.0015 * SR), min(int(0.02 * SR), len(x) // 4)
     x[:n] *= np.linspace(0, 1, n)
     x[-m:] *= np.linspace(1, 0, m) ** 2
+    # An mp3 of only a few frames is not always recognised as one by a decoder, so none is shorter than this.
+    x = np.pad(x, (0, max(0, int(SHORTEST * SR) - len(x))))
     return level_to(x, level, True)
 
 

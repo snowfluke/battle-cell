@@ -1,10 +1,10 @@
 import { canSee, cellMark, lensOf, offAxis, pickTarget, type Target } from "../shared/aim.ts";
 import { DASH_SECONDS } from "../shared/body.ts";
 import { WEAPONS } from "../shared/items.ts";
+import { OPEN } from "../shared/land.ts";
 import { gap, len3, lerp, lookDir, type V3 } from "../shared/math.ts";
 import { ASSIST, DT, type AttackDef } from "../shared/rules.ts";
 import type { Fighter } from "./fighter.ts";
-import { TUBE } from "../shared/world.ts";
 import type { Match } from "./match.ts";
 import type { Prey } from "./shots.ts";
 
@@ -15,8 +15,8 @@ export function preyOf(match: Match, f: Fighter, reach: number): Aimed[] {
   const out: Aimed[] = [];
   for (const o of match.fighters) {
     if (o.team === f.team || !match.canBeHit(o) || o.where !== f.where) continue;
-    // In a stream the client already draws others where the blood has carried them by now.
-    const p = f.mind || o.where === TUBE ? o.body : o.at(f.seenTick, match.tickNo);
+    // In a river the page already draws others where the blood has carried them by now.
+    const p = f.mind || match.space.drifts(o.body) ? o.body : o.at(f.seenTick, match.tickNo);
     if (gap(p, f.body) < reach + 4) out.push({ x: p.x, y: p.y, z: p.z, where: o.where, r: 1, faint: o.cloaked, prey: o });
   }
   for (const c of match.immune.cells) {
@@ -29,7 +29,7 @@ export function preyOf(match: Match, f: Fighter, reach: number): Aimed[] {
 }
 const cone = (f: Fighter): number => (f.touch || f.mind ? ASSIST.touch : ASSIST.mouse);
 /** What this fighter looks at things from: a person sees them over the shoulder of their germ. */
-const eyeOf = (f: Fighter): V3 => (f.mind ? f.body : lensOf(f.body, f.yaw, f.pitch));
+const eyeOf = (match: Match, f: Fighter): V3 => (f.mind ? f.body : lensOf(f.body, f.yaw, f.pitch, match.space));
 /** Units beyond its range at which a marked target still counts: on the player's screen it was a little nearer. */
 const SLACK = 1.5;
 /** What is marked on the player's screen, if it can be hit from here. */
@@ -40,7 +40,7 @@ function own(match: Match, f: Fighter, range: number, prey: readonly Aimed[]): A
 /** What an attack goes for: what is marked on the player's screen, as long as it can be hit, or else whatever is nearest their crosshair. */
 export function mark(match: Match, f: Fighter, range: number, wide = cone(f)): Aimed | null {
   const prey = preyOf(match, f, range);
-  return own(match, f, range, prey) ?? pickTarget(f.body, eyeOf(f), f.yaw, f.pitch, range, wide, prey, match.space);
+  return own(match, f, range, prey) ?? pickTarget(f.body, eyeOf(match, f), f.yaw, f.pitch, range, wide, prey, match.space);
 }
 /** What a shot steers after. It cannot smell a germ in its coat. */
 const scent = (t: Aimed | null): Prey | null => (t && !t.faint ? t.prey : null);
@@ -121,24 +121,29 @@ function ownAttack(match: Match, f: Fighter, a: AttackDef): void {
       return;
     }
     case "lunge":
-      startLunge(match, f, target?.prey ?? null, a.seconds, dmg, "attack", false);
-      used(f, a.every);
+      if (startLunge(match, f, target?.prey ?? null, a.seconds, dmg, "attack", false)) used(f, a.every);
       return;
     case "beam":
       return;
   }
 }
 
-/** Throws a germ at its target. It is carried by the same dash the swimming code knows, so the player's own screen follows. */
-export function startLunge(match: Match, f: Fighter, target: Prey | null, seconds: number, dmg: number, cause: "attack" | "trait", drinks: boolean): void {
+/**
+ * Throws a germ at its target. It is carried by the same dash the running code knows, so the player's own screen follows. False in a cell with nobody to
+ * go for: it would only throw the germ out of its hiding place.
+ */
+export function startLunge(match: Match, f: Fighter, target: Prey | null, seconds: number, dmg: number, cause: "attack" | "trait", drinks: boolean): boolean {
+  if (!target && f.where !== OPEN) return false;
   const b = f.body;
-  const dir = target ? toward(b, match.spotOf(target)) : lookDir(f.yaw, f.pitch);
+  // Without a target it goes over the ground, wherever the player looks.
+  const dir = target ? toward(b, match.spotOf(target)) : lookDir(f.yaw, 0);
   b.dashX = dir.x;
   b.dashY = dir.y;
   b.dashZ = dir.z;
   b.dashT = Math.max(seconds, DASH_SECONDS);
   f.lungeT = b.dashT + 0.05;
   f.lunge = { target: target instanceof Object && "germ" in target ? (target as Fighter) : null, dmg, cause, drinks };
+  return true;
 }
 function lunging(match: Match, f: Fighter): void {
   const l = f.lunge;
@@ -165,7 +170,7 @@ function ray(match: Match, f: Fighter, a: Extract<AttackDef, { kind: "beam" }>):
   const on = f.rayOn;
   const seen = on && match.canBeHit(on) && on.where === f.where && gap(on.body, f.body) < a.range + 3 && canSee(f.body, { ...at(on), where: on.where, r: 1 }, match.space);
   // It holds on a little longer than it takes to catch, but not to something the player has turned away from, or cannot see.
-  const eye = eyeOf(f);
+  const eye = eyeOf(match, f);
   const still = seen && (f.marked === on.id || !own(match, f, a.range, preyOf(match, f, a.range))) && (f.marked === on.id || offAxis(eye, f.yaw, f.pitch, on.body) < (on.cloaked ? Math.atan2(1.6, gap(on.body, eye)) : cone(f) + 0.35));
   if (!still) {
     f.rayT = 0;

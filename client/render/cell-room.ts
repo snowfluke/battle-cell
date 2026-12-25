@@ -1,8 +1,7 @@
 import * as THREE from "three";
-import { packNorm, type CellData } from "../../shared/world.ts";
+import { packNorm, type CellData } from "../../shared/land.ts";
 import { ball } from "./ball.ts";
 import type { CellLook } from "./cells-view.ts";
-import type { OrganLook } from "./looks/look.ts";
 import { CELL_FRAG, CELL_VERT, INNER_FRAG, INNER_VERT, RAIL_VERT, env, lin, shader } from "./shaders.ts";
 
 // A real cell is packed. This is as much as one can look past.
@@ -32,7 +31,7 @@ class Blobs {
     this.material = shader(CELL_VERT, CELL_FRAG, {
       uCyto: { value: new THREE.Color() }, uDeep: { value: new THREE.Color() }, uNuc: { value: new THREE.Color() }, uOrg: { value: new THREE.Color() },
       uLobes: { value: 1 }, uRim: { value: 0.5 }, uGrain: { value: 0.62 }, uGloss: { value: 1 }, uFibre: { value: 0 }, uSpots: { value: 1 }, uGlowColor: { value: lin("#000") },
-    });
+    }, { transparent: true });
     this.mesh = new THREE.InstancedMesh(g, this.material, max);
     this.mesh.frustumCulled = false;
     this.mesh.count = 0;
@@ -59,6 +58,13 @@ class Blobs {
   }
 }
 
+/** Inside, all cells look alike: cool sea green, with a violet nucleus. Nobody takes that for a place out on the land. */
+const INSIDE = {
+  wall: ["#0f3a4c", "#5fb0b4"], a: "#2f6f80", b: "#0b1c30",
+  nucleus: { cyto: "#a37ae0", deep: "#4a2a96", nuc: "#2c1470", org: "#d8c0ff", rim: 0.6, wobble: 0.14 } as CellLook,
+  mito: { cyto: "#cf8a5c", deep: "#87452c", nuc: "#5e2614", org: "#e3c39c", rim: 0.5, wobble: 0.22, grain: 0.5 } as CellLook,
+};
+
 /**
  * The inside of the one cell the player is in. It is built once and furnished anew for each cell: building it at every entry made phones
  * stop for a moment, just when something happens.
@@ -78,6 +84,9 @@ export class CellRoom {
     const walls = () => ({ uWallA: { value: new THREE.Color() }, uWallB: { value: new THREE.Color() }, uBox: { value: 0 }, uGlowColor: { value: lin(glowColor) } });
     this.membrane = new THREE.Mesh(new THREE.SphereGeometry(1, 64, 40), shader(INNER_VERT, INNER_FRAG, { ...walls(), uGlow: this.glow }, { side: THREE.BackSide }));
     this.membrane.frustumCulled = false;
+    // The nucleus is drawn after the small things and leaves no depth, so the clear shell of a germ behind it is still drawn.
+    (this.nucleus.mesh.material as THREE.ShaderMaterial).depthWrite = false;
+    this.nucleus.mesh.renderOrder = 1;
 
     // Microtubules: the rails between nucleus and membrane. One straight tube, bent by the graphics card.
     const g = new THREE.InstancedBufferGeometry();
@@ -104,7 +113,7 @@ export class CellRoom {
   }
 
   /** Furnishes the room as this cell. The same cell always looks the same. */
-  enter(id: number, data: CellData, look: OrganLook): void {
+  enter(id: number, data: CellData): void {
     if (id === this.id) return;
     this.id = id;
     let s = (id * 7919 + 13) & 0x7fffffff;
@@ -117,13 +126,13 @@ export class CellRoom {
     this.group.updateMatrixWorld(true);
     env.uRoom.value.copy(this.membrane.matrixWorld).invert();
     const wall = this.membrane.material.uniforms;
-    wall.uWallA.value = lin(look.cell.wall[0]);
-    wall.uWallB.value = lin(look.cell.wall[1]);
+    wall.uWallA.value = lin(INSIDE.wall[0]);
+    wall.uWallB.value = lin(INSIDE.wall[1]);
     wall.uBox.value = data.box ? 1 : 0;
 
     const [nx, ny, nz, nr] = data.n;
     const still = new THREE.Quaternion();
-    this.nucleus.set(nr > 0 ? [{ p: [nx * rx, ny * ry, nz * rz], r: [rx * nr, ry * nr, rz * nr], q: still }] : [], look.cell.nucleus, [0, 0, 0, 0.34], rnd);
+    this.nucleus.set(nr > 0 ? [{ p: [nx * rx, ny * ry, nz * rz], r: [rx * nr, ry * nr, rz * nr], q: still }] : [], INSIDE.nucleus, [0, 0, 0, 0.34], rnd);
 
     const place = (margin: number): Triple => {
       for (let i = 0; ; i++) {
@@ -136,14 +145,14 @@ export class CellRoom {
     // Mitochondria are 2 micrometres long, as big as the player.
     this.mito.set(Array.from({ length: Math.min(MITO, Math.round((rx * ry * rz) / 90)) }, () => ({
       p: place(0.1), r: [0.42, 0.42, 0.95 + rnd() * 0.75], q: new THREE.Quaternion().setFromEuler(new THREE.Euler(rnd() * 6, rnd() * 6, 0)),
-    })), look.cell.mito, [0, 0, 0, 0], rnd);
+    })), INSIDE.mito, [0, 0, 0, 0], rnd);
     this.vesicles.set(Array.from({ length: VESICLES }, () => {
       const r = 0.12 + rnd() * 0.26;
       return { p: place(0.04), r: [r, r, r], q: still };
-    }), { cyto: look.cell.wall[1], deep: look.cell.a, nuc: look.cell.b, org: "#eafffa", rim: 0.8, wobble: 0.08 }, [0, 0, 0, 0], rnd);
+    }), { cyto: INSIDE.wall[1], deep: INSIDE.a, nuc: INSIDE.b, org: "#eafffa", rim: 0.8, wobble: 0.08 }, [0, 0, 0, 0], rnd);
 
     const rail = this.rails.material.uniforms;
-    rail.uWallA.value = lin(look.cell.a);
+    rail.uWallA.value = lin(INSIDE.a);
     rail.uWallB.value = lin("#7fb9b8");
     const up = new THREE.Vector3(0, 1, 0);
     const size = new THREE.Vector3(rx, ry, rz);

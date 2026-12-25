@@ -1,10 +1,10 @@
 import * as THREE from "three";
-import type { V3 } from "../../shared/math.ts";
-import { lin, shader } from "./shaders.ts";
+import { clamp, type V3 } from "../../shared/math.ts";
+import { env, lin, shader } from "./shaders.ts";
 
 /**
  * The mosquito's needle (fascicle), at true width. The film draws the same shape, so the needle that pierces the skin on
- * screen is the one the players ride.
+ * screen is the one that comes back with the airdrop.
  */
 
 /** Outside radius in game units: 28 units = 34 micrometres. */
@@ -154,7 +154,7 @@ void main() {
   if (vPart > 2.5) alpha = 0.95;
   if (!gl_FrontFacing) alpha *= 0.8;
   alpha *= 1.0 - 0.88 * vGhost;
-  frag = vec4(tone(foggy(c, vWorld)), alpha);
+  frag = vec4(tone(foggy(c, vWorld)), alpha * shown);
 }`;
 
 const SALIVA_VERT = /* glsl */ `
@@ -178,7 +178,7 @@ void main() {
   partForPlayer(vWorld, 6.0);
   float flow = texture(uNoise, vWorld * 0.045 + vec3(0.0, uTime * 0.12, 0.0)).g;
   float a = (1.0 - vAcross * vAcross) * (1.0 - vAlong) * smoothstep(0.0, 0.12, vAlong) * smoothstep(0.28, 0.66, flow) * 0.75;
-  frag = vec4(tone(foggy(uColor, vWorld)), a);
+  frag = vec4(tone(foggy(uColor, vWorld)), a * shown);
 }`;
 
 /** Thin ropes of saliva leaving the mouth. Ribbons, so nothing here looks like a thing to pick up. */
@@ -220,26 +220,64 @@ function salivaGeometry(): THREE.BufferGeometry {
   return geometry;
 }
 
-/** Seconds the empty needle stays, then the time it takes to come out. */
-const STAY = 3;
-const PULL = 2.6;
+// ---------- The ride ----------
 
+/** Half the width and half the height of the drop that carries everybody, and how far under the needle's point its middle is: round all of \`riderAt\`. */
+export const RIDE_DROP = { r: 11, high: 9, down: 6 } as const;
+/** Seconds the empty drop takes to burst. */
+const BURSTS = 0.7;
+
+// One clear drop of spit, wobbling as it sails: nearly nothing in the middle, so that the land is seen through it, and a bright rim, so that it is one thing.
+const DROP_VERT = /* glsl */ `
+uniform float uTime; uniform float uStill;
+out vec3 vWorld; out vec3 vN; flat out vec3 vMiddle;
+void main() {
+  vec3 p = position;
+  float t = uTime * (1.0 - uStill);
+  p *= 1.0 + (1.0 - uStill) * (0.035 * sin(p.x * 2.6 + t * 2.3) * sin(p.y * 2.2 - t * 1.9) + 0.022 * sin(p.z * 3.4 + p.y * 1.7 + t * 3.1));
+  vec4 w = modelMatrix * vec4(p, 1.0);
+  vWorld = w.xyz; vN = normalize(mat3(modelMatrix) * (position / dot(modelMatrix[1].xyz, modelMatrix[1].xyz))); vMiddle = modelMatrix[3].xyz;
+  gl_Position = projectionMatrix * viewMatrix * w;
+}`;
+// Warm white, never the icy white of the immune system. Colour is already multiplied by opacity, so that the glints add light.
+const DROP_FRAG = /* glsl */ `
+in vec3 vWorld; in vec3 vN; flat in vec3 vMiddle; uniform float uThere; out vec4 frag;
+void main() {
+  vec3 V = normalize(uCam - vWorld);
+  vec3 N = normalize(vN); if (!gl_FrontFacing) N = -N;
+  float edge = 1.0 - clamp(dot(N, V), 0.0, 1.0);
+  vec3 water = vec3(0.92, 0.76, 0.66);
+  float rim = smoothstep(0.58, 0.95, edge);
+  // A dim band just inside the bright edge, as light that is bent away leaves one: on pale land the drop is still seen.
+  float band = exp(-pow((edge - 0.5) / 0.14, 2.0));
+  vec3 col = mix(water * 0.55, vec3(0.05, 0.02, 0.03), band * (1.0 - rim));
+  col = mix(col, water, rim);
+  float a = 0.035 + 0.09 * edge * edge + 0.17 * band + 0.72 * rim;
+  // The glints sit where the eye expects them, whichever way one looks: a window high on the left, and low on the right the light that the drop has gathered.
+  vec3 n = normalize(mat3(viewMatrix) * N);
+  float window = smoothstep(0.955, 0.985, dot(n, normalize(vec3(-0.46, 0.56, 0.69))));
+  float spark = smoothstep(0.985, 0.998, dot(n, normalize(vec3(-0.2, 0.7, 0.69))));
+  float gathered = pow(max(dot(n, normalize(vec3(0.42, -0.62, 0.66))), 0.0), 14.0);
+  vec3 glint = vec3(1.0, 0.93, 0.86) * (window * 0.55 + spark * 0.4 + gathered * 0.24);
+  // Its far side only gives it depth.
+  if (!gl_FrontFacing) { a = 0.3 * rim + 0.04 * edge; col = water * 0.8; glint = vec3(0.0); }
+  // Whoever has let go looks back through it for a moment, and it is not to fill the picture then.
+  float there = uThere * smoothstep(${(RIDE_DROP.r * 1.1).toFixed(1)}, ${(RIDE_DROP.r * 2.4).toFixed(1)}, distance(uCam, vMiddle));
+  frag = vec4((tone(col) * a + glint) * there, a * there);
+}`;
+
+/** Seconds it takes the empty needle to be drawn out again. */
+const PULL = 3.2;
+/** Units it reaches up from its tip, out through the skin overhead. */
+const LONG = 620;
+
+/** The needle of the airdrop, and the drop that the germs ride in: the needle itself is under the skin then, and out of the picture. */
 export class NeedleView {
   readonly group = new THREE.Group();
-  private readonly from: THREE.Vector3;
-  private readonly to: THREE.Vector3;
-  /** From the vein back up to the skin, length 1. */
-  private readonly back: THREE.Vector3;
-  private arrived: number | null = null;
-
-  constructor(from: V3, to: V3) {
-    this.from = new THREE.Vector3(from.x, from.y, from.z);
-    this.to = new THREE.Vector3(to.x, to.y, to.z);
-    this.back = this.from.clone().sub(this.to).normalize();
-
-    // Long enough to leave the organ above the skin, where it is lost in the haze.
-    const length = this.from.distanceTo(this.to) + 330;
-    const geometry = makeNeedleGeometry(length / NEEDLE_RADIUS).scale(NEEDLE_RADIUS, NEEDLE_RADIUS, NEEDLE_RADIUS);
+  private readonly needle = new THREE.Group();
+  private readonly drop: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  constructor() {
+    const geometry = makeNeedleGeometry(LONG / NEEDLE_RADIUS).scale(NEEDLE_RADIUS, NEEDLE_RADIUS, NEEDLE_RADIUS);
     const uniforms = { uThin: { value: lin("#b07436") }, uThick: { value: lin("#47220e") } };
     // Far wall first, then the near wall over it.
     const far = new THREE.Mesh(geometry, shader(VERT, FRAG, uniforms, { side: THREE.BackSide, transparent: true, depthWrite: false }));
@@ -248,48 +286,38 @@ export class NeedleView {
     far.renderOrder = 6;
     near.renderOrder = 7;
     saliva.renderOrder = 8;
-    for (const m of [far, near, saliva]) m.frustumCulled = false;
-    this.group.add(far, near, saliva);
-
-    // Local +y runs back up the needle; the mouth (+x) looks as far up as the slant allows.
-    const up = new THREE.Vector3(0, 1, 0);
-    const side = up.sub(this.back.clone().multiplyScalar(this.back.y));
-    if (side.lengthSq() < 1e-6) side.set(1, 0, 0);
-    side.normalize();
-    this.group.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(side, this.back, new THREE.Vector3().crossVectors(side, this.back)));
-    this.group.position.copy(this.from);
+    this.drop = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 32), shader(DROP_VERT, DROP_FRAG, { uThere: { value: 1 } }, {
+      side: THREE.DoubleSide, transparent: true, depthWrite: false, premultipliedAlpha: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+    }));
+    this.drop.renderOrder = 8;
+    for (const m of [far, near, saliva, this.drop]) m.frustumCulled = false;
+    this.needle.add(far, near, saliva);
+    this.group.add(this.needle, this.drop);
   }
 
-  /** `depth` 0..1 is how far the point has come from the skin to the vein. `now` is in seconds, as for the other views. */
-  update(depth: number, now: number): void {
-    const d = Math.min(1, Math.max(0, depth));
-    this.group.position.lerpVectors(this.from, this.to, d);
-    if (d < 1) {
-      this.arrived = null;
-      this.group.visible = true;
-      return;
-    }
-    this.arrived ??= now;
-    const t = Math.min(1, Math.max(0, (now - this.arrived - STAY) / PULL));
-    const out = this.from.distanceTo(this.to) + 90;
-    this.group.position.addScaledVector(this.back, out * t * t * (3 - 2 * t));
+  /** The germs' ride. `tip`: the point they hang under. `empty`: seconds since the last of them has left, below zero before. */
+  ride(tip: V3, empty: number): void {
+    const gone = clamp(empty / BURSTS, 0, 1);
+    this.group.visible = gone < 1;
+    this.group.quaternion.identity();
+    this.group.position.set(tip.x, tip.y - RIDE_DROP.down, tip.z);
+    this.needle.visible = false;
+    this.drop.visible = true;
+    const swell = 1 + 0.35 * gone * (1 - env.uStill.value);
+    this.drop.scale.set(RIDE_DROP.r, RIDE_DROP.high, RIDE_DROP.r).multiplyScalar(swell);
+    this.drop.material.uniforms.uThere.value = 1 - gone * gone;
+  }
+
+  /** The airdrop's needle. `tip`: where its point is; `way`: where it is going. `empty`: seconds since it has let go of its drop, below zero before. */
+  update(tip: V3, way: { x: number; z: number }, empty: number, now: number): void {
+    this.needle.visible = true;
+    this.drop.visible = false;
+    // It trails a little behind its point, and trembles.
+    const l = Math.hypot(way.x, way.z) || 1;
+    const lean = 0.16 + Math.sin(now * 2.1) * 0.006;
+    this.group.quaternion.setFromEuler(new THREE.Euler((-way.z / l) * lean, 0, (way.x / l) * lean));
+    const t = Math.min(1, Math.max(0, empty / PULL));
+    this.group.position.set(tip.x, tip.y + 420 * t * t * (3 - 2 * t), tip.z);
     this.group.visible = t < 1;
   }
-
-  /**
-   * Where rider `i` of `count` sits: in a loose ball just beyond the point, where the needle is never in the way of
-   * seeing them. Follows the needle, so call it after `update`.
-   */
-  seat(i: number, count: number, out: V3): V3 {
-    const y = 1 - (2 * (i + 0.5)) / count;
-    const r = Math.sqrt(1 - y * y);
-    const a = i * 2.399963;
-    const ball = 3.2 + 2.6 * ((i % 3) / 2);
-    seatPoint.set(2 + Math.cos(a) * r * ball, -6 + y * ball, Math.sin(a) * r * ball).applyQuaternion(this.group.quaternion).add(this.group.position);
-    out.x = seatPoint.x;
-    out.y = seatPoint.y;
-    out.z = seatPoint.z;
-    return out;
-  }
 }
-const seatPoint = new THREE.Vector3();

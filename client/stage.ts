@@ -2,11 +2,11 @@ import * as THREE from "three";
 import { clamp, lookDir, yawOf } from "../shared/math.ts";
 import { FLAG } from "../shared/protocol.ts";
 import type { Germ } from "../shared/rules.ts";
-import { ORGANS, TUBE, type Space } from "../shared/world.ts";
-import { redCell } from "./render/blood-view.ts";
+import { OPEN, type Space } from "../shared/land.ts";
+import { redCell } from "./render/red-cell.ts";
 import type { GermsView } from "./render/germs-view.ts";
 import { RED_FRAG, env, lin, shader } from "./render/shaders.ts";
-import type { WorldView } from "./render/world-view.ts";
+import type { LandView } from "./render/land-view.ts";
 import type { GermState, Side } from "./state.ts";
 
 /** A germ on the stage. Where it stands is a place in the page, so the style sheet alone decides what goes where, and nothing ever covers anything else. */
@@ -41,33 +41,26 @@ interface Pose {
 const BODY: Record<Germ, { z: number; r: number }> = {
   virus: { z: 0, r: 1.6 }, bacterium: { z: 0.35, r: 1.75 }, fungus: { z: 0.5, r: 1.8 }, amoeba: { z: 0, r: 1.8 }, parasite: { z: 0.1, r: 2 }, prion: { z: 0, r: 1.65 },
 };
-/** Units between the lens and the germs. The first one is in the middle of the stream, which parts round it. The others are close to the lens, where no blood gets between. */
+/** Units between the lens and the germs. The first one stands a little further off than the others. */
 const DEPTH = { first: 10, others: 4.4 };
 const CELL_VERT = /* glsl */ `out vec3 vWorld; out vec3 vN; out float vR; out float vShade;
 void main() { vR = length(position.xz); vShade = 1.0; vec4 w = modelMatrix * vec4(position, 1.0); vWorld = w.xyz; vN = normalize(mat3(modelMatrix) * normal); gl_Position = projectionMatrix * viewMatrix * w; }`;
 
-/** The place behind the start screen, the lobby and the results: a real vein of the map, with the blood going by. */
+/** The place behind the start screen, the lobby and the results: the shore below the heart, with the lungs and the ribs behind it. A spot of the real land. */
+const VIEW = { x: -34, z: -196, yaw: 0.16, pitch: -0.02, high: 6.2 };
+
 export class MenuScene {
   /** Goes into the same scene as the world. */
   readonly group = new THREE.Group();
   private readonly at = new THREE.Vector3();
-  private readonly dir = new THREE.Vector3(0, 0, -1);
-  private readonly right = new THREE.Vector3();
-  private readonly up = new THREE.Vector3(0, 1, 0);
-  private readonly camera = new THREE.PerspectiveCamera(42, 1, 0.25, 900);
+  private readonly foot = new THREE.Vector3();
+  private readonly camera = new THREE.PerspectiveCamera(42, 1, 0.25, 2600);
   private readonly poses = new Map<number, Pose>();
   private readonly stands: THREE.Mesh[] = [];
   private frame = 0;
 
-  constructor(space: Space, private readonly world: WorldView, private readonly germs: GermsView) {
-    // The widest straight stretch of vein in the skin.
-    const skin = ORGANS.indexOf("skin");
-    const veins = space.world.data.tubes.filter((t) => t.organ === skin && t.kind === "vein" && t.speed < 60);
-    const t = veins.sort((a, b) => b.pts[3] * Math.min(60, b.pts.length) - a.pts[3] * Math.min(60, a.pts.length))[0];
-    const i = Math.floor(t.pts.length / 8) * 4;
-    this.at.set(t.pts[i], t.pts[i + 1], t.pts[i + 2]);
-    this.dir.set(t.pts[i + 4] - t.pts[i], t.pts[i + 5] - t.pts[i + 1], t.pts[i + 6] - t.pts[i + 2]).normalize();
-    this.right.crossVectors(this.dir, this.up).normalize();
+  constructor(space: Space, private readonly world: LandView, private readonly germs: GermsView) {
+    this.foot.set(VIEW.x, space.land.floor(VIEW.x, VIEW.z) + VIEW.high, VIEW.z);
     const cell = redCell(40, 12);
     const material = shader(CELL_VERT, RED_FRAG, { uVeil: { value: lin("#000") }, uVeiled: { value: 0 } }, { side: THREE.DoubleSide, defines: { STAND: 1 } });
     for (let k = 0; k < 3; k++) this.stands.push(new THREE.Mesh(cell, material));
@@ -89,8 +82,9 @@ export class MenuScene {
     const cam = this.camera;
     cam.aspect = w / h;
     // The picture hardly moves. What moves in it is the blood, and the germs.
-    const a = 0.42 + Math.sin(now * 0.11) * 0.05;
-    cam.position.copy(this.at).addScaledVector(this.dir, Math.cos(a) * DEPTH.first).addScaledVector(this.right, Math.sin(a) * DEPTH.first).addScaledVector(this.up, 1.2);
+    const f = lookDir(VIEW.yaw + Math.sin(now * 0.11) * 0.03, VIEW.pitch);
+    cam.position.copy(this.foot);
+    this.at.set(this.foot.x + f.x * DEPTH.first, this.foot.y + f.y * DEPTH.first, this.foot.z + f.z * DEPTH.first);
     cam.lookAt(this.at);
     cam.updateProjectionMatrix();
     cam.updateMatrixWorld();
@@ -103,6 +97,9 @@ export class MenuScene {
 
     env.uTime.value = now % 3600;
     env.uStage.value = 1;
+    // What the last match left behind: the light of the place where it ended, and the cell, which would cut the ground here.
+    env.uTint.value.setRGB(1, 1, 1);
+    env.uRoomKind.value = 0;
     env.uMe.value.copy(this.at);
     let stands = 0;
     const states = cast.map((c, i): GermState => {
@@ -135,14 +132,15 @@ export class MenuScene {
       // Its attack every few seconds, and its trait now and then in between.
       const beat = c.performs ? p.age % 6.4 : 0;
       return {
-        id: c.id, germ: c.germ, tint: c.tint, name: "", side: c.side, life: "alive", where: TUBE, x: at.x + f.x * frame.z * size, y: at.y + f.y * frame.z * size, z: at.z + f.z * frame.z * size, yaw, pitch, speed: 9,
+        id: c.id, germ: c.germ, tint: c.tint, name: "", side: c.side, life: "alive", where: OPEN, x: at.x + f.x * frame.z * size, y: at.y + f.y * frame.z * size, z: at.z + f.z * frame.z * size, yaw, pitch, speed: 9,
         health: 100, maxHealth: 100, membrane: 0, level: 0, weapon: null, flags: beat > 4.2 && beat < 5.3 ? FLAG.trait : 0, attacks: c.performs ? Math.floor(p.age / 1.6) & 255 : 0, ray: null, size, rim: c.rim,
       };
     });
     for (const [id, p] of this.poses) if (p.frame !== this.frame) this.poses.delete(id);
     this.stands.forEach((m, i) => (m.visible = i < stands));
     this.group.visible = stands > 0;
-    this.world.update(cam, TUBE, 0, () => 0, dt);
+    this.world.setFever(null);
+    this.world.update(cam, OPEN, () => 0, dt);
     this.germs.update(states, clamp(dt, 0, 0.1), now);
     return cam;
   }

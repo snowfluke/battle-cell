@@ -1,11 +1,10 @@
-import type { Way } from "../shared/act.ts";
 import { NO_MARK } from "../shared/aim.ts";
 import { newBody, type Body, type Input } from "../shared/body.ts";
 import type { Carried } from "../shared/items.ts";
 import type { V3 } from "../shared/math.ts";
 import type { DeathCause, FighterInfo, Life } from "../shared/protocol.ts";
 import { GERM, LEVEL, type Germ, type GermDef } from "../shared/rules.ts";
-import type { Where } from "../shared/world.ts";
+import type { Where } from "../shared/land.ts";
 import type { BotMind } from "./bots.ts";
 
 /** Legal life changes. See docs/design.md. Anything else is a bug and throws. */
@@ -37,19 +36,14 @@ export class Fighter {
   idleTicks = 0;
   ack = 0;
   seenTick = 0;
-  /** What is marked on this player's screen, and whether they want to get there. */
+  /** What is marked on this player's screen. */
   marked = NO_MARK;
-  chasing = false;
 
   cooldown = 0;
   attacks = 0;
   firing = false;
   /** A prion's ray: who it is on, and for how long. */
   rayOn: Fighter | null = null;
-  /** People only: where to swim next to get out of a burning organ, into the last circle, or to a cell that is behind something. */
-  way: Way | null = null;
-  /** People only: the organ they picked on the body map, or -1. */
-  goal = -1;
   rayT = 0;
   /** A drill or an injection under way: seconds left and who it is for. */
   lungeT = 0;
@@ -62,18 +56,20 @@ export class Fighter {
   /** Damage soaked by an amoeba while it is wrapped up. */
   absorbed = 0;
 
-  /** Seconds for which every white cell of the organ is after this germ. */
+  /** Seconds for which every white cell near by is after this germ. */
   hunted = 0;
+  /** Until when none of them strikes yet. */
+  headStart = 0;
   /** Seconds since it was last hurt. */
   calmT = 0;
   /** What bots and white cells have just taken from this person. It runs out by itself: see MERCY. */
   pain = 0;
-  /** Until when no way is looked for to the one it is after, because there was none. */
-  blindUntil = 0;
   /** Until when white cells take no notice of it: they have just lost it. */
   lostUntil = 0;
   /** Seconds since a person last had an enemy in sight. */
   aloneT = 0;
+  /** Bots that come down beside this person. */
+  company = 0;
   rootedUntil = 0;
   slowedUntil = 0;
   safeUntil = 0;

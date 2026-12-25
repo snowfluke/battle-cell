@@ -6,22 +6,24 @@ export interface Sample {
   mx: number;
   mz: number;
   buttons: number;
+  /** Those that have just gone down. */
+  pressed: number;
 }
 const KEYS: Partial<Record<string, Action>> = {
-  Space: "up", KeyC: "down", ControlLeft: "down", ControlRight: "down", ShiftLeft: "dash", ShiftRight: "dash", KeyE: "trait",
+  Space: "jump", ShiftLeft: "dash", ShiftRight: "dash", KeyE: "trait",
 };
 /** Keys somebody presses who wants to play. Others, like the ones for switching windows, must not catch the mouse. */
-const PLAYS = /^(Key[WASDEFCZ]|Arrow\w+|Space|Shift\w+)$/;
-/** Also means "let me out" while still in the needle. Swimming does not: whoever only tries the keys should not fall out by accident. */
-const LEAVES = BTN.up;
+const PLAYS = /^(Key[WASDEFZ]|Arrow\w+|Space|Shift\w+)$/;
+/** Also means "let me out" while still in the needle. Running does not: whoever only tries the keys should not fall out by accident. */
+const LEAVES = BTN.jump;
 
 const PITCH_MAX = 1.35;
 const STICK_RADIUS = 58;
 /** Shares of the stick's radius: nothing below the first, full speed from the second on. */
 const STICK_DEAD = 0.14;
 const STICK_FULL = 0.6;
-/** A touch this short and this still is a tap. */
-const TAP_MS = 260;
+/** A touch this short and this still is a tap. Not everybody has a quick finger, and a still one means nothing else. */
+const TAP_MS = 500;
 const TAP_PX = 12;
 const MOUSE_TURN = 0.0023;
 /** Radians per pixel of a slow finger; a fast swipe turns up to `top` times as far, so turning round takes one. */
@@ -47,8 +49,8 @@ export class Controls {
   onAct: () => void = () => {};
   onMap: () => void = () => {};
   onMenu: () => void = () => {};
-  /** A tap or click on the picture, whatever is going on; the game decides what it means (skip, next to watch). */
-  onTap: () => void = () => {};
+  /** A tap or click on the picture, whatever is going on, and where. With the mouse caught that is the crosshair. The game decides what it means (skip, next to watch, land there). */
+  onTap: (x: number, y: number) => void = () => {};
   /** Set by the HUD while only watching: a click then must not catch the mouse, or "Play again" is out of reach. */
   watching = false;
   /** Set by the HUD while the body map is open and needs the mouse. */
@@ -79,7 +81,7 @@ export class Controls {
     window.addEventListener("keyup", (e) => this.key(e, false));
     window.addEventListener("blur", () => this.release());
     document.addEventListener("visibilitychange", () => this.release());
-    // Ctrl is "swim down", and Ctrl+W closes the tab: ask first while a match is being played.
+    // Ctrl+W closes the tab, and a hand slips: ask first while a match is being played.
     window.addEventListener("beforeunload", (e) => {
       if (this.enabled && !this.touch) e.preventDefault();
     });
@@ -119,7 +121,15 @@ export class Controls {
   settle(): void {
     this.swung = 0;
   }
-  /** Turns the view for the player, as with the stream. Does not count as looking. */
+  /** How far the view leans with the ground right now, in radians. It is part of `pitch`, so whatever is under the crosshair is what one aims at. */
+  leaning = 0;
+  lean(to: number, dt: number): void {
+    const before = this.pitch;
+    this.pitch = clamp(before + (to - this.leaning) * (1 - Math.exp(-dt * 3.2)), -PITCH_MAX, PITCH_MAX);
+    // Only what the view has really done: at its limit it would come back further than it went.
+    this.leaning += this.pitch - before;
+  }
+  /** Turns the view for the player. Does not count as looking. */
   nudge(dyaw: number, dpitch: number): void {
     this.yaw += dyaw;
     this.pitch = clamp(this.pitch + dpitch, -PITCH_MAX, PITCH_MAX);
@@ -174,25 +184,25 @@ export class Controls {
     this.onAct();
   }
 
+  /** To the right and ahead, as the keys or the left thumb say, at most of length 1. */
+  get steer(): { mx: number; mz: number } {
+    if (!this.enabled) return { mx: 0, mz: 0 };
+    const k = (c: string) => (this.keys.has(c) ? 1 : 0);
+    const mx = k("KeyD") + k("ArrowRight") - k("KeyA") - k("ArrowLeft") + this.stickDx;
+    const mz = k("KeyW") + k("ArrowUp") - k("KeyS") - k("ArrowDown") - this.stickDy;
+    const l = Math.max(1, Math.hypot(mx, mz));
+    return { mx: mx / l, mz: mz / l };
+  }
   /** The state for one tick. A tap shorter than a tick still counts once. */
   sample(): Sample {
-    let mx = 0;
-    let mz = 0;
     let buttons = 0;
     if (this.enabled) {
-      const k = (c: string) => (this.keys.has(c) ? 1 : 0);
-      mx = k("KeyD") + k("ArrowRight") - k("KeyA") - k("ArrowLeft") + this.stickDx;
-      mz = k("KeyW") + k("ArrowUp") - k("KeyS") - k("ArrowDown") - this.stickDy;
-      const l = Math.hypot(mx, mz);
-      if (l > 1) {
-        mx /= l;
-        mz /= l;
-      }
       buttons = this.held | this.tapped;
       if (buttons & LEAVES) buttons |= BTN.leave;
     }
+    const pressed = this.enabled ? this.tapped : 0;
     this.tapped = 0;
-    return { mx, mz, buttons };
+    return { ...this.steer, buttons, pressed };
   }
   get attacking(): boolean {
     return (this.held & BTN.attack) !== 0;
@@ -248,7 +258,7 @@ export class Controls {
       this.tapped |= BTN[action];
     } else if (e.code === "KeyF") this.act();
     else if (e.code === "KeyZ") this.onPing();
-    else if (e.code === "Escape") this.onMenu();
+    else if (e.code === "Escape") this.reading ? this.onMap() : this.onMenu();
   }
 
   private mouse(e: MouseEvent): void {
@@ -259,9 +269,10 @@ export class Controls {
       this.onMap();
       return;
     }
-    if (e.button === 0) this.onTap();
+    const caught = document.pointerLockElement === this.surface;
+    if (e.button === 0) this.onTap(caught ? innerWidth / 2 : e.clientX, caught ? innerHeight / 2 : e.clientY);
     if (!this.enabled || this.watching) return;
-    if (document.pointerLockElement !== this.surface) {
+    if (!caught) {
       this.lock();
       return;
     }
@@ -323,8 +334,7 @@ export class Controls {
     // A tap on the picture itself, not on a button; where the stick would appear counts too.
     if (!f || e.type !== "pointerup" || e.target !== this.surface) return;
     if (e.timeStamp - f.startT > TAP_MS || Math.hypot(e.clientX - f.startX, e.clientY - f.startY) > TAP_PX) return;
-    this.tapped |= BTN.leave;
-    this.onTap();
+    this.onTap(e.clientX, e.clientY);
   }
   private push(x: number, y: number): void {
     let dx = (x - this.stickX) / STICK_RADIUS;
@@ -338,7 +348,6 @@ export class Controls {
     const g = l < STICK_DEAD ? 0 : clamp((l - STICK_DEAD) / (STICK_FULL - STICK_DEAD), 0, 1) / Math.min(1, l);
     this.stickDx = dx * g;
     this.stickDy = dy * g;
-    if (g > 0.5 && this.enabled) this.tapped |= BTN.leave;
   }
   private dropStick(): void {
     this.stickId = null;

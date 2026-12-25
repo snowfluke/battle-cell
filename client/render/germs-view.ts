@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { FLAG } from "../../shared/protocol.ts";
-import { angleDelta, clamp, lookDir, smoothstep, TAU } from "../../shared/math.ts";
+import { angleDelta, clamp, lookDir, makeRng, smoothstep, TAU } from "../../shared/math.ts";
 import type { Germ } from "../../shared/rules.ts";
 import { GERMS, IMMUNE, MAX_MEMBRANE } from "../../shared/rules.ts";
 import type { GermState, ImmuneState, Side } from "../state.ts";
@@ -8,7 +8,7 @@ import { TINTS } from "../tints.ts";
 import type { Models } from "./models.ts";
 import { ball } from "./ball.ts";
 import { BODY_HEX } from "./shots-view.ts";
-import { env, lin, makeNoise, shader } from "./shaders.ts";
+import { PARTS, env, glass, lin, makeNoise, shader } from "./shaders.ts";
 
 /*
  * Every germ, twin and spore. One instanced mesh per germ and level of detail; all movement of the parts happens in
@@ -62,6 +62,11 @@ flat out vec4 vA; flat out vec4 vB; flat out vec3 vSide; flat out vec3 vBase; fl
 #define TAIL 5
 #define SATELLITE 6
 #define MEMBRANE_KIND 7
+
+#if GERM == 7
+uniform highp sampler2D uHeights; uniform vec4 uLand;
+float groundAt(vec2 xz) { return textureLod(uHeights, (xz - uLand.xy) / uLand.zw, 0.0).r; }
+#endif
 
 float hash(float n) { return fract(sin(n * 91.345) * 47453.5453); }
 vec3 hash3(float n) { return vec3(hash(n), hash(n + 19.19), hash(n + 47.77)); }
@@ -176,9 +181,15 @@ void main() {
     p += n * sin(data.y * 34.0 + uTime * 40.0 + i) * 0.014;
   }
 #elif GERM == 7
-  mat3 R = turn(normalize(vec3(0.3, 1.0, 0.2)), uTime * 0.5 + seed);
-  p = R * p * (1.0 + 0.035 * sin(uTime * 6.0 + data.y * 12.0 + data.x));
-  n = R * n;
+  // data: where the thread takes hold of the ground, and how far along it a point is. It holds where it is while the germ turns.
+  float t = data.z;
+  vec4 hold = modelMatrix * instanceMatrix * vec4(data.x, 0.0, data.y, 1.0);
+  float low = uLand.z > 0.0 ? clamp((groundAt(hold.xz) - hold.y) / length(instanceMatrix[0].xyz), -2.4, -0.6) : ROOT;
+  p.y += (low - ROOT) * (1.0 - smoothstep(0.0, 0.7, t));
+  // It grows out of the ground, then sways a little and pulls tight again and again.
+  p = mix(vec3(data.x, low, data.y), p, iB.x);
+  p.xz *= 1.0 - 0.07 * (0.5 + 0.5 * sin(uTime * 5.0 + seed)) * sin(3.14159 * t);
+  p.xz += vec2(sin(uTime * 3.1 + data.x * 2.0 + t * 4.0), cos(uTime * 2.6 + data.y * 2.0 + t * 3.0)) * 0.11 * t;
 #endif
 
   // Every vertex of a grown part has the same level, so it vanishes without a trace.
@@ -210,19 +221,19 @@ flat in vec4 vA; flat in vec4 vB; flat in vec3 vSide; flat in vec3 vBase; flat i
 out vec4 frag;
 
 void main() {
-  // With the lens squeezed against a wall a germ would fill the screen. What is that near dissolves.
+  // With the lens squeezed against a wall a germ would fill the screen. What is that near is cut away.
   float nearness = distance(uCam, vWorld);
 #ifdef OUTLINE
   // The outline is the far side of a larger shell, and would shine through the gaps.
   nearness -= 2.4;
 #endif
-  if (nearness < 4.4 && dither() >= smoothstep(1.4, 4.4, nearness)) discard;
+  cut(nearness - 2.9);
 #if !defined(GHOST) && !defined(VEIL)
   // The player's own germ, told by its weaker rim, lets the one they fight show through.
-  if (vB.w < 0.99 && dither() < uMyVeil) discard;
+  if (vB.w < 0.99) shown *= 1.0 - uMyVeil;
 #endif
 #ifdef OUTLINE
-  frag = vec4(tone(mix(vSide * 0.92, vec3(1.4), vB.y)), 1.0);
+  frag = vec4(tone(mix(vSide * 0.92, vec3(1.4), vB.y)), shown);
 #else
   int kind = int(vPaint.z + 0.5);
   vec3 toEye = uCam - vWorld;
@@ -242,12 +253,12 @@ void main() {
   // Behind something: only its shape, glowing in the colour of its side.
   float edge = smoothstep(0.1, 0.85, 1.0 - ndv);
   float a = vB.w * (0.2 + 0.62 * edge);
-  frag = vec4(tone(vSide * (0.75 + 0.6 * edge)) * a, a);
+  frag = vec4(tone(vSide * (0.75 + 0.6 * edge)) * a, a) * shown;
 #elif defined(GHOST)
   // The new coat: a shimmer for enemies, a clear ghost for its own side. Here vB.w is opacity, not rim strength.
   float edge = smoothstep(0.3, 0.85, 1.0 - ndv);
   float a = clamp(vB.w * (0.6 + 1.3 * edge), 0.0, 0.85);
-  frag = vec4(tone(mix(vBase * 0.9, vSide, edge)) * a, a);
+  frag = vec4(tone(mix(vBase * 0.9, vSide, edge)) * a, a) * shown;
 #elif defined(MEMBRANE)
   float edge = smoothstep(0.3, 0.8, 1.0 - ndv);
   float a = 0.08 + 0.9 * edge;
@@ -256,11 +267,11 @@ void main() {
   vec3 H = normalize(uKey + V);
   float s = max(dot(N, H), 0.0);
   float shine = pow(s, 90.0) * 0.85 + pow(s, 16.0) * 0.09 + pow(max(dot(N, normalize(vec3(-0.6, -0.2, 0.5) + V)), 0.0), 40.0) * 0.2;
-  frag = vec4(tone(col) * a + vec3(shine), a);
+  frag = vec4(tone(col) * a + vec3(shine), a) * shown;
 #else
   if (kind == 1) { // an eye
     float core = smoothstep(0.55, 0.95, ndv);
-    frag = vec4(tone(mix(vSide * 1.5, vec3(1.5), core * 0.7)), 1.0);
+    frag = vec4(tone(mix(vSide * 1.5, vec3(1.5), core * 0.7)), shown);
     return;
   }
   float light = vPaint.x, accent = vPaint.y;
@@ -343,7 +354,7 @@ void main() {
 #elif GERM == 3 || GERM == 5
   if (kind == 5) strength = 0.65;
 #elif GERM == 7
-  strength = 0.5; // threads are not part of the germ: they come in the colour of whoever threw them
+  strength = 0.5; // hyphae are not part of the germ: they come in the colour of whoever threw them
 #elif GERM == 6
   // Its sharp edges glow.
   if (kind == 0) col = mix(col, vSide * 1.05, smoothstep(0.62, 0.95, accent));
@@ -351,7 +362,7 @@ void main() {
 #endif
   col = mix(col, vSide * (1.0 + 0.25 * wrap), rim * strength);
   col = mix(col, vec3(1.0) + vSide, vB.y * smoothstep(0.08, 0.55, 1.0 - ndv));
-  frag = vec4(tone(col), 1.0);
+  frag = vec4(tone(col), shown);
 #endif
 #endif
 }`;
@@ -438,6 +449,83 @@ void main() {
 const CLEAR: Partial<THREE.ShaderMaterialParameters> = {
   transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
 };
+
+// ---------- Hyphae ----------
+
+/** Height of the ground under a germ, from its middle. */
+const ROOT = -1.4;
+
+/**
+ * What holds a germ: hyphae that come out of the ground close by, thick there and thin at the tip, and wind up round it. The same for whatever
+ * holds, net or grip; the colour says whose it is.
+ */
+function hyphae(): THREE.BufferGeometry {
+  const rnd = makeRng(31);
+  const position: number[] = [];
+  const normal: number[] = [];
+  const paint: number[] = [];
+  const data: number[] = [];
+  const index: number[] = [];
+  const sides = 6;
+  const point = new THREE.Vector3();
+  const tube = (curve: THREE.Curve<THREE.Vector3>, steps: number, thick: (t: number) => number, root: THREE.Vector3, from: number, to: number) => {
+    const frames = curve.computeFrenetFrames(steps, false);
+    const base = position.length / 3;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      curve.getPointAt(t, point);
+      for (let k = 0; k < sides; k++) {
+        const a = (k / sides) * TAU;
+        const out = frames.normals[i].clone().multiplyScalar(Math.cos(a)).addScaledVector(frames.binormals[i], Math.sin(a));
+        position.push(point.x + out.x * thick(t), point.y + out.y * thick(t), point.z + out.z * thick(t));
+        normal.push(out.x, out.y, out.z);
+        // Old and dark where it holds, young and bright at the tip.
+        paint.push(0.55 + 0.65 * from + 0.65 * (to - from) * t, 0, 0);
+        data.push(root.x, root.z, from + (to - from) * t);
+      }
+    }
+    for (let i = 0; i < steps; i++) {
+      for (let k = 0; k < sides; k++) {
+        const a = base + i * sides + k;
+        const b = base + i * sides + ((k + 1) % sides);
+        index.push(a, b, a + sides, b, b + sides, a + sides);
+      }
+    }
+  };
+  const count = 6;
+  for (let i = 0; i < count; i++) {
+    const az = (i / count) * TAU + rnd() * 0.5;
+    const way = i % 2 ? 1 : -1;
+    const turn = 2.4 + rnd() * 1.6;
+    // Every third one closes over the top.
+    const top = i % 3 === 0 ? 1.6 : 0.1 + rnd();
+    const far = 2.5 + rnd() * 0.7;
+    const points = Array.from({ length: 9 }, (_, n) => {
+      const t = n / 8;
+      const a = az + way * turn * smoothstep(0.15, 1, t) + Math.sin(t * 9 + i) * 0.12;
+      const r = far + ((i % 3 === 0 ? 0.55 : 1.3) - far) * smoothstep(0, 0.6, t);
+      // It starts under the ground, so that no cut end shows.
+      return new THREE.Vector3(Math.cos(a) * r, ROOT - (n ? 0 : 0.6) + (top - ROOT) * smoothstep(0.02, 0.8, t), Math.sin(a) * r);
+    });
+    const curve = new THREE.CatmullRomCurve3(points);
+    const root = points[0];
+    // Drawn to a point at both ends.
+    tube(curve, 22, (t) => (0.03 + 0.16 * (1 - t) ** 1.8 + 0.15 * Math.exp(-t * 10)) * Math.min(1, (1 - t) * 9), root, 0, 1);
+    // A short one off its side that takes hold of the ground as well.
+    const fork = curve.getPointAt(0.22);
+    const end = new THREE.Vector3(Math.cos(az - way * 0.55) * far * 0.92, ROOT - 0.5, Math.sin(az - way * 0.55) * far * 0.92);
+    const knee = fork.clone().lerp(end, 0.5).setY(fork.y + 0.15);
+    tube(new THREE.QuadraticBezierCurve3(end, knee, fork), 8, (t) => 0.11 - 0.03 * t, end, 0, 0.22);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(position, 3));
+  g.setAttribute("normal", new THREE.Float32BufferAttribute(normal, 3));
+  g.setAttribute("paint", new THREE.Float32BufferAttribute(paint, 3));
+  g.setAttribute("data", new THREE.Float32BufferAttribute(data, 3));
+  g.setAttribute("level", new THREE.Float32BufferAttribute(new Float32Array(position.length / 3), 1));
+  g.setIndex(index);
+  return g;
+}
 
 // ---------- Instances ----------
 
@@ -535,6 +623,8 @@ interface Memo {
   yaw: number;
   roll: number;
   frame: number;
+  /** Seconds it has been held. */
+  held: number;
 }
 
 /** 1 while the rim should flash. Losses add up, so health that is smoothed over several frames counts too. */
@@ -560,6 +650,8 @@ export class GermsView {
   readonly group = new THREE.Group();
   private readonly colours: Record<Germ, { base: THREE.Color; accent: THREE.Color }[]>;
   private readonly bodies = new Map<Germ, { near: Layer; far: Layer }>();
+  /** Body and outline of each kind of germ. */
+  private readonly skins = new Map<Germ, THREE.Material[]>();
   private readonly twins: { near: Layer; far: Layer };
   private readonly ghosts: Layer;
   private readonly spores: Layer;
@@ -591,8 +683,9 @@ export class GermsView {
 
     const bacteria: { near: Part[]; far: Part[] } = { near: [], far: [] };
     for (const germ of GERMS) {
-      const body = material(CODE[germ], {}, { side: germ === "prion" ? THREE.DoubleSide : THREE.FrontSide });
-      const outline = material(CODE[germ], { OUTLINE: 1 }, { side: THREE.BackSide });
+      const body = material(CODE[germ], {}, { ...PARTS, side: germ === "prion" ? THREE.DoubleSide : THREE.FrontSide });
+      const outline = material(CODE[germ], { OUTLINE: 1 }, { ...PARTS, side: THREE.BackSide });
+      this.skins.set(germ, [body, outline]);
       const membrane = germ === "virus" ? material(CODE[germ], { MEMBRANE: 1 }, CLEAR) : null;
       const parts = (suffix: string): Part[] => {
         const list: Part[] = [{ geometry: models.geometry(germ + suffix), material: body }];
@@ -611,10 +704,10 @@ export class GermsView {
     this.twins = { near: new Layer(this.group, bacteria.near), far: new Layer(this.group, bacteria.far) };
     this.ghosts = new Layer(this.group, [{ geometry: models.geometry("parasite"), material: material(CODE.parasite, { GHOST: 1 }, CLEAR), order: 4 }]);
     this.spores = new Layer(this.group, [
-      { geometry: models.geometry("spore"), material: material(0) },
-      { geometry: models.geometry("spore"), material: material(0, { OUTLINE: 1 }, { side: THREE.BackSide }) },
+      { geometry: models.geometry("spore"), material: material(0, {}, PARTS) },
+      { geometry: models.geometry("spore"), material: material(0, { OUTLINE: 1 }, { ...PARTS, side: THREE.BackSide }) },
     ]);
-    this.threads = new Layer(this.group, [{ geometry: models.geometry("threads"), material: material(7) }]);
+    this.threads = new Layer(this.group, [{ geometry: hyphae(), material: material(7, { ROOT }, PARTS) }]);
     this.halos = new Layer(this.group, [{ geometry: new THREE.PlaneGeometry(2, 2), material: shader(HALO_VERT, HALO_FRAG, {}, CLEAR), order: 3 }]);
     const through = { ...CLEAR, depthTest: false };
     this.veils = new Map(GERMS.map((g) => [g, new Layer(this.group, [{ geometry: models.geometry(g === "virus" ? "virus_skin_far" : `${g}_far`), material: material(CODE[g], { VEIL: 1 }, through), order: 6 }])]));
@@ -657,7 +750,7 @@ export class GermsView {
   private memo(map: Map<number, Memo>, id: number, yaw: number, hp: number, attacks: number): Memo {
     let m = map.get(id);
     if (!m) {
-      m = { phase: (id * 7.31) % TAU, spin: (id * 2.17) % TAU, attacks, since: 9, hp, flash: -1, trait: 0, squeeze: 0, yaw, roll: 0, frame: 0 };
+      m = { phase: (id * 7.31) % TAU, spin: (id * 2.17) % TAU, attacks, since: 9, hp, flash: -1, trait: 0, squeeze: 0, yaw, roll: 0, frame: 0, held: 0 };
       map.set(id, m);
     }
     return m;
@@ -748,10 +841,11 @@ export class GermsView {
         matrix.makeScale(wide, wide, wide).setPosition(s.x, s.y, s.z);
         this.halos.add({ ...o, opacity: (s.side === "me" ? 0.3 : 0.45) * (s.rim ?? 1) });
       }
+      m.held = s.flags & FLAG.rooted ? m.held + dt : 0;
       if (s.flags & FLAG.rooted) {
         matrix.makeScale(grown, grown, grown).setPosition(s.x, s.y, s.z);
         const by = !s.held ? IVORY : s.held === "body" ? BODY : SIDE_COLOR[s.held];
-        this.threads.add({ ...o, level: 0, flash: 0, opacity: 1, side: by, base: by, accent: by });
+        this.threads.add({ ...o, level: 0, attack: smoothstep(0, 0.22, m.held), flash: 0, opacity: 1, side: by, base: by, accent: by });
       }
       const hull = HULL[s.germ];
       const around = (kind: number, strength: number, margin: number) => {
@@ -770,6 +864,9 @@ export class GermsView {
       }
     }
     for (const layer of this.layers()) layer.end();
+    // A germ that is see-through has to be drawn after what is behind it.
+    const veiled = env.uMyVeil.value > 0.01 ? list.find((s) => s.side === "me")?.germ : undefined;
+    for (const [germ, skin] of this.skins) for (const m of skin) glass(m, germ === veiled);
     this.rays.geometry.instanceCount = rays;
     this.rays.mesh.visible = rays > 0;
     if (rays > 0) this.rays.from.needsUpdate = this.rays.to.needsUpdate = this.rays.side.needsUpdate = true;

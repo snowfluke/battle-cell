@@ -1,22 +1,20 @@
 import { beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { NO_MARK } from "../shared/aim.ts";
-import { loadBody } from "../server/body-file.ts";
+import { loadLand, type Ground } from "../server/land-file.ts";
 import { Lobby } from "../server/lobby.ts";
 import { Match } from "../server/match.ts";
-import type { Nav } from "../server/nav.ts";
 import { PlayLog } from "../server/playlog.ts";
 import type { Room, Socket } from "../server/room.ts";
 import { decodeSnapshot, type JoinMsg, type MatchMsg, type RoomMsg, type ServerMsg, type Snapshot, type Standing } from "../shared/protocol.ts";
 import { BTN } from "../shared/body.ts";
-import { SLOTS, SNAP_EVERY, TICK_HZ } from "../shared/rules.ts";
-import type { World } from "../shared/world.ts";
+import { BITE, DROP, SLOTS, SNAP_EVERY, TICK_HZ } from "../shared/rules.ts";
 
-// All files run at once, and on a busy machine even loading the body can take longer than the usual five seconds.
+// All files run at once, and on a busy machine even loading the land can take longer than the usual five seconds.
 setDefaultTimeout(40_000);
 
-let body: { world: World; nav: Nav };
+let ground: Ground;
 beforeAll(async () => {
-  body = await loadBody();
+  ground = await loadLand();
 });
 
 /** A player whose line is a function call, so a whole evening of matches fits into a second. */
@@ -60,13 +58,15 @@ function enter(lobby: Lobby, o: Partial<JoinMsg>): { guest: Guest; room: Room } 
 const seconds = (lobby: Lobby, n: number) => {
   for (let i = 0; i < n * TICK_HZ; i++) lobby.tick();
 };
+/** Seconds after a skipped opening by which the needle is empty and everybody is on the way down or on the land. */
+const EMPTY = BITE.flight + 2;
 const matchOf = (room: Room): Match => {
   if (room.phase.name !== "match") throw new Error(`No match, but ${room.phase.name}`);
   return room.phase.match;
 };
 
 test("a lone host who loses the line is still the host, and the match waits for them", () => {
-  const lobby = new Lobby(body);
+  const lobby = new Lobby(ground);
   const { guest, room } = enter(lobby, {});
   room.handle(guest.id, { t: "start" });
   seconds(lobby, 2);
@@ -88,7 +88,7 @@ test("a lone host who loses the line is still the host, and the match waits for 
 });
 
 test("a drop, a late friend and a return never put two solo players on one team or fill a room past its places", () => {
-  const lobby = new Lobby(body);
+  const lobby = new Lobby(ground);
   const first = enter(lobby, { name: "A" });
   const { room } = first;
   const b = enter(lobby, { name: "B", code: room.code }).guest;
@@ -115,7 +115,7 @@ test("a drop, a late friend and a return never put two solo players on one team 
 });
 
 test("the opening ends when the only one who still watched it leaves", () => {
-  const lobby = new Lobby(body);
+  const lobby = new Lobby(ground);
   const { guest: a, room } = enter(lobby, { name: "A" });
   const { guest: b } = enter(lobby, { name: "B", code: room.code });
   room.handle(a.id, { t: "start" });
@@ -128,7 +128,7 @@ test("the opening ends when the only one who still watched it leaves", () => {
 });
 
 test("the results end early once everybody who is there has seen enough", () => {
-  const lobby = new Lobby(body);
+  const lobby = new Lobby(ground);
   const { guest: a, room } = enter(lobby, {});
   const { guest: b } = enter(lobby, { code: room.code });
   const { guest: c } = enter(lobby, { code: room.code });
@@ -152,12 +152,12 @@ test("the results end early once everybody who is there has seen enough", () => 
 });
 
 test("the dead can step through everyone who is left, and both sides mean the same one", () => {
-  const lobby = new Lobby(body);
+  const lobby = new Lobby(ground);
   const { guest, room } = enter(lobby, {});
   room.handle(guest.id, { t: "start" });
   const match = matchOf(room);
   match.skipIntro();
-  seconds(lobby, 14);
+  seconds(lobby, EMPTY);
   const mine = match.fighters[guest.match?.you ?? -1];
   match.strike(mine, 9999, null, "fever", null, 0);
   seconds(lobby, 0.2);
@@ -177,12 +177,12 @@ test("the dead can step through everyone who is left, and both sides mean the sa
 });
 
 test("bots play the rest at once; a late friend stops that, and one who comes in after the end sees the results", () => {
-  const lobby = new Lobby(body);
+  const lobby = new Lobby(ground);
   const { guest, room } = enter(lobby, {});
   room.handle(guest.id, { t: "start" });
   const match = matchOf(room);
   match.skipIntro();
-  seconds(lobby, 14);
+  seconds(lobby, EMPTY);
   match.strike(match.fighters[guest.match?.you ?? -1], 9999, null, "fever", null, 0);
   for (let i = 0; i < 6 * TICK_HZ && !room.skipping; i++) lobby.tick();
   expect(room.skipping).toBe(true);
@@ -205,7 +205,7 @@ test("bots play the rest at once; a late friend stops that, and one who comes in
 }, 30_000);
 
 test("the flight recorder writes down what became of somebody, and no name", () => {
-  const match = new Match("solo", [{ name: "Somebody", germ: "virus", tint: 0, team: 0, touch: false }], 5, body.world, body.nav);
+  const match = new Match("solo", [{ name: "Somebody", germ: "virus", tint: 0, team: 0, touch: false }], 5, ground);
   const log = new PlayLog();
   const [me, foe] = match.fighters;
   for (let t = 0; t < 40 * TICK_HZ; t++) {
@@ -218,18 +218,18 @@ test("the flight recorder writes down what became of somebody, and no name", () 
   expect(log.summary()).toHaveLength(1);
   expect(p.kills).toBe(1);
   expect(p.firstKill).toBeCloseTo(p.firstHit as number, 5);
-  expect(p.blood + p.tissue + p.cell).toBeGreaterThan(5);
+  expect(p.air + p.foot + p.river + p.cell).toBeGreaterThan(5);
   expect(JSON.stringify(p)).not.toContain("Somebody");
 });
 
 test("rooms that everybody left cost nothing, and many unwatched matches share one small budget", () => {
-  const lobby = new Lobby(body);
+  const lobby = new Lobby(ground);
   const rooms = Array.from({ length: 8 }, () => enter(lobby, {}));
   for (const { guest, room } of rooms) {
     room.handle(guest.id, { t: "start" });
     matchOf(room).skipIntro();
   }
-  seconds(lobby, 14);
+  seconds(lobby, EMPTY);
   for (const { guest, room } of rooms) matchOf(room).strike(matchOf(room).fighters[guest.match?.you ?? -1], 9999, null, "fever", null, 0);
   seconds(lobby, 5.2);
   expect(rooms.every(({ room }) => room.skipping)).toBe(true);
@@ -244,7 +244,7 @@ test("rooms that everybody left cost nothing, and many unwatched matches share o
 }, 30_000);
 
 test("someone who hammers the lobby or the map does not flood the others", () => {
-  const lobby = new Lobby(body);
+  const lobby = new Lobby(ground);
   const { guest: a, room } = enter(lobby, { mode: "duo" });
   const { guest: b } = enter(lobby, { code: room.code });
   seconds(lobby, 0.2);
@@ -265,15 +265,17 @@ test("someone who hammers the lobby or the map does not flood the others", () =>
 });
 
 test("a button tapped while the line stood still is not lost", () => {
-  const match = new Match("solo", [{ name: "A", germ: "bacterium", tint: 0, team: 0, touch: false }], 5, body.world, body.nav);
+  const match = new Match("solo", [{ name: "A", germ: "bacterium", tint: 0, team: 0, touch: false }], 5, ground);
   match.skipIntro();
   const [f] = match.fighters;
   let seq = 0;
   const input = (buttons = 0) => match.receive(f, { seq: ++seq, mx: 0, mz: 1, yaw: 0, pitch: 0, buttons, seenTick: match.tickNo, target: NO_MARK });
-  for (let i = 0; i < 14 * TICK_HZ; i++) {
+  // Out of the needle and down on the land.
+  for (let i = 0; i < 60 * TICK_HZ && !(f.life === "alive" && f.body.ground); i++) {
     input();
     match.tick();
   }
+  expect(f.body.ground).toBe(true);
   expect(f.body.dashCd).toBe(0);
   for (let i = 0; i < 10; i++) match.tick();
   for (let i = 0; i < 10; i++) input(i === 3 ? BTN.dash : 0);
@@ -283,7 +285,7 @@ test("a button tapped while the line stood still is not lost", () => {
 });
 
 test("a stalled line does not leave a player late for the rest of the match", () => {
-  const match = new Match("solo", [{ name: "A", germ: "virus", tint: 0, team: 0, touch: false }], 5, body.world, body.nav);
+  const match = new Match("solo", [{ name: "A", germ: "virus", tint: 0, team: 0, touch: false }], 5, ground);
   match.skipIntro();
   const [f] = match.fighters;
   let seq = 0;
@@ -304,8 +306,23 @@ test("a stalled line does not leave a player late for the rest of the match", ()
   }
 });
 
+test("whoever comes back is told of the airdrop that is on its way, and how many they have killed", () => {
+  const lobby = new Lobby(ground);
+  const { guest, room } = enter(lobby, {});
+  room.handle(guest.id, { t: "start" });
+  seconds(lobby, 0.5);
+  const match = matchOf(room);
+  match.fighters[0].kills = 2;
+  match.tickNo = match.emptyTick + (DROP.at[0] - 1) * TICK_HZ;
+  seconds(lobby, 2);
+  room.leave(guest.id, guest);
+  const { guest: back } = enter(lobby, { code: room.code, key: guest.room?.key });
+  expect(back.match?.drop?.list.length).toBe(DROP.weapons + DROP.membranes + DROP.sugar);
+  expect(back.match?.kills).toBe(2);
+});
+
 test("a full server lets rooms gather, but starts no more matches than it can run", () => {
-  const lobby = new Lobby(body);
+  const lobby = new Lobby(ground);
   // Nobody plays yet, so all of them get in.
   const all = Array.from({ length: 31 }, () => enter(lobby, { private: true }));
   for (const { room, guest } of all) room.handle(guest.id, { t: "start" });

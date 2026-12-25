@@ -4,7 +4,7 @@ import { DIST } from "../scripts/build.ts";
 import { decodeInput, type ServerMsg } from "../shared/protocol.ts";
 import { DT } from "../shared/rules.ts";
 import { Assets } from "./assets.ts";
-import { loadBody } from "./body-file.ts";
+import { loadLand } from "./land-file.ts";
 import { Lobby } from "./lobby.ts";
 import { parseClientMsg } from "./parse.ts";
 import type { Room, Socket } from "./room.ts";
@@ -28,9 +28,9 @@ interface Session {
   wrongCodes: number;
 }
 
-// In this order: loading the assets builds the client first in dev mode, and the body is read from that build.
+// In this order: loading the assets builds the client first in dev mode, and the land is read from that build.
 const assets = await Assets.load(dev);
-const lobby = new Lobby(await loadBody(join(DIST, "world")));
+const lobby = new Lobby(await loadLand(join(DIST, "land")));
 
 const server = Bun.serve<Session>({
   port,
@@ -116,6 +116,10 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
     process.exit(0);
   });
 }
-const lan = Object.values(networkInterfaces()).flatMap((n) => n ?? []).find((n) => n.family === "IPv4" && !n.internal)?.address;
+// The address that a phone on the same Wi-Fi can reach. Tunnels have a net of one (Tailscale came first on Windows), virtual machines one of their own, and 169.254 is a socket with nothing in it.
+const lan = Object.entries(networkInterfaces())
+  .filter(([name]) => !/^(vEthernet|VirtualBox|VMware|vmnet|docker|bridge|br-|veth)/i.test(name))
+  .flatMap(([, list]) => list ?? [])
+  .find((n) => n.family === "IPv4" && !n.internal && n.netmask !== "255.255.255.255" && !n.address.startsWith("169.254."))?.address;
 console.log(`Battle Cell:         http://localhost:${server.port}${dev ? "  (dev: client rebuilt on every page load)" : ""}`);
 if (lan) console.log(`On the same Wi-Fi:   http://${lan}:${server.port}`);

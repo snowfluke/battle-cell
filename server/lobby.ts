@@ -1,6 +1,5 @@
 import { CODE_LENGTH, type JoinMsg } from "../shared/protocol.ts";
-import type { World } from "../shared/world.ts";
-import type { Nav } from "./nav.ts";
+import type { Ground } from "./land-file.ts";
 import { Room } from "./room.ts";
 
 /**
@@ -19,7 +18,7 @@ const LETTERS = "BCDFGHJKLMNPQRSTVWXZ";
 export class Lobby {
   readonly rooms = new Map<string, Room>();
   private turn = 0;
-  constructor(private readonly body: { world: World; nav: Nav }) {}
+  constructor(private readonly ground: Ground) {}
 
   /** A room, or the reason there is none, worded for the player. */
   find(msg: JoinMsg): Room | string {
@@ -29,7 +28,7 @@ export class Lobby {
       if (open) return open;
     }
     if (!this.hasRoom || this.rooms.size >= MAX_ROOMS) return "The server is full. Try again in a few minutes.";
-    const room = new Room(this.newCode(), msg.private, msg.mode, this.body, () => this.hasRoom);
+    const room = new Room(this.newCode(), msg.private, msg.mode, this.ground, () => this.hasRoom);
     this.rooms.set(room.code, room);
     return room;
   }

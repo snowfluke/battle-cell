@@ -2,10 +2,10 @@ import { join } from "node:path";
 import { chromium } from "playwright-core";
 
 /**
- * Swim through the body without a server.
+ * Walk over the land without a server.
  *   bun scripts/fly.ts                                    open http://localhost:3121 in a browser
- * WORLD_DIR=/some/folder shows a body baked there.
- *   bun scripts/fly.ts out.png "organ=skin&in=tube" ...   pictures of those views in one sheet, two per row ("low" for a phone)
+ * LAND_DIR=/some/folder shows a land baked there.
+ *   bun scripts/fly.ts out.png "at=0,-250&yaw=20" ...     pictures of those views in one sheet, two per row ("low" for a phone). See client/dev/fly.ts
  */
 const ROOT = join(import.meta.dir, "..");
 const [out, ...views] = process.argv.slice(2);
@@ -19,11 +19,11 @@ const server = Bun.serve({
     const { pathname } = new URL(req.url);
     if (pathname === "/") return new Response(Bun.file(join(ROOT, "client/dev/fly.html")));
     if (pathname === "/fly.js") return new Response(js, { headers: { "content-type": "text/javascript" } });
-    const file = pathname.startsWith("/world/") && process.env.WORLD_DIR ? Bun.file(join(process.env.WORLD_DIR, pathname.slice(7))) : Bun.file(join(ROOT, "public", pathname.replaceAll("..", "")));
+    const file = pathname.startsWith("/land/") && process.env.LAND_DIR ? Bun.file(join(process.env.LAND_DIR, pathname.slice(6))) : Bun.file(join(ROOT, "public", pathname.replaceAll("..", "")));
     return (await file.exists()) ? new Response(file) : new Response("Not found", { status: 404 });
   },
 });
-if (!out) console.log(`http://localhost:${port}/?organ=skin&in=tissue   Ctrl+C stops it`);
+if (!out) console.log(`http://localhost:${port}/?at=0,-250   Ctrl+C stops it`);
 else {
   const browser = await chromium.launch({ channel: "chrome", args: ["--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist"] });
   const shots: string[] = [];

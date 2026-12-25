@@ -1,6 +1,5 @@
 import { ROOM_CODE, type ClientMsg } from "../shared/protocol.ts";
 import { GERMS, MODES, SLOTS, type Germ, type Mode } from "../shared/rules.ts";
-import { ORGANS } from "../shared/world.ts";
 
 const isMode = (v: unknown): v is Mode => typeof v === "string" && Object.hasOwn(MODES, v);
 const isGerm = (v: unknown): v is Germ => (GERMS as readonly unknown[]).includes(v);
@@ -45,8 +44,6 @@ export function parseClientMsg(raw: string): ClientMsg | null {
       return { t: "watch" };
     case "ping":
       return isCoord(m.x) && isCoord(m.y) && isCoord(m.z) ? { t: "ping", x: m.x, y: m.y, z: m.z } : null;
-    case "go":
-      return typeof m.organ === "number" && Number.isInteger(m.organ) && m.organ >= -1 && m.organ < ORGANS.length ? { t: "go", organ: m.organ } : null;
     case "sync":
       return typeof m.at === "number" && Number.isFinite(m.at) ? { t: "sync", at: m.at } : null;
     default:

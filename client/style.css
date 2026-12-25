@@ -24,6 +24,7 @@
   --mate-text: #a4dcff;
   --body: #e6f8ff;
   --fever: #ff7a1a;
+  --item: #ffc21a;
   /* One hundredth of the height. Everything is measured in it, so the picture is the same on every screen. client/ui/markers.ts has it too. */
   --h: min(1vh, 0.62vw);
   --t: env(safe-area-inset-top, 0px);
@@ -131,11 +132,11 @@ h2,
 .bubble span,
 .cell > span,
 .cell .count,
-.organ,
 .word,
 .door,
 #left,
 #banner,
+.clock,
 #bodymap h2,
 #voice,
 #look-hint,
@@ -726,7 +727,7 @@ input.tag:focus {
   }
 }
 /* The border of the picture says what is happening to the player, and nobody reads it: a warm light from below, this organ will burn;
-   flames, it burns; ice, the immune system is after you. */
+   flames, it burns; white cells, the immune system is after you. */
 #edge {
   opacity: 0;
   transition: opacity 0.35s;
@@ -776,20 +777,116 @@ input.tag:focus {
   --lick: 0.37s;
   animation-direction: reverse, alternate;
 }
+/* The immune system: white cells push in from all round and knead, soft and opaque, as if one were being surrounded. Nothing beats: a beat would read
+   as being hit. Each is a round thing about its middle, which lies just outside the screen, and turned so that its own right side looks inwards. */
 #edge[data-edge="hunted"] {
   transition-duration: 0.12s;
 }
-/* Ferns of ice that grow in from all four sides, and then stand. Nothing beats: a beat would read as being hit. */
-#edge[data-edge="hunted"]::before {
-  inset: 0;
-  border: min(15vmin, 112px) solid transparent;
-  border-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='520' height='520' viewBox='0 0 520 520'%3E%3Cg id='s'%3E%3Cpath fill='%23cfe8ff' fill-opacity='.72' d='M-56 3L-26 45L-48 -3ZM-42 0L-33 49L-32 -0ZM-26 3L-9 21L-16 -3ZM-6 -2L-23 52L4 2ZM4 -4L4 17L21 4ZM18 2L33 28L29 -2ZM27 4L47 22L40 -4ZM39 0L51 71L54 -0ZM57 3L89 53L73 -3ZM72 2L100 54L81 -2ZM92 -2L80 30L100 2ZM107 -1L108 70L121 1ZM122 3L147 40L137 -3ZM132 2L153 51L147 -2ZM143 -4L105 60L155 4ZM156 3L170 13L164 -3ZM164 5L192 29L178 -5ZM180 -1L178 45L192 1ZM192 -5L150 62L204 5ZM203 3L217 16L218 -3ZM216 -4L197 54L232 4ZM224 4L259 65L242 -4ZM242 3L274 43L251 -3ZM252 1L273 75L261 -1ZM264 3L294 45L272 -3ZM278 0L287 49L288 -0ZM294 3L311 21L304 -3ZM314 -2L297 52L324 2ZM324 -4L324 17L341 4ZM338 2L353 28L349 -2ZM347 4L367 22L360 -4ZM359 0L371 71L374 -0ZM377 3L409 53L393 -3ZM392 2L420 54L401 -2ZM412 -2L400 30L420 2ZM427 -1L428 70L441 1ZM442 3L467 40L457 -3ZM452 2L473 51L467 -2ZM463 -4L425 60L475 4ZM476 3L490 13L484 -3ZM484 5L512 29L498 -5ZM500 -1L498 45L512 1ZM512 -5L470 62L524 5ZM523 3L537 16L538 -3ZM536 -4L517 54L552 4ZM-6 11L80 46L6 -11ZM-11 7L55 88L11 -7ZM-1 10L69 10L1 -10ZM-10 1L9 63L10 -1Z'/%3E%3Cpath fill='%23eef8ff' d='M0 0H520V9H0Z'/%3E%3Cpath d='M-34 0L-62 34M3 0L10 46M43 0L57 61M101 0L69 33M145 0L112 55M199 0L144 62M241 0L234 76M286 0L258 34M323 0L330 46M363 0L377 61M421 0L389 33M465 0L432 55M519 0L464 62M0 0L86 86M0 0L82 25M0 0L28 86' stroke='%23f4fbff' stroke-width='3' stroke-opacity='1' stroke-linecap='round' fill='none'/%3E%3Cpath d='M5 15L23 25M5 15L-14 28M7 31L20 37M7 31L-2 41M47 15L75 23M47 15L25 32M50 31L71 37M50 31L35 45M54 46L67 50M54 46L44 54M90 11L95 30M90 11L73 7M80 22L84 34M80 22L69 18M137 14L152 36M137 14L105 15M128 27L136 43M128 27L111 29M120 41L125 53M120 41L107 40M190 10L200 42M190 10L149 5M180 21L191 51M180 21L145 19M171 31L181 58M171 31L153 30M162 42L167 55M162 42L143 40M153 52L156 65M153 52L140 48M240 15L270 38M240 15L218 28M238 30L258 49M238 30L215 38M237 46L251 59M237 46L217 52M235 61L243 69M235 61L224 69M277 11L283 30M277 11L258 9M267 23L271 34M267 23L255 20M325 15L343 25M325 15L306 28M327 31L340 37M327 31L318 41M367 15L395 23M367 15L345 32M370 31L391 37M370 31L355 45M374 46L387 50M374 46L364 54M410 11L415 30M410 11L393 7M400 22L404 34M400 22L389 18M457 14L472 36M457 14L425 15M448 27L456 43M448 27L431 29M440 41L445 53M440 41L427 40M510 10L520 42M510 10L469 5M500 21L511 51M500 21L465 19M491 31L501 58M491 31L473 30M482 42L487 55M482 42L463 40M473 52L476 65M473 52L460 48M560 15L590 38M560 15L538 28M558 30L578 49M558 30L535 38M557 46L571 59M557 46L537 52M555 61L563 69M555 61L544 69M10 10L60 3M10 10L-6 60M19 19L74 5M19 19L11 60M29 29L60 21M29 29L23 61M38 38L70 31M38 38L25 75M48 48L73 39M48 48L43 71M58 58L75 51M58 58L55 82M67 67L82 66M67 67L65 82M77 77L88 75M77 77L74 90M14 4L39 -21M14 4L23 40M27 8L47 -7M27 8L31 33M41 13L59 -4M41 13L47 32M55 17L70 4M55 17L57 35M69 21L77 14M69 21L71 34M5 14L36 20M5 14L-22 52M9 29L37 38M9 29L-4 50M14 43L34 46M14 43L-7 63M19 57L38 62M19 57L5 71M23 71L35 73M23 71L14 81' stroke='%23f4fbff' stroke-width='1.8' stroke-opacity='0.95' stroke-linecap='round' fill='none'/%3E%3Cpath d='M12 19L17 16M12 19L12 25M-5 22L-5 28M-5 22L-11 19M61 19L67 13M61 19L64 27M37 23L38 31M37 23L29 20M62 34L68 30M62 34L64 40M43 38L44 44M43 38L36 37M93 21L98 23M93 21L89 25M79 8L75 12M79 8L77 4M146 27L154 28M146 27L143 35M118 15L113 23M118 15L112 7M132 34L137 35M132 34L129 39M117 29L114 33M117 29L113 25M195 25L204 27M195 25L189 33M164 7L156 16M164 7L158 -4M187 41L197 44M187 41L182 49M165 20L159 28M165 20L160 11M178 49L187 52M178 49L174 56M164 31L161 35M164 31L161 26M153 41L149 45M153 41L150 36M252 24L263 21M252 24L251 36M227 23L226 30M227 23L220 20M248 40L256 38M248 40L246 48M229 34L227 41M229 34L223 29M242 51L248 50M242 51L242 57M226 49L224 55M226 49L221 46M279 18L284 20M279 18L275 23M266 10L262 14M266 10L264 5M332 19L337 16M332 19L332 25M315 22L315 28M315 22L309 19M381 19L387 13M381 19L384 27M357 23L358 31M357 23L349 20M382 34L388 30M382 34L384 40M363 38L364 44M363 38L356 37M413 21L418 23M413 21L409 25M399 8L395 12M399 8L397 4M466 27L474 28M466 27L463 35M438 15L433 23M438 15L432 7M452 34L457 35M452 34L449 39M437 29L434 33M437 29L433 25M515 25L524 27M515 25L509 33M484 7L476 16M484 7L478 -4M507 41L517 44M507 41L502 49M485 20L479 28M485 20L480 11M498 49L507 52M498 49L494 56M484 31L481 35M484 31L481 26M473 41L469 45M473 41L470 36M547 23L546 30M547 23L540 20M549 34L547 41M549 34L543 29M546 49L544 55M546 49L541 46M33 7L40 -7M33 7L43 18M-1 44L9 56M-1 44L-16 49M47 12L53 -4M47 12L60 23M16 34L25 43M16 34L5 39M40 26L44 17M40 26L48 32M27 41L34 48M27 41L18 45M50 36L54 27M50 36L57 42M33 53L40 62M33 53L22 56M57 44L60 37M57 44L64 49M45 63L49 68M45 63L38 65M67 54L68 49M67 54L71 57M56 69L62 74M56 69L50 73M27 -9L25 -19M27 -9L37 -7M19 23L29 27M19 23L11 31M34 3L34 -4M34 3L41 5M29 24L36 27M29 24L24 29M53 2L52 -6M53 2L60 3M45 24L50 25M45 24L41 28M62 11L61 5M62 11L68 12M56 25L61 27M56 25L52 28M18 17L25 10M18 17L22 25M-7 30L-2 43M-7 30L-20 30M28 35L35 30M28 35L30 44M-0 43L3 50M-0 43L-8 43M24 44L29 40M24 44L27 50M4 52L5 61M4 52L-5 51M30 60L35 56M30 60L32 66M12 63L13 69M12 63L6 62' stroke='%23f4fbff' stroke-width='1.1' stroke-opacity='0.85' stroke-linecap='round' fill='none'/%3E%3C/g%3E%3Cuse href='%23s' transform='rotate(90 260 260)'/%3E%3Cuse href='%23s' transform='rotate(180 260 260)'/%3E%3Cuse href='%23s' transform='rotate(270 260 260)'/%3E%3C/svg%3E") 100 round;
-  animation: creep 0.55s ease-out;
+#edge i {
+  --cell-one: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='440' height='440' viewBox='-110 -110 220 220'%3E%3CradialGradient id='d'%3E%3Cstop offset='.72' stop-color='%23241a20' stop-opacity='.55'/%3E%3Cstop offset='1' stop-color='%23241a20' stop-opacity='0'/%3E%3C/radialGradient%3E%3CradialGradient id='b' gradientUnits='userSpaceOnUse' r='96'%3E%3Cstop offset='0' stop-color='%23cfdae4'/%3E%3Cstop offset='.5' stop-color='%23dfe8ef'/%3E%3Cstop offset='.8' stop-color='%23fbfdff'/%3E%3Cstop offset='.93' stop-color='%23d3dee8'/%3E%3Cstop offset='1' stop-color='%23a9b8ca'/%3E%3C/radialGradient%3E%3CradialGradient id='l'%3E%3Cstop offset='0' stop-color='%23aebbd6' stop-opacity='.6'/%3E%3Cstop offset='1' stop-color='%23aebbd6' stop-opacity='0'/%3E%3C/radialGradient%3E%3Cpattern id='g' width='60' height='60' patternUnits='userSpaceOnUse'%3E%3Ccircle cx='3.7' cy='23.7' r='2.3' fill='%235f718c' fill-opacity='0.4'/%3E%3Ccircle cx='36' cy='54.8' r='1.3' fill='%23fff' fill-opacity='0.4'/%3E%3Ccircle cx='41.7' cy='46.6' r='2.4' fill='%235f718c' fill-opacity='0.4'/%3E%3Ccircle cx='46.2' cy='54.2' r='2' fill='%23fff' fill-opacity='0.7'/%3E%3Ccircle cx='26.3' cy='16.8' r='1.8' fill='%235f718c' fill-opacity='0.8'/%3E%3Ccircle cx='47.9' cy='22' r='2.3' fill='%235f718c' fill-opacity='0.6'/%3E%3Ccircle cx='54.4' cy='32.7' r='2' fill='%235f718c' fill-opacity='0.7'/%3E%3Ccircle cx='26.4' cy='53.1' r='2.5' fill='%235f718c' fill-opacity='0.7'/%3E%3Ccircle cx='30.4' cy='15.2' r='0.9' fill='%235f718c' fill-opacity='0.7'/%3E%3Ccircle cx='8.9' cy='21.9' r='1.7' fill='%235f718c' fill-opacity='0.6'/%3E%3Ccircle cx='8.7' cy='23.5' r='1.1' fill='%235f718c' fill-opacity='0.6'/%3E%3Ccircle cx='52.9' cy='8.3' r='2.5' fill='%23fff' fill-opacity='0.7'/%3E%3Ccircle cx='33.5' cy='23' r='2.3' fill='%235f718c' fill-opacity='0.6'/%3E%3Ccircle cx='19.5' cy='31.8' r='1.2' fill='%23fff' fill-opacity='0.6'/%3E%3Ccircle cx='52.2' cy='10.9' r='1.1' fill='%23fff' fill-opacity='0.7'/%3E%3Ccircle cx='18.6' cy='47.6' r='1.4' fill='%23fff' fill-opacity='0.6'/%3E%3Ccircle cx='30.5' cy='15.5' r='1' fill='%23fff' fill-opacity='0.7'/%3E%3Ccircle cx='17.2' cy='43.9' r='1.4' fill='%23fff' fill-opacity='0.5'/%3E%3Ccircle cx='3' cy='4.1' r='0.9' fill='%235f718c' fill-opacity='0.5'/%3E%3Ccircle cx='46.6' cy='20.1' r='1.9' fill='%23fff' fill-opacity='0.6'/%3E%3Ccircle cx='43.9' cy='12.3' r='1.9' fill='%235f718c' fill-opacity='0.5'/%3E%3Ccircle cx='17.3' cy='29.8' r='1.9' fill='%235f718c' fill-opacity='0.5'/%3E%3Ccircle cx='29.5' cy='30.5' r='1' fill='%235f718c' fill-opacity='0.7'/%3E%3Ccircle cx='29.8' cy='33.2' r='1.2' fill='%23fff' fill-opacity='0.5'/%3E%3Ccircle cx='8.6' cy='33.9' r='1.5' fill='%235f718c' fill-opacity='0.6'/%3E%3Ccircle cx='52.8' cy='24.3' r='1.1' fill='%23fff' fill-opacity='0.7'/%3E%3Ccircle cx='42.2' cy='16' r='1.3' fill='%235f718c' fill-opacity='0.5'/%3E%3Ccircle cx='52.6' cy='40.3' r='1.8' fill='%235f718c' fill-opacity='0.6'/%3E%3Ccircle cx='26.9' cy='43.1' r='0.8' fill='%23fff' fill-opacity='0.7'/%3E%3Ccircle cx='4' cy='45.3' r='1.6' fill='%235f718c' fill-opacity='0.4'/%3E%3Ccircle cx='48.6' cy='55.7' r='2.3' fill='%235f718c' fill-opacity='0.4'/%3E%3Ccircle cx='22.9' cy='28.7' r='2.5' fill='%23fff' fill-opacity='0.6'/%3E%3Ccircle cx='12.9' cy='33.5' r='1.8' fill='%23fff' fill-opacity='0.5'/%3E%3Ccircle cx='7.6' cy='28.1' r='2.4' fill='%23fff' fill-opacity='0.4'/%3E%3Ccircle cx='34.3' cy='42.1' r='2.3' fill='%235f718c' fill-opacity='0.5'/%3E%3Ccircle cx='12.9' cy='52.2' r='1.9' fill='%235f718c' fill-opacity='0.6'/%3E%3Ccircle cx='21.6' cy='37.7' r='2.2' fill='%235f718c' fill-opacity='0.6'/%3E%3Ccircle cx='50.1' cy='46.6' r='2.1' fill='%235f718c' fill-opacity='0.4'/%3E%3Ccircle cx='43.3' cy='44.8' r='1' fill='%23fff' fill-opacity='0.7'/%3E%3Ccircle cx='23.4' cy='21.6' r='1.7' fill='%235f718c' fill-opacity='0.4'/%3E%3Ccircle cx='31.3' cy='45.7' r='2.5' fill='%235f718c' fill-opacity='0.8'/%3E%3Ccircle cx='50.7' cy='23' r='2.3' fill='%235f718c' fill-opacity='0.6'/%3E%3Ccircle cx='40.6' cy='48.2' r='1' fill='%23fff' fill-opacity='0.4'/%3E%3Ccircle cx='20.6' cy='56.5' r='2' fill='%23fff' fill-opacity='0.7'/%3E%3Ccircle cx='3.4' cy='3.5' r='1.7' fill='%235f718c' fill-opacity='0.6'/%3E%3Ccircle cx='35.1' cy='30.4' r='1.6' fill='%235f718c' fill-opacity='0.4'/%3E%3Ccircle cx='46.1' cy='9.3' r='0.9' fill='%23fff' fill-opacity='0.5'/%3E%3Ccircle cx='53' cy='22' r='1.4' fill='%23fff' fill-opacity='0.5'/%3E%3Ccircle cx='28.6' cy='25.8' r='1.3' fill='%23fff' fill-opacity='0.6'/%3E%3Ccircle cx='9.7' cy='32.5' r='1.9' fill='%235f718c' fill-opacity='0.4'/%3E%3Ccircle cx='10.2' cy='9.7' r='1' fill='%23fff' fill-opacity='0.7'/%3E%3Ccircle cx='3.9' cy='30.1' r='1.4' fill='%235f718c' fill-opacity='0.8'/%3E%3C/pattern%3E%3Ccircle r='109' fill='url(%23d)'/%3E%3Cpath d='M81.1 0C81 6 84.5 12.1 83.8 17.8C83.1 23.5 78.5 28.3 76.7 34.1C74.8 40 75.7 47.6 72.8 52.9C69.9 58.1 63.3 60.8 59.1 65.6C54.8 70.4 52.6 78.7 47.3 81.9C42 85.1 33.8 83.2 27.5 84.7C21.2 86.1 15.6 91.1 9.5 90.8C3.5 90.5 -2.8 84.7 -8.7 83.1C-14.7 81.4 -21 83.2 -26.3 81C-31.6 78.8 -35.1 72.6 -40.3 69.8C-45.6 67.1 -53.3 67.7 -57.9 64.3C-62.5 60.9 -64 54.1 -68.2 49.5C-72.4 45 -80.1 42.2 -83.2 37C-86.3 31.9 -84.8 24.7 -86.9 18.5C-89.1 12.3 -95.9 6.2 -95.9 0C-96 -6.2 -89.6 -12.5 -87.4 -18.6C-85.1 -24.7 -85.5 -31.5 -82.3 -36.6C-79.1 -41.8 -72.1 -44.8 -68 -49.4C-64 -54 -62.6 -61.1 -57.9 -64.3C-53.2 -67.6 -45.1 -66.2 -39.9 -69.1C-34.7 -72 -31.8 -79.5 -26.6 -81.8C-21.4 -84.1 -14.7 -81.7 -8.7 -83.1C-2.7 -84.5 3.4 -89.8 9.5 -90.1C15.5 -90.4 21.2 -86.3 27.7 -85.1C34.1 -83.9 42.5 -86 47.9 -83C53.4 -80 56.1 -72 60.3 -67C64.5 -62 70.5 -58.7 73.2 -53.1C75.8 -47.6 74.2 -39.7 76.1 -33.9C78 -28 83.8 -23.6 84.6 -18C85.5 -12.3 81.3 -6 81.1 0Z' fill='url(%23b)' stroke='%23fff' stroke-width='1.6' stroke-opacity='.8'/%3E%3Cpath d='M67.3 0C67.2 5 70.2 10.1 69.6 14.8C68.9 19.5 65.1 23.5 63.6 28.3C62.1 33.2 62.9 39.5 60.4 43.9C58 48.3 52.6 50.4 49 54.5C45.5 58.5 43.6 65.4 39.3 68C34.9 70.6 28.1 69 22.8 70.3C17.6 71.5 12.9 75.6 7.9 75.4C2.9 75.1 -2.3 70.3 -7.2 68.9C-12.2 67.6 -17.5 69 -21.8 67.2C-26.2 65.4 -29.1 60.3 -33.5 58C-37.8 55.7 -44.2 56.2 -48.1 53.4C-51.9 50.6 -53.1 44.9 -56.6 41.1C-60.1 37.3 -66.5 35 -69 30.7C-71.6 26.4 -70.4 20.5 -72.2 15.3C-73.9 10.2 -79.6 5.1 -79.6 0C-79.7 -5.1 -74.4 -10.3 -72.5 -15.4C-70.6 -20.5 -71 -26.1 -68.3 -30.4C-65.6 -34.7 -59.8 -37.2 -56.5 -41C-53.1 -44.8 -52 -50.7 -48.1 -53.4C-44.2 -56.1 -37.5 -55 -33.1 -57.4C-28.8 -59.8 -26.4 -66 -22.1 -67.9C-17.8 -69.8 -12.2 -67.8 -7.2 -69C-2.3 -70.1 2.8 -74.5 7.9 -74.8C12.9 -75.1 17.6 -71.6 23 -70.6C28.3 -69.7 35.3 -71.4 39.8 -68.9C44.3 -66.4 46.6 -59.7 50.1 -55.6C53.5 -51.5 58.5 -48.7 60.7 -44.1C62.9 -39.5 61.6 -33 63.2 -28.1C64.7 -23.3 69.5 -19.6 70.2 -14.9C70.9 -10.2 67.4 -5 67.3 0Z' fill='url(%23g)'/%3E%3Cg fill='%235d6b8e' stroke='%235d6b8e' stroke-linejoin='round' opacity='.6'%3E%3Cpath d='M24 -28L46 -4L30 24L2 34' fill='none' stroke-width='6'/%3E%3Cpath d='M38.8 -34.1C40.8 -29.8 42.7 -23 40.8 -18.7C38.9 -14.4 32.3 -9.3 27.3 -8.4C22.3 -7.5 14.5 -9.9 10.9 -13.4C7.3 -16.8 5 -24.4 5.7 -29C6.3 -33.7 10.8 -38.5 14.7 -41.1C18.6 -43.8 24.9 -46 28.9 -44.9C32.9 -43.7 36.8 -38.5 38.8 -34.1ZM30.3 -9.6C31.7 -13.7 36.3 -18.7 40.4 -20.2C44.5 -21.6 51.5 -20.5 54.9 -18.1C58.4 -15.7 60.6 -9.8 60.9 -5.6C61.3 -1.4 59.7 3.7 56.8 6.9C54 10.2 48 14.3 43.9 14C39.8 13.6 34.2 8.7 32 4.7C29.7 0.8 28.8 -5.4 30.3 -9.6ZM12.1 30.2C10.3 25.9 11.3 18.2 13.9 13.8C16.5 9.5 23 4.5 27.8 4.1C32.6 3.7 39.3 7.7 42.7 11.4C46.1 15 48.6 21.1 48.3 26.1C48 31.1 44.9 39.1 40.9 41.4C36.9 43.7 29.2 41.7 24.4 39.9C19.6 38 13.8 34.6 12.1 30.2ZM11.8 43.2C9.2 45.8 4.4 48.1 0.9 47.8C-2.5 47.5 -6.9 44.4 -9 41.4C-11 38.4 -12.5 33 -11.4 29.8C-10.3 26.7 -5.8 23.6 -2.5 22.4C0.8 21.3 5.3 21.3 8.5 22.9C11.6 24.5 15.9 28.5 16.5 31.9C17 35.3 14.4 40.5 11.8 43.2Z' stroke-width='3'/%3E%3C/g%3E%3Ccircle cx='24' cy='-28' r='13.5' fill='url(%23l)'/%3E%3Ccircle cx='46' cy='-4' r='12' fill='url(%23l)'/%3E%3Ccircle cx='30' cy='24' r='14.3' fill='url(%23l)'/%3E%3Ccircle cx='2' cy='34' r='9.8' fill='url(%23l)'/%3E%3Cpath fill='none' stroke='%23fff' stroke-width='4' stroke-linecap='round' stroke-opacity='.55' d='M38 -62Q60 -50 68 -28M66 22Q60 46 40 60M-6 72Q-30 74 -46 62M-70 -20Q-68 -46 -48 -60'/%3E%3C/svg%3E");
+  --cell-two: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='440' height='440' viewBox='-110 -110 220 220'%3E%3CradialGradient id='d'%3E%3Cstop offset='.72' stop-color='%23241a20' stop-opacity='.55'/%3E%3Cstop offset='1' stop-color='%23241a20' stop-opacity='0'/%3E%3C/radialGradient%3E%3CradialGradient id='b' gradientUnits='userSpaceOnUse' r='96'%3E%3Cstop offset='0' stop-color='%23cfdae4'/%3E%3Cstop offset='.5' stop-color='%23dfe8ef'/%3E%3Cstop offset='.8' stop-color='%23fbfdff'/%3E%3Cstop offset='.93' stop-color='%23d3dee8'/%3E%3Cstop offset='1' stop-color='%23a9b8ca'/%3E%3C/radialGradient%3E%3CradialGradient id='l'%3E%3Cstop offset='0' stop-color='%23aebbd6' stop-opacity='.6'/%3E%3Cstop offset='1' stop-color='%23aebbd6' stop-opacity='0'/%3E%3C/radialGradient%3E%3Cpattern id='g' width='60' height='60' patternUnits='userSpaceOnUse'%3E%3Ccircle cx='45.4' cy='47.5' r='1.4' fill='%235f718c' fill-opacity='0.6'/%3E%3Ccircle cx='26.1' cy='42.6' r='1.7' fill='%235f718c' fill-opacity='0.4'/%3E%3Ccircle cx='36' cy='12.7' r='2.4' fill='%235f718c' fill-opacity='0.6'/%3E%3Ccircle cx='25.5' cy='40.1' r='1.8' fill='%23fff' fill-opacity='0.6'/%3E%3Ccircle cx='4.4' cy='27.5' r='1.1' fill='%23fff' fill-opacity='0.7'/%3E%3Ccircle cx='47.6' cy='49.8' r='1.1' fill='%23fff' fill-opacity='0.7'/%3E%3Ccircle cx='31' cy='41.5' r='1.3' fill='%23fff' fill-opacity='0.5'/%3E%3Ccircle cx='14.7' cy='30.5' r='1.2' fill='%235f718c' fill-opacity='0.6'/%3E%3Ccircle cx='31.8' cy='6' r='0.8' fill='%23fff' fill-opacity='0.8'/%3E%3Ccircle cx='47.8' cy='15.2' r='1.4' fill='%23fff' fill-opacity='0.4'/%3E%3Ccircle cx='52' cy='51.2' r='2.1' fill='%235f718c' fill-opacity='0.7'/%3E%3Ccircle cx='34.8' cy='35.5' r='1' fill='%23fff' fill-opacity='0.7'/%3E%3Ccircle cx='54.8' cy='24.4' r='1.6' fill='%235f718c' fill-opacity='0.7'/%3E%3Ccircle cx='44.1' cy='22.9' r='1.7' fill='%235f718c' fill-opacity='0.6'/%3E%3Ccircle cx='16.7' cy='56.6' r='1.6' fill='%235f718c' fill-opacity='0.5'/%3E%3Ccircle cx='49.9' cy='41.5' r='1.7' fill='%235f718c' fill-opacity='0.5'/%3E%3Ccircle cx='51.7' cy='12.2' r='0.9' fill='%23fff' fill-opacity='0.5'/%3E%3Ccircle cx='34.1' cy='30.5' r='2.5' fill='%235f718c' fill-opacity='0.4'/%3E%3Ccircle cx='17.9' cy='51.9' r='1' fill='%235f718c' fill-opacity='0.5'/%3E%3Ccircle cx='22.5' cy='7.4' r='1.3' fill='%235f718c' fill-opacity='0.8'/%3E%3Ccircle cx='40.2' cy='37.9' r='0.9' fill='%235f718c' fill-opacity='0.4'/%3E%3Ccircle cx='15' cy='29.3' r='2.4' fill='%235f718c' fill-opacity='0.7'/%3E%3Ccircle cx='42.7' cy='51.8' r='1' fill='%23fff' fill-opacity='0.4'/%3E%3Ccircle cx='14.4' cy='38.9' r='1.7' fill='%23fff' fill-opacity='0.8'/%3E%3Ccircle cx='46.7' cy='12.3' r='2.4' fill='%235f718c' fill-opacity='0.4'/%3E%3Ccircle cx='34.1' cy='54.6' r='1.8' fill='%235f718c' fill-opacity='0.7'/%3E%3Ccircle cx='38' cy='24.2' r='1.3' fill='%235f718c' fill-opacity='0.5'/%3E%3Ccircle cx='23.4' cy='5.5' r='1.9' fill='%235f718c' fill-opacity='0.5'/%3E%3Ccircle cx='12' cy='36.8' r='1.4' fill='%235f718c' fill-opacity='0.5'/%3E%3Ccircle cx='12.2' cy='51.3' r='1.4' fill='%23fff' fill-opacity='0.5'/%3E%3Ccircle cx='26.1' cy='16.9' r='0.8' fill='%23fff' fill-opacity='0.6'/%3E%3Ccircle cx='9.3' cy='53.8' r='2' fill='%23fff' fill-opacity='0.6'/%3E%3Ccircle cx='11.1' cy='45.1' r='1.2' fill='%235f718c' fill-opacity='0.6'/%3E%3Ccircle cx='42.2' cy='41.6' r='2.1' fill='%235f718c' fill-opacity='0.7'/%3E%3Ccircle cx='23.6' cy='3.2' r='1.5' fill='%23fff' fill-opacity='0.4'/%3E%3Ccircle cx='35.3' cy='17' r='1.1' fill='%23fff' fill-opacity='0.6'/%3E%3Ccircle cx='8.7' cy='13.7' r='2' fill='%235f718c' fill-opacity='0.7'/%3E%3Ccircle cx='37.3' cy='37.2' r='1.2' fill='%23fff' fill-opacity='0.8'/%3E%3Ccircle cx='37.7' cy='39.4' r='2.1' fill='%235f718c' fill-opacity='0.6'/%3E%3Ccircle cx='55.9' cy='23.6' r='0.9' fill='%235f718c' fill-opacity='0.4'/%3E%3Ccircle cx='40.6' cy='47.9' r='1.8' fill='%235f718c' fill-opacity='0.4'/%3E%3Ccircle cx='30' cy='10' r='2.4' fill='%23fff' fill-opacity='0.4'/%3E%3Ccircle cx='26.3' cy='39' r='2.5' fill='%23fff' fill-opacity='0.4'/%3E%3Ccircle cx='53.8' cy='54.8' r='1.2' fill='%235f718c' fill-opacity='0.8'/%3E%3Ccircle cx='4.5' cy='5.2' r='1.4' fill='%235f718c' fill-opacity='0.4'/%3E%3Ccircle cx='37.2' cy='7.2' r='2.5' fill='%235f718c' fill-opacity='0.5'/%3E%3Ccircle cx='20.2' cy='54.3' r='1.6' fill='%23fff' fill-opacity='0.8'/%3E%3Ccircle cx='34.9' cy='5.8' r='0.9' fill='%23fff' fill-opacity='0.5'/%3E%3Ccircle cx='43.6' cy='31.9' r='1.3' fill='%235f718c' fill-opacity='0.6'/%3E%3Ccircle cx='21.9' cy='30.7' r='2.2' fill='%23fff' fill-opacity='0.5'/%3E%3Ccircle cx='9.3' cy='31.7' r='0.8' fill='%235f718c' fill-opacity='0.6'/%3E%3Ccircle cx='31.5' cy='25.3' r='2' fill='%235f718c' fill-opacity='0.5'/%3E%3C/pattern%3E%3Ccircle r='109' fill='url(%23d)'/%3E%3Cpath d='M86.7 0C85.4 6.3 86.8 12.5 84.6 18C82.4 23.4 76.1 27.4 73.5 32.7C70.9 38.1 71.9 45.3 68.9 50.1C65.9 54.8 59.4 56.9 55.3 61.4C51.2 65.8 49 73 44.3 76.7C39.6 80.5 32.9 80.7 27.2 83.8C21.5 86.8 16.1 94.4 10 95.2C3.9 96 -2.8 89.4 -9.3 88.5C-15.8 87.6 -23.6 92.3 -29.3 90C-34.9 87.8 -38.5 79.3 -43.3 75.1C-48.2 70.9 -54.6 69.3 -58.3 64.8C-62.1 60.3 -62.6 52.9 -65.9 47.9C-69.2 42.9 -75.7 39.9 -78 34.7C-80.3 29.6 -77.7 22.7 -79.8 17C-81.9 11.2 -89.6 5.9 -90.5 0C-91.5 -5.9 -86.2 -11.8 -85.4 -18.2C-84.6 -24.5 -87.8 -32.3 -85.8 -38.2C-83.9 -44.1 -77.6 -48.4 -73.6 -53.5C-69.6 -58.5 -66.8 -65.1 -61.7 -68.5C-56.5 -71.9 -48.5 -71.6 -42.7 -73.9C-36.9 -76.3 -32.5 -81.6 -26.8 -82.5C-21.1 -83.5 -14.3 -79.2 -8.4 -79.7C-2.4 -80.1 3.4 -85.7 9 -85.2C14.5 -84.8 19 -78.2 25 -77C31 -75.8 39.4 -80 45.1 -78C50.7 -76.1 53.4 -69 58.8 -65.3C64.1 -61.6 73.1 -60.7 77 -55.9C80.9 -51.1 79.4 -42.6 82.1 -36.5C84.7 -30.5 91.9 -25.8 92.7 -19.7C93.5 -13.6 88.1 -6.3 86.7 0Z' fill='url(%23b)' stroke='%23fff' stroke-width='1.6' stroke-opacity='.8'/%3E%3Cpath d='M72 0C70.9 5.2 72 10.4 70.2 14.9C68.4 19.4 63.2 22.7 61 27.2C58.8 31.6 59.7 37.6 57.2 41.5C54.7 45.5 49.3 47.3 45.9 51C42.5 54.6 40.6 60.6 36.8 63.7C32.9 66.8 27.3 67 22.6 69.5C17.8 72.1 13.4 78.3 8.3 79C3.3 79.7 -2.3 74.2 -7.7 73.5C-13.2 72.7 -19.6 76.6 -24.3 74.7C-29 72.9 -32 65.8 -36 62.3C-40 58.8 -45.3 57.5 -48.4 53.8C-51.5 50 -52 43.9 -54.7 39.7C-57.4 35.6 -62.8 33.1 -64.7 28.8C-66.7 24.5 -64.5 18.9 -66.2 14.1C-68 9.3 -74.4 4.9 -75.1 0C-75.9 -4.9 -71.6 -9.8 -70.9 -15.1C-70.3 -20.4 -72.9 -26.8 -71.2 -31.7C-69.6 -36.6 -64.4 -40.2 -61.1 -44.4C-57.7 -48.6 -55.5 -54 -51.2 -56.8C-46.9 -59.7 -40.2 -59.4 -35.4 -61.4C-30.6 -63.3 -27 -67.7 -22.3 -68.5C-17.5 -69.3 -11.9 -65.7 -6.9 -66.1C-2 -66.5 2.8 -71.1 7.4 -70.7C12.1 -70.4 15.8 -64.9 20.8 -63.9C25.8 -63 32.7 -66.4 37.4 -64.8C42.1 -63.1 44.4 -57.2 48.8 -54.2C53.2 -51.1 60.7 -50.4 63.9 -46.4C67.1 -42.4 65.9 -35.3 68.1 -30.3C70.3 -25.3 76.3 -21.4 76.9 -16.4C77.6 -11.3 73.1 -5.2 72 0Z' fill='url(%23g)'/%3E%3Cg fill='%235d6b8e' stroke='%235d6b8e' stroke-linejoin='round' opacity='.6'%3E%3Cpath d='M8 -30L38 -18L44 16' fill='none' stroke-width='6'/%3E%3Cpath d='M13.2 -48.3C17.3 -47.2 21.7 -40.8 23.3 -36.4C24.9 -32 24.7 -25.5 22.6 -22C20.5 -18.4 15.1 -16.2 10.6 -15.2C6 -14.1 -1.3 -13 -4.8 -15.6C-8.3 -18.2 -10.9 -26.4 -10.3 -31C-9.7 -35.6 -5.3 -40.2 -1.4 -43.1C2.6 -46 9.1 -49.4 13.2 -48.3ZM54.2 -4.4C50.8 -0.5 43.1 1.3 37.5 1.2C32 1.1 24.1 -1.2 21.1 -5.2C18 -9.1 17.8 -17.6 19.2 -22.8C20.7 -27.9 25.1 -33.7 29.8 -36.1C34.6 -38.5 43 -39.5 47.8 -37.2C52.6 -34.8 57.4 -27.6 58.4 -22.2C59.5 -16.7 57.7 -8.3 54.2 -4.4ZM31.7 6.2C33.8 2.9 39.8 -0.9 44 -1C48.2 -1.1 54.5 2.2 57 5.6C59.5 9 59.7 15.1 58.7 19.3C57.7 23.5 54.8 28.9 51.2 30.8C47.6 32.6 40.4 32.4 37.1 30.4C33.8 28.4 32.2 23 31.3 18.9C30.4 14.9 29.6 9.6 31.7 6.2Z' stroke-width='3'/%3E%3C/g%3E%3Ccircle cx='8' cy='-30' r='12.8' fill='url(%23l)'/%3E%3Ccircle cx='38' cy='-18' r='15' fill='url(%23l)'/%3E%3Ccircle cx='44' cy='16' r='11.3' fill='url(%23l)'/%3E%3Cpath fill='none' stroke='%23fff' stroke-width='4' stroke-linecap='round' stroke-opacity='.55' d='M38 -62Q60 -50 68 -28M66 22Q60 46 40 60M-6 72Q-30 74 -46 62M-70 -20Q-68 -46 -48 -60'/%3E%3C/svg%3E");
+  display: none;
+  position: absolute;
+  left: calc(var(--x) - var(--size) / 2);
+  top: calc(var(--y) - var(--size) / 2);
+  width: var(--size);
+  height: var(--size);
+  rotate: var(--face);
+  background: var(--cell-one) center / 100% 100% no-repeat;
+  animation:
+    close-in 1.7s ease-out,
+    knead var(--beat, 4.2s) ease-in-out infinite alternate;
 }
-#edge[data-edge="hunted"]::after {
-  inset: 0;
-  background: radial-gradient(ellipse 50% 50% at center, transparent 64%, rgba(176, 214, 255, 0.5) 100%, rgba(232, 244, 255, 0.92) 134%);
-  animation: creep 0.55s ease-out;
+#edge i:nth-child(even) {
+  background-image: var(--cell-two);
+}
+#edge[data-edge="hunted"] i {
+  display: block;
+}
+#edge i:nth-child(1) {
+  --x: -5vmin;
+  --y: 48%;
+  --size: 54vmin;
+  --face: 0deg;
+}
+#edge i:nth-child(2) {
+  --x: calc(100% + 7vmin);
+  --y: 36%;
+  --size: 58vmin;
+  --face: 180deg;
+  --beat: 3.6s;
+}
+#edge i:nth-child(3) {
+  --x: 4%;
+  --y: calc(100% + 1vmin);
+  --size: 60vmin;
+  --face: -40deg;
+  --beat: 5.1s;
+}
+#edge i:nth-child(4) {
+  --x: calc(100% + 5vmin);
+  --y: 68%;
+  --size: 42vmin;
+  --face: 165deg;
+  --beat: 4.7s;
+}
+#edge i:nth-child(5) {
+  --x: 22%;
+  --y: -9vmin;
+  --size: 40vmin;
+  --face: 80deg;
+  --beat: 4.5s;
+}
+#edge i:nth-child(6) {
+  --x: 79%;
+  --y: -11vmin;
+  --size: 46vmin;
+  --face: 105deg;
+  --beat: 5.4s;
+}
+#edge i:nth-child(7) {
+  --x: 27%;
+  --y: calc(100% + 12vmin);
+  --size: 46vmin;
+  --face: -80deg;
+  --beat: 3.9s;
+}
+#edge i:nth-child(8) {
+  --x: 71%;
+  --y: calc(100% + 13vmin);
+  --size: 44vmin;
+  --face: -110deg;
+  --beat: 4.4s;
+}
+/* Upright, the map, the banner and the count have the top: the two up there go down the sides. */
+@media (max-aspect-ratio: 1/1) {
+  #edge i:nth-child(5) {
+    --x: -9vmin;
+    --y: 25%;
+    --face: 10deg;
+  }
+  #edge i:nth-child(6) {
+    --x: calc(100% + 10vmin);
+    --y: 17%;
+    --face: 170deg;
+  }
+}
+/* From further out, further in than they stay, and back. */
+@keyframes close-in {
+  from {
+    transform: translateX(-45%);
+  }
+  40% {
+    transform: translateX(17%);
+  }
+}
+@keyframes knead {
+  from {
+    scale: 0.95 1.05;
+  }
+  to {
+    scale: 1.07 0.94;
+  }
 }
 @keyframes drift {
   to {
@@ -801,14 +898,11 @@ input.tag:focus {
     scale: 1 1.28;
   }
 }
-@keyframes creep {
-  from {
-    transform: scale(1.3);
-  }
-}
-
-/* A hit, short and from the border. Who it was is told by colour and by shape: claws, a germ; a cold burst, the body; a wave from below, the fever. */
+/* A hit: short, and at the border it came from, which --from-x and --from-y tell (-1 to 1). Who it was is told by colour and by shape: a claw, a germ;
+   a cold burst, the body; a wave from below, the fever. */
 #flash {
+  --from-x: 0;
+  --from-y: 1;
   opacity: 0;
 }
 #flash::before {
@@ -820,14 +914,12 @@ input.tag:focus {
   --claws: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100' viewBox='0 0 100 100'%3E%3Cpath fill='%23ff2e93' stroke='%23ffd0e6' stroke-width='.8' d='M46 0Q63 40 100 62Q75 29 46 0ZM20 8Q44 61 94 92Q60 47 20 8ZM4 40Q21 79 58 100Q33 68 4 40Z'/%3E%3C/svg%3E");
   --size: min(44vmin, 38vw);
   background:
-    var(--claws) right -2% top 18% / var(--size) var(--size) no-repeat,
-    var(--claws) left -2% top 46% / var(--size) var(--size) no-repeat,
-    radial-gradient(ellipse 50% 50% at center, transparent 70%, rgba(255, 46, 147, 0.7) 122%);
+    var(--claws) calc(50% + var(--from-x) * 52%) calc(50% + var(--from-y) * 52%) / var(--size) var(--size) no-repeat,
+    radial-gradient(ellipse 68% 68% at calc(50% - var(--from-x) * 30%) calc(50% - var(--from-y) * 30%), transparent 62%, rgba(255, 46, 147, 0.8) 126%);
 }
+/* Soft and white, on the side it came from. Spikes round the picture read as ice. */
 #flash[data-by="body"]::before {
-  background:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 200' preserveAspectRatio='none'%3E%3Cpath fill='%239fd4ff' fill-opacity='.85' d='M2 -2L14 17L10 -2ZM20 -2L30 19L25 -2ZM31 -2L41 16L40 -2ZM41 -2L48 11L49 -2ZM56 -2L65 27L62 -2ZM71 -2L76 10L80 -2ZM83 -2L86 9L88 -2ZM96 -2L101 27L106 -2ZM113 -2L113 44L121 -2ZM127 -2L124 43L136 -2ZM145 -2L145 12L152 -2ZM155 -2L151 24L162 -2ZM169 -2L158 38L176 -2ZM181 -2L178 14L187 -2ZM204 1L193 10L204 11ZM204 13L184 23L204 18ZM204 28L167 43L204 33ZM204 37L158 54L204 43ZM204 52L183 60L204 58ZM204 64L185 70L204 70ZM204 79L184 84L204 84ZM204 94L172 99L204 102ZM204 111L159 111L204 119ZM204 123L176 123L204 129ZM204 133L182 132L204 139ZM204 142L188 142L204 149ZM204 153L184 151L204 160ZM204 166L159 153L204 172ZM204 178L193 178L204 186ZM197 202L185 182L191 202ZM185 202L164 159L178 202ZM174 202L162 182L164 202ZM160 202L151 183L153 202ZM148 202L139 174L141 202ZM132 202L126 184L124 202ZM121 202L114 172L112 202ZM105 202L100 160L96 202ZM89 202L87 183L82 202ZM76 202L76 167L67 202ZM61 202L67 156L53 202ZM46 202L53 165L40 202ZM33 202L35 182L25 202ZM18 202L30 163L9 202ZM-2 199L41 174L-2 189ZM-2 183L20 171L-2 176ZM-2 171L41 152L-2 161ZM-2 158L17 149L-2 149ZM-2 147L15 140L-2 139ZM-2 135L17 128L-2 127ZM-2 120L26 114L-2 112ZM-2 106L38 101L-2 98ZM-2 95L11 93L-2 90ZM-2 85L26 85L-2 79ZM-2 77L13 75L-2 69ZM-2 62L43 68L-2 57ZM-2 50L32 56L-2 44ZM-2 35L23 40L-2 27ZM-2 26L12 27L-2 18ZM-2 10L13 12L-2 0Z'/%3E%3Cpath fill='%23f4fbff' d='M2 -2L12 12L10 -2ZM20 -2L28 14L25 -2ZM31 -2L39 12L40 -2ZM41 -2L47 8L49 -2ZM56 -2L63 20L62 -2ZM71 -2L76 7L80 -2ZM83 -2L86 7L88 -2ZM96 -2L101 20L106 -2ZM113 -2L114 32L121 -2ZM127 -2L126 32L136 -2ZM145 -2L146 8L152 -2ZM155 -2L153 17L162 -2ZM169 -2L162 28L176 -2ZM181 -2L179 10L187 -2ZM204 1L196 9L204 11ZM204 13L189 21L204 18ZM204 28L176 40L204 33ZM204 37L170 50L204 43ZM204 52L188 58L204 58ZM204 64L189 69L204 70ZM204 79L189 83L204 84ZM204 94L180 98L204 102ZM204 111L170 112L204 119ZM204 123L183 123L204 129ZM204 133L187 134L204 139ZM204 142L191 143L204 149ZM204 153L189 153L204 160ZM204 166L171 158L204 172ZM204 178L195 179L204 186ZM197 202L188 187L191 202ZM185 202L169 170L178 202ZM174 202L164 187L164 202ZM160 202L153 188L153 202ZM148 202L140 181L141 202ZM132 202L126 189L124 202ZM121 202L115 179L112 202ZM105 202L100 171L96 202ZM89 202L87 187L82 202ZM76 202L75 176L67 202ZM61 202L64 168L53 202ZM46 202L51 175L40 202ZM33 202L34 187L25 202ZM18 202L26 173L9 202ZM-2 199L30 179L-2 189ZM-2 183L14 173L-2 176ZM-2 171L30 156L-2 161ZM-2 158L12 150L-2 149ZM-2 147L11 141L-2 139ZM-2 135L13 129L-2 127ZM-2 120L19 114L-2 112ZM-2 106L28 101L-2 98ZM-2 95L8 93L-2 90ZM-2 85L19 84L-2 79ZM-2 77L9 74L-2 69ZM-2 62L31 66L-2 57ZM-2 50L23 54L-2 44ZM-2 35L17 38L-2 27ZM-2 26L9 25L-2 18ZM-2 10L10 10L-2 0Z'/%3E%3C/svg%3E") center / 100% 100% no-repeat,
-    radial-gradient(ellipse 50% 50% at center, transparent 72%, rgba(190, 226, 255, 0.72) 124%);
+  background: radial-gradient(ellipse 62% 62% at calc(50% - var(--from-x) * 26%) calc(50% - var(--from-y) * 26%), transparent 58%, rgba(244, 251, 255, 0.92) 122%);
 }
 #flash[data-by="fever"]::before {
   background:
@@ -841,23 +933,82 @@ input.tag:focus {
   }
 }
 
+/* The corner map: a window of the land round the player. Its ring turns orange while they stand in the fire. */
 #body {
+  --ring: rgba(255, 255, 255, 0.55);
   position: absolute;
   left: calc(var(--l) + 2.5 * var(--h));
   top: calc(var(--t) + 2.5 * var(--h));
-  width: calc(14 * var(--h));
-  height: calc(24 * var(--h));
-  border-radius: 40%;
-  filter: drop-shadow(0 0 calc(0.5 * var(--h)) rgba(28, 11, 38, 0.9));
+  width: calc(19 * var(--h));
+  height: calc(19 * var(--h));
   transform-origin: 0 0;
-  transition: transform 0.35s var(--spring);
+  transition: scale 0.35s var(--spring);
 }
 #body canvas {
+  display: block;
   width: 100%;
   height: 100%;
+  border-radius: 13%;
+  box-shadow:
+    0 0 0 max(1.5px, calc(0.28 * var(--h))) var(--ring),
+    0 0 0 max(4.5px, calc(0.85 * var(--h))) var(--ink),
+    0 calc(1 * var(--h)) calc(2.4 * var(--h)) rgba(28, 11, 38, 0.55);
 }
+#body.burning {
+  --ring: var(--fever);
+}
+/* At the upper corner: the clock has the lower edge. */
 #body kbd {
-  margin: calc(0.6 * var(--h)) auto 0;
+  position: absolute;
+  right: 0;
+  top: 0;
+  translate: 35% -35%;
+}
+/* Seconds until the circle closes in, and while it does, in the colour of the fire. */
+.clock {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.12em;
+  width: max-content;
+  padding: 0.05em 0.35em 0.1em;
+  border-radius: 1em;
+  font-size: max(15px, calc(2.9 * var(--h)));
+  font-weight: 900;
+  line-height: 1.15;
+  pointer-events: none;
+}
+.clock b {
+  font-weight: 900;
+}
+.clock span {
+  font-size: 0.68em;
+  font-weight: 800;
+}
+.clock .icon {
+  width: 1.05em;
+  height: 1.05em;
+  fill: var(--fever);
+  stroke: var(--ink);
+  stroke-width: 4.5;
+  paint-order: stroke fill;
+  overflow: visible;
+}
+.clock.closing {
+  background: var(--fever);
+  color: var(--ink);
+  -webkit-text-stroke: 0;
+  box-shadow: 0 0 0 max(2px, calc(0.45 * var(--h))) var(--ink);
+}
+.clock.closing .icon {
+  fill: var(--ink);
+  stroke: none;
+}
+#body .clock {
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  translate: -50% -42%;
 }
 
 #left {
@@ -879,6 +1030,27 @@ input.tag:focus {
 }
 .watching #left {
   opacity: 0.8;
+}
+/* One's own kills, from the first one on. */
+#left .kills {
+  position: absolute;
+  right: 0;
+  top: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.2em;
+  color: var(--foe);
+  font-size: 0.72em;
+}
+#left .kills .icon {
+  stroke-width: 4.5;
+}
+#left .kills[hidden] {
+  display: none;
+}
+/* It is over: nothing is left on the screen but how it ended. */
+#hud.finish > :not(#voice) {
+  display: none !important;
 }
 
 /* What lasts for a while, and how much longer. */
@@ -955,6 +1127,10 @@ input.tag:focus {
 #banner:not([hidden]) ~ #voice {
   top: calc(var(--t) + 19.5 * var(--h));
 }
+#voice,
+#banner {
+  text-wrap: balance;
+}
 #voice b {
   display: block;
   font-weight: 900;
@@ -976,7 +1152,7 @@ input.tag:focus {
   font-size: calc(9 * var(--h));
 }
 #voice[data-kind="kill"] b {
-  font-size: calc(7.4 * var(--h));
+  font-size: calc(5.4 * var(--h));
 }
 #voice[data-kind="level"] b {
   color: var(--you);
@@ -1085,7 +1261,8 @@ kbd {
 
 #btn-attack,
 #btn-trait,
-#btn-dash {
+#btn-dash,
+#btn-jump {
   position: absolute;
   right: calc(var(--r) + var(--x) * var(--h));
   bottom: calc(var(--b) + var(--y) * var(--h));
@@ -1138,35 +1315,34 @@ kbd {
   --s: 12;
   --fill: var(--foe);
 }
-/* A name is there until its owner has used the thing once, and again while it is being explained. The key stays. */
-#hud .known:not(.pointed, .loaded, .chasing) .name,
+/* With keys it is the space bar, as everywhere. Thumbs need something to press. */
+#btn-jump {
+  display: none;
+}
+/* A name is there until its owner has used the thing once, and again while it is being explained. The key stays. The attack always has one: it changes with what
+   one finds, and without a word nobody knew after the last shot whether they could still fight. */
+#hud .known:not(#btn-attack, .pointed) .name,
 .later:not(.pointed),
-.needle :is(#btn-attack, #btn-trait, #btn-dash, #left, #body),
-.watching :is(#btn-act, #btn-attack, #btn-trait, #btn-dash, #stick) {
+.needle :is(#btn-attack, #btn-trait, #btn-dash, #btn-jump, #left),
+.air :is(#btn-attack, #btn-trait, #btn-dash, #btn-jump),
+.watching :is(#btn-act, #btn-attack, #btn-trait, #btn-dash, #btn-jump, #stick) {
   visibility: hidden;
-}
-/* What one has found keeps its name: a lightning bolt in place of the attack said nothing to anybody. */
-#btn-attack:not(.pointed, .loaded, .chasing) .name {
-  visibility: hidden;
-}
-/* Not "visible": the name went on floating there while the button itself was hidden. */
-.touch #btn-attack:not(.known) .name {
-  visibility: inherit;
 }
 /* Still filling up again. */
 #hud .waiting {
   background: linear-gradient(to top, var(--cell) calc(var(--p) * 100%), var(--deep) 0);
   color: rgba(255, 255, 255, 0.45);
 }
-/* What is left of a found weapon. */
-.loaded::after {
-  content: "";
-  position: absolute;
-  inset: calc(-1.7 * var(--h));
-  border-radius: 50%;
-  padding: calc(1 * var(--h));
-  background: conic-gradient(#ffd86b calc(var(--p) * 360deg), rgba(28, 11, 38, 0.6) 0);
-  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+/* How often a found weapon can still be used. */
+#hud #btn-attack.loaded .count {
+  display: block;
+  left: 88%;
+  top: 6%;
+  transform: translate(-50%, -50%);
+  color: var(--item);
+  font-size: max(18px, calc(4.2 * var(--h)));
+  font-weight: 900;
+  line-height: 1;
 }
 .pointed {
   animation: point 0.85s ease-in-out infinite alternate;
@@ -1178,6 +1354,8 @@ kbd {
 }
 #body.pointed {
   scale: 1.15;
+  animation: none;
+  --ring: var(--you);
 }
 #out {
   z-index: 1;
@@ -1215,6 +1393,13 @@ kbd {
 .touch #hud #btn-attack .name {
   bottom: 9%;
   margin: 0;
+  width: min-content;
+  line-height: 1;
+  text-align: center;
+  white-space: normal;
+}
+.touch #btn-attack.loaded .icon {
+  translate: 0 -30%;
 }
 .touch #btn-trait {
   --x: 34;
@@ -1222,9 +1407,15 @@ kbd {
   --s: 15;
 }
 .touch #btn-dash {
-  --x: 14;
-  --y: 37;
-  --s: 14;
+  --x: 19;
+  --y: 36;
+  --s: 13;
+}
+.touch #btn-jump {
+  --x: 3.5;
+  --y: 35;
+  --s: 13;
+  display: grid;
 }
 .touch #btn-act {
   --fill: #86b80d;
@@ -1262,76 +1453,61 @@ kbd {
 .touch #btn-act.off {
   opacity: 0;
 }
-/* An empty ring until there is somebody to hit. */
-.touch #hud:not(.locked) #btn-attack:not(.pointed) {
+/* An empty ring until there is somebody to hit. With keys only while something else is more urgent: "Why is Attack still pink when I am told to hide?" */
+.touch #hud:not(.locked) #btn-attack:not(.pointed),
+#hud.flee:not(.locked) #btn-attack:not(.pointed) {
   --fill: rgba(28, 11, 38, 0.35);
   box-shadow: inset 0 0 0 calc(0.8 * var(--h)) rgba(255, 46, 147, 0.85);
   background: var(--fill);
 }
+/* A phone is small, and held further from the eye than its size asks for. */
 .touch #body {
-  width: calc(16 * var(--h));
-  height: calc(28 * var(--h));
+  width: calc(26 * var(--h));
+  height: calc(26 * var(--h));
 }
 
-/* The body, large: where everybody is, and where to go. */
+/* The whole body, large: where everybody is, and where to go. It lies on the match, which goes on behind it. */
 #bodymap {
   position: absolute;
   inset: 0;
-  background: radial-gradient(circle at 50% 45%, rgba(56, 24, 77, 0.8), rgba(28, 11, 38, 0.95));
+  /* Nothing is put where a phone has its notch. client/ui/map.ts reads these. */
+  padding: var(--t) var(--r) var(--b) var(--l);
+  background: radial-gradient(circle at 50% 45%, rgba(46, 19, 62, 0.86), rgba(20, 7, 28, 0.94));
 }
 #bodymap h2 {
   position: absolute;
   left: calc(var(--l) + 4 * var(--h));
-  top: calc(var(--t) + 4 * var(--h));
+  bottom: calc(var(--b) + 4 * var(--h));
   width: max-content;
   font-size: max(20px, calc(5.4 * var(--h)));
   font-weight: 900;
   line-height: 1.1;
+  pointer-events: none;
+}
+#bodymap h2 span {
+  display: block;
+  font-size: max(16px, 0.6em);
 }
 #bodymap canvas {
   position: absolute;
-  left: 50%;
-  top: 4vh;
-  height: 92vh;
-  width: 56vh;
-  max-width: 100vw;
-  translate: -50% 0;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: crosshair;
 }
-.map-open :is(#btn-act, #btn-attack, #btn-trait, #btn-dash, #left, #voice, #banner, #edge, #body, #marks, #look-hint) {
+#bodymap canvas.dragged {
+  cursor: grabbing;
+}
+#bodymap .clock {
+  position: absolute;
+  right: calc(var(--r) + 3 * var(--h));
+  bottom: calc(var(--b) + 3 * var(--h));
+  font-size: max(17px, calc(4.4 * var(--h)));
+}
+.map-open :is(#btn-act, #btn-attack, #btn-trait, #btn-dash, #btn-jump, #left, #voice, #banner, #edge, #body, #marks, #look-hint) {
   visibility: hidden;
 }
-.organ {
-  position: absolute;
-  left: 0;
-  top: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0 0.5em;
-  max-width: 44vw;
-  padding: 0.3em 0.4em;
-  font-size: max(17px, calc(4 * var(--h)));
-  font-weight: 900;
-  text-align: left;
-  border-radius: 1em;
-}
-.organ small {
-  flex-basis: 100%;
-  font-size: max(14px, 0.62em);
-  color: var(--fever);
-}
-.organ small:empty {
-  display: none;
-}
-.organ[data-state="closed"] b {
-  color: var(--fever);
-}
-@media (hover: hover) {
-  .organ:hover b {
-    color: var(--you);
-  }
-}
-
 /* ---------- Film, messages, settings ---------- */
 
 #opening p {
@@ -1647,20 +1823,20 @@ kbd {
 
   #body,
   .touch #body {
-    width: calc(11 * var(--h));
-    height: calc(19 * var(--h));
+    width: calc(18 * var(--h));
+    height: calc(18 * var(--h));
   }
-  /* Under the small body, which is as wide as a third of the screen. */
+  /* Under the corner map and its clock. */
   #banner {
-    top: calc(var(--t) + 23 * var(--h));
+    top: calc(var(--t) + 25 * var(--h));
     max-width: 92vw;
     font-size: calc(4.6 * var(--h));
   }
   #voice {
-    top: calc(var(--t) + 23 * var(--h));
+    top: calc(var(--t) + 25 * var(--h));
   }
   #banner:not([hidden]) ~ #voice {
-    top: calc(var(--t) + 36 * var(--h));
+    top: calc(var(--t) + 43 * var(--h));
   }
   #voice b,
   #voice[data-kind="kill"] b {
@@ -1689,24 +1865,40 @@ kbd {
   .touch #hud #btn-act .name {
     font-size: max(13px, calc(2.4 * var(--h)));
   }
-  .touch #btn-trait {
-    --x: 20;
-    --y: 21;
-    --s: 10.5;
-  }
   .touch #btn-dash {
+    --x: 14;
+    --y: 24.5;
+    --s: 9;
+  }
+  .touch #btn-jump {
+    --x: 3;
+    --y: 25;
+    --s: 9;
+  }
+  /* All at the right edge: further in it lay over the player's own bar. */
+  .touch #btn-trait {
     --x: 5;
-    --y: 26;
-    --s: 10;
+    --y: 36.5;
+    --s: 10.5;
   }
   #notice {
     top: calc(var(--t) + 12 * var(--h));
     max-width: 96vw;
   }
-  #bodymap canvas {
-    top: 12vh;
-    height: 76vh;
-    width: 100vw;
+  /* Between the two buttons and under the feet, where an upright screen has room. */
+  #bodymap h2 {
+    left: 50%;
+    bottom: auto;
+    top: calc(var(--t) + 3 * var(--h));
+    translate: -50% 0;
+    font-size: calc(4.6 * var(--h));
+    line-height: max(44px, calc(8.2 * var(--h)));
+    white-space: nowrap;
+  }
+  #bodymap .clock {
+    right: auto;
+    left: 50%;
+    translate: -50% 0;
   }
   #settings[open] {
     grid-template-columns: minmax(0, 1fr);
@@ -1721,6 +1913,7 @@ kbd {
 @media (prefers-reduced-motion: reduce) {
   #edge::before,
   #edge::after,
+  #edge i,
   #faint,
   #btn-act.busy .name,
   .pointed,

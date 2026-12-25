@@ -2,7 +2,8 @@ import type { ItemKind, WeaponId } from "../shared/items.ts";
 import type { V3 } from "../shared/math.ts";
 import type { Life, Mood, ShotKind } from "../shared/protocol.ts";
 import type { Germ, ImmuneKind } from "../shared/rules.ts";
-import type { OrganId, Where } from "../shared/world.ts";
+import type { Circle } from "../shared/fever.ts";
+import type { PlaceId, Where } from "../shared/land.ts";
 
 /** What the game loop hands to everything that draws, once per frame. Positions are already smoothed. */
 
@@ -82,20 +83,14 @@ export type Burst =
   | { kind: "crit" | "heal" | "take" | "death" | "revive" | "cross"; at: V3; side: Side }
   | { kind: "hit" | "squish"; at: V3; side: Doer }
   | { kind: "lysis"; at: V3; size: number; side: Doer }
-  /** Rings that close in on the spot in a wall to go through. `urgent`: because the organ burns. */
-  | { kind: "door"; at: V3; urgent: boolean }
   | { kind: "acid" | "clot" | "sprout" | "engulf"; at: V3; radius: number; side: Side }
   | { kind: "cloud"; at: V3; dir: V3; range: number; arc: number; side: Side }
   | { kind: "lash" | "arc"; pts: V3[]; side: Side };
 
 // ---------- HUD ----------
 
-export type Place =
-  | { in: "needle" }
-  | { in: "trunk" }
-  | { in: "blood"; organ: OrganId }
-  | { in: "tissue"; organ: OrganId }
-  | { in: "cell"; organ: OrganId };
+/** Where the player is: still in the needle, on the way down, on the land or in a cell. `at` is the place with a name, or null between them. */
+export type Place = { in: "needle" | "air" | "land" | "cell"; at: PlaceId | null };
 
 /** A sign in the world, already projected. x and y are CSS pixels; `edge` means it is out of view and x, y sit at the screen's border. */
 export type Marker = { x: number; y: number; dist: number; edge: boolean } & (
@@ -110,21 +105,54 @@ export type Marker = { x: number; y: number; dist: number; edge: boolean } & (
   | { kind: "white"; id: number; mood: ImmuneState["mood"]; name: string | null; line: string | null }
   /** The nearest enemy, while none is on the screen. */
   | { kind: "scent" }
-  /** The cell that the action button means. */
-  | { kind: "cell" }
-  /** Where the germ gets out of the blood. */
-  | { kind: "exit"; organ: OrganId }
+  /** The cell that the action button means. `hide`: to get away from something, so it says where that is and how far. */
+  | { kind: "cell"; hide: boolean }
+  /** The nearest thing worth taking. */
+  | { kind: "item"; name: string }
+  /** The way back into the circle, or into the next one. */
+  | { kind: "safe" }
+  /** The name of a place, while one comes down from the needle. `near`: the germ is right above it. `aimed`: a click now means that one. */
+  | { kind: "place"; name: string; near: boolean; aimed: boolean }
+  /** What the player has marked on the map for themselves, with the name of the place, if it is one. */
+  | { kind: "pin"; name: string | null }
   /** The player's own germ, named for the first moments. */
   | { kind: "you" }
   | { kind: "spore"; name: string }
   | { kind: "ping"; name: string }
 );
 
-export type OrganStatus = "open" | "closing" | "closed" | "last";
+/** What the maps show, small and large. Everything in units of the land: x to the right, z down. */
+export interface MapState {
+  /** The player, or whoever they watch, and which way they look: yaw as everywhere, 0 is up on the map and it grows to the left. */
+  me: { x: number; z: number; yaw: number } | null;
+  /** The circle as it is now, or null while it holds the whole body, and the one it shrinks into next. */
+  circle: Circle | null;
+  next: Circle | null;
+  /** For somebody outside of the next circle: the corners of the way into it. Null for whoever is in it, and as long as it is not known. */
+  way: readonly { x: number; z: number }[] | null;
+  /** Seconds until the circle begins to close in, or until it has. Null when there is nothing more to come. */
+  timer: { closing: boolean; seconds: number } | null;
+  mates: { name: string; x: number; z: number; /** A spore that can be woken. */ down: boolean }[];
+  /** Spots the team has marked. */
+  pings: { x: number; z: number }[];
+  /** Enemies near by who have just attacked, and how long ago: 0 now, 1 long enough to be forgotten. */
+  noises: { x: number; z: number; age: number }[];
+  /** The way of the needle, and how far it has come, 0..1. Only while the player rides in it or has just jumped. */
+  flight: { from: { x: number; z: number }; to: { x: number; z: number }; at: number } | null;
+  /** What the player has marked for themselves. */
+  pin: { x: number; z: number } | null;
+  /** Where the airdrop comes down, or has just come down. */
+  drop: { x: number; z: number } | null;
+}
+
 export interface HudState {
   /** Null while watching. */
   self: {
     germ: Germ;
+    /** Somebody holds it, and it cannot run. */
+    held: boolean;
+    /** The name of what it has just picked up. */
+    got: string | null;
     health: number;
     maxHealth: number;
     membrane: number;
@@ -142,14 +170,14 @@ export interface HudState {
   aim: "none" | "far" | "near" | null;
   /** The germ is on its way to somebody, and not there yet. */
   chasing: boolean;
+  /** The attack button calls: there is somebody in reach, and nothing more urgent to do. */
+  strike: boolean;
+  /** How many the player has killed. */
+  kills: number;
   alive: number;
-  /** The next thing the fever does, for the map. */
-  next: { seconds: number; organs: readonly OrganId[] } | null;
   /** What lasts for a while, and how much longer. Only the most urgent of them. */
-  banner: { kind: "closing" | "burning" | "hunted" | "ride"; text: string; line: string | null; seconds: number | null } | null;
-  organs: Record<OrganId, OrganStatus>;
-  /** Everyone's place on the body map: 0..1 along the loop, or in an organ. `goal` is where the germ is on its way to. */
-  map: { me: MapSpot | null; goal: OrganId | null; mates: { name: string; spot: MapSpot }[]; /** Spots the team has marked. */ pings: MapSpot[] };
+  banner: { kind: "closing" | "burning" | "hunted"; text: string; line: string | null; seconds: number | null } | null;
+  map: MapState;
   markers: Marker[];
   /** The player's own germ on the screen. */
   body: { x: number; y: number; r: number } | null;
@@ -157,7 +185,7 @@ export interface HudState {
   act: {
     /** One or two words. */
     word: string;
-    icon: "enter" | "leave" | "out" | "wake" | "dash";
+    icon: "enter" | "leave" | "wake" | "dash";
     /** `quiet`: possible, but not what most people want now. */
     tone: "main" | "quiet" | "urgent";
     /** The germ is at it. */
@@ -166,5 +194,3 @@ export interface HudState {
   /** Set while not playing. `over`: for good, a spore may still be woken. `again`: another match can be had at once. */
   out: { title: string; text: string; over: boolean; again: boolean } | null;
 }
-/** `loop` is 0..1 along the large vessels, starting at the heart. `u` and `v` (-1..1) are the place inside the organ. */
-export type MapSpot = { organ: OrganId; u: number; v: number } | { organ: null; loop: number };

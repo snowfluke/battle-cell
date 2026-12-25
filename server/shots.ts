@@ -1,7 +1,7 @@
 import { gap, len3, type V3 } from "../shared/math.ts";
 import type { ShotKind, ShotSnap } from "../shared/protocol.ts";
 import { DT } from "../shared/rules.ts";
-import type { Where } from "../shared/world.ts";
+import { OPEN, type Where } from "../shared/land.ts";
 import { WEAPONS } from "../shared/items.ts";
 import type { Fighter } from "./fighter.ts";
 import type { ImmuneCell } from "./immune.ts";
@@ -24,6 +24,8 @@ export interface Shot extends V3 {
   /** For things that cut through: who has been hit on this leg. */
   hit: Set<Prey>;
   back: boolean;
+  /** Units by which the ground has lifted it so far. */
+  lifted: number;
 }
 /** A cloud of acid that hangs where it burst. */
 interface Cloud extends V3 {
@@ -33,6 +35,9 @@ interface Cloud extends V3 {
   dps: number;
   left: number;
 }
+/** Units over the ground at which shots fly at least, and by how much bumps may lift one: what is higher also hides whoever is behind it. */
+const SKIM = 0.7;
+const BUMPS = 3.2;
 const SIZE: Record<ShotKind, number> = { virion: 0.5, toxin: 0.5, sickle: 1.4, acid: 0.9, phage: 0.5, clot: 0.8 };
 
 export class Shots {
@@ -45,8 +50,8 @@ export class Shots {
     const b = from;
     const l = len3(dir.x, dir.y, dir.z) || 1;
     this.list.push({
-      id: this.nextId++ & 0xffff, kind, owner, where: b.where, x: b.x + (dir.x / l) * 1.2, y: b.y + (dir.y / l) * 1.2, z: b.z + (dir.z / l) * 1.2,
-      vx: (dir.x / l) * speed, vy: (dir.y / l) * speed, vz: (dir.z / l) * speed, dmg, life: range / speed, target, homing, hit: new Set(), back: false,
+      id: this.nextId++ & 0xffff, kind, owner, where: b.where, x: b.x + (dir.x / l) * 1.2, y: b.y + 0.5 + (dir.y / l) * 1.2, z: b.z + (dir.z / l) * 1.2,
+      vx: (dir.x / l) * speed, vy: (dir.y / l) * speed, vz: (dir.z / l) * speed, dmg, life: range / speed, target, homing, hit: new Set(), back: false, lifted: 0,
     });
   }
 
@@ -95,6 +100,14 @@ export class Shots {
       s.x += (s.vx * DT) / steps;
       s.y += (s.vy * DT) / steps;
       s.z += (s.vz * DT) / steps;
+      // They skim over the bumps of the ground, and only a slope stops them.
+      const under = s.where === OPEN ? match.space.land.floor(s.x, s.z) + SKIM - s.y : 0;
+      if (under > 0) {
+        s.lifted += under;
+        if (s.lifted > BUMPS && !s.back) return s.kind === "sickle" ? this.home(s) : this.end(s);
+        s.y += under;
+        if (s.vy < 0) s.vy *= 0.5;
+      }
       const size = SIZE[s.kind];
       for (const t of match.foesNear(s.owner, s, size, s.where)) {
         if (s.hit.has(t) || (past && !("germ" in t) && t.kind !== "twin")) continue;
@@ -106,15 +119,19 @@ export class Shots {
       }
       if (!s.back && match.space.clearance(s.where, s.x, s.y, s.z) < 0.15) {
         if (s.kind !== "sickle") return this.end(s);
-        // It bounces home instead of sticking in a wall.
-        s.back = true;
-        s.life = 2.5;
-        s.hit.clear();
+        return this.home(s);
       }
     }
     return true;
   }
 
+  /** A sickle cell bounces home instead of sticking in a wall. */
+  private home(s: Shot): true {
+    s.back = true;
+    s.life = 2.5;
+    s.hit.clear();
+    return true;
+  }
   /** What is left of a shot when it stops: a burst, or nothing. */
   private end(s: Shot): false {
     const { match } = this;

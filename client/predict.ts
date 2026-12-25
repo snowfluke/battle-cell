@@ -2,7 +2,7 @@ import { newBody, stepBody, type Body, type Input, type Limits } from "../shared
 import { len3, type V3 } from "../shared/math.ts";
 import type { SelfSnap } from "../shared/protocol.ts";
 import { DT } from "../shared/rules.ts";
-import type { Space } from "../shared/world.ts";
+import type { Space } from "../shared/land.ts";
 
 /** Corrections larger than this are shown at once; smaller ones are smoothed away. */
 const SNAP = 9;

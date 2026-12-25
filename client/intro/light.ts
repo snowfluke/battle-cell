@@ -33,7 +33,7 @@ float shadowAt(vec3 w, vec3 n) {
   float bias = 0.0016 + 0.004 * (1.0 - clamp(dot(n, uSun), 0.0, 1.0));
   float lit = 0.0;
   for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++)
-    lit += step(q.z - bias, texture(uShadowMap, q.xy + vec2(float(i) + 0.35 * float(j), float(j) - 0.35 * float(i)) * uShadowTexel * 3.2).r);
+    lit += step(q.z - bias, textureLod(uShadowMap, q.xy + vec2(float(i) + 0.35 * float(j), float(j) - 0.35 * float(i)) * uShadowTexel * 3.2, 0.0).r);
   return lit / 9.0;
 }
 float hash12(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }

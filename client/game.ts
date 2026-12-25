@@ -1,15 +1,16 @@
 import * as THREE from "three";
 import { Pilot, type Scene } from "../shared/act.ts";
-import { NO_MARK, canSee, cellMark } from "../shared/aim.ts";
-import { BTN, type Input } from "../shared/body.ts";
+import { ARM, LEVEL, NO_MARK, canSee, cellMark, leanAt } from "../shared/aim.ts";
+import { BODY_R, BTN, RUN, type Input } from "../shared/body.ts";
 import { FIGHT, Fight, type Candidate } from "../shared/fight.ts";
-import { circleAt, feverDps, feverHeat, organStatus, shutOrgans } from "../shared/fever.ts";
-import { WEAPONS, isWeapon, takes, type Item, type ItemKind } from "../shared/items.ts";
-import { angleDelta, clamp, gap, lookDir, pitchOf, smoothstep, yawOf, type V3 } from "../shared/math.ts";
-import { riderAt } from "../shared/needle.ts";
+import { circleAt, feverHeat, mustRun, nextCircle, safety, stepAt, timeToGo, willBurn } from "../shared/fever.ts";
+import { GLIDE_REACH, glideTo, needleAt, riderAt } from "../shared/flight.ts";
+import { WEAPONS, isWeapon, itemName, takes, type Item, type ItemKind } from "../shared/items.ts";
+import { OPEN, PLACES, type PlaceId, type Space, type Where } from "../shared/land.ts";
+import { angleDelta, clamp, gap, lerp, lookDir, pitchOf, smoothstep, yawOf, type V3 } from "../shared/math.ts";
 import { FLAG, encodeInput, type DeathCause, type FighterInfo, type FighterSnap, type GameEvent, type MatchMsg, type Snapshot } from "../shared/protocol.ts";
-import { ASSIST, BITE, DT, GERM, IMMUNE, LOW, ORGAN_TEXT, TICK_HZ, strain } from "../shared/rules.ts";
-import { ORGANS, TISSUE, TUBE, type OrganId, type Space, type Where } from "../shared/world.ts";
+import { ASSIST, BITE, DROP, DT, GERM, IMMUNE, LOW, PLACE_NAME, TICK_HZ, TRAIT, strain, type Germ } from "../shared/rules.ts";
+import { WayIn, along, straightInto, type Ways } from "../shared/ways.ts";
 import { Sounds } from "./audio.ts";
 import type { ChaseCamera } from "./camera.ts";
 import { IMMUNE_WORD, type Coach, type Thing } from "./coach.ts";
@@ -21,13 +22,15 @@ import type { Fx } from "./render/fx.ts";
 import type { GermsView } from "./render/germs-view.ts";
 import type { ImmuneView } from "./render/immune-view.ts";
 import type { ItemsView } from "./render/items-view.ts";
+import type { Beacon } from "./render/beacon.ts";
+import type { LandView } from "./render/land-view.ts";
 import type { NeedleView } from "./render/needle-view.ts";
 import { env } from "./render/shaders.ts";
+import type { Caster, Shadows } from "./render/shadows.ts";
 import type { ShotsView } from "./render/shots-view.ts";
-import type { WorldView } from "./render/world-view.ts";
 import type { Settings } from "./settings.ts";
 import { Signs, type Foe } from "./signs.ts";
-import type { Cause, Doer, GermState, HudState, ImmuneState, ItemState, MapSpot, OrganStatus, Place, ShotState, Side } from "./state.ts";
+import type { Cause, Doer, GermState, HudState, ImmuneState, ItemState, MapState, Place, ShotState, Side } from "./state.ts";
 import { Timeline } from "./timeline.ts";
 import { ordinal } from "./ui/dom.ts";
 import type { Hud } from "./ui/hud.ts";
@@ -37,7 +40,10 @@ export interface Stage {
   renderer: THREE.WebGLRenderer;
   scene: THREE.Scene;
   space: Space;
-  world: WorldView;
+  ways: Ways;
+  land: LandView;
+  shadows: Shadows;
+  beacon: Beacon;
   germs: GermsView;
   items: ItemsView;
   immune: ImmuneView;
@@ -53,16 +59,33 @@ export interface Stage {
   coach: Coach;
 }
 
-/** Units per second of the middle of the great vessels, for the red cells there. */
-const TORRENT = 150;
 /** How far the camera stays from the needle's tip. */
-const NEEDLE_ARM = 27;
-/** Seconds an organ has to stay open after the germ has got there, or it does not get off there by itself. */
-const WORTH_SECONDS = 38;
+const NEEDLE_ARM = 64;
+/** Units within which the way to the nearest enemy is shown when none is on the screen. Further off, the map shows who attacks. */
+const SCENT = 150;
+/** Units by which each germ is drawn higher than the ball that stands for it, so that it stands on the ground and not in it. */
+const STANDS: Record<Germ, number> = { virus: 0.55, bacterium: 0.2, fungus: 0.5, amoeba: 0.25, parasite: 0.3, prion: 0.6 };
+/** Units over the ground from which an airdrop falls, and seconds for which its light stays after it is down. */
+const AIRDROP = { high: 78, shows: 16 } as const;
+/** Which way on the land somebody runs who pushes like this and looks that way. */
+function ranBy({ mx, mz }: { mx: number; mz: number }, yaw: number): { x: number; z: number } | null {
+  const f = lookDir(yaw, 0);
+  return Math.hypot(mx, mz) < 0.3 ? null : { x: f.x * mz - f.z * mx, z: f.z * mz + f.x * mx };
+}
+/** Seconds in the needle for which a new player is only asked where to land. */
+const ASKED = 7;
+/** Units ahead on the way into the circle at which its sign stands. */
+const GUIDE = 45;
+/** Units per second downwards from which on a landing is one. */
+const FALL = 9;
+/** Units beyond which an enemy who shoots is not heard, and seconds for which one stays on the map. */
+const NOISE = { far: 170, stay: 3 } as const;
 /** How fast the view goes after whom the germ is fighting, in radians a second. */
 const FOLLOW = { top: 4.2, gain: 9 } as const;
-/** Units within which other germs show through whatever is in between, and at which that begins to fade. In a body this full one was near for half of the time, and in sight for a thirtieth. */
+/** Units within which other germs show through whatever is in between, and at which that begins to fade. */
 const VEIL = { fades: FIGHT.through, ends: FIGHT.away } as const;
+/** Units from a spot that was marked at which one is there. */
+const ARRIVED = 14;
 /** Seconds by which a press may come too early. */
 const EARLY = 0.6;
 /** Seconds for which whoever has hurt the player is named and pointed at. */
@@ -77,7 +100,6 @@ function culprit(w: DeathCause): string | null {
   if (w === "tcell") return "A killer T cell";
   return w === "neutrophil" || w === "macrophage" ? "A white cell" : null;
 }
-const burns = (organ: OrganId): string => `${ORGAN_TEXT[organ].name} ${organ === "lungs" ? "burn" : "burns"}`;
 
 export class Game {
   private readonly line: Timeline;
@@ -85,30 +107,34 @@ export class Game {
   private readonly signs: Signs;
   /** The action button, and what the germ does by itself. */
   private readonly pilot: Pilot;
-  /** What the server was last told about the organ picked on the map. */
-  private goal = -1;
+  /** What the player has marked on the map for themselves. `landing`: to come down at. */
+  private pin: { x: number; z: number; landing: boolean; /** The tick it was marked at, and how near the needle has come to it. */ since: number; least: number } | null = null;
   /** The germ that hurt the player last, and the white cell that did, and until when that is worth turning round for. */
   private hurtBy: { id: number; until: number } | null = null;
   private bitten: { id: number; until: number } | null = null;
   /** Whom the player hit last. If it goes into a cell, the button leads after it. */
   private fought: { id: number; until: number } | null = null;
   /** Whom the germ goes for, and how it gets there. */
-  private readonly fight = new Fight();
+  private readonly fight: Fight;
+  private readonly wayIn: WayIn;
+  /** Where the sign stands that leads into the circle. */
+  private guide: { x: number; z: number } | null = null;
+  /** The way into it, once it is time to go. */
+  private flight: MapState["way"] = null;
   private readonly info: FighterInfo[];
   private readonly items = new Map<number, Item>();
-  private readonly loop: number;
   private seq = 0;
   private due = 0;
   private cells = 0;
+  private kills: number;
   private readonly at = new THREE.Vector3();
-  private where: Where = TISSUE;
-  /** How far the blood in the great vessels has come. */
-  private drift = 0;
+  private where: Where = OPEN;
   private over = false;
-  /** When this germ left the needle. */
+  /** When this germ let go of the needle, and when it came down. */
   private outAt = Infinity;
-  /** Seconds until the next ring round the way out. */
-  private doorT = 0;
+  private downAt = Infinity;
+  /** How high the germ was when it left the ground. */
+  private tookOff = 0;
   /** Seconds for which a press of the action button still counts that came before it had anything to offer. */
   private early = 0;
   /** Seconds the picture still stands still, after a kill. */
@@ -125,8 +151,14 @@ export class Game {
   private readonly words = new Map<number, number>();
   private skipped = false;
   private cue = 0;
-  private readonly pings: { by: string; at: V3; /** In the same place, so a sign can point at it. */ near: boolean; until: number }[] = [];
-  private lastPlace = "";
+  private readonly pings: { by: string; at: V3; /** Near enough for a sign to point at it. */ near: boolean; until: number }[] = [];
+  private lastPlace: PlaceId | null = null;
+  /** The place the player is in, and since when. On a border it goes to and fro. */
+  private inPlace: { at: PlaceId | null; since: number } = { at: null, since: 0 };
+  /** Enemies who have just attacked near by, and when. */
+  private readonly noises = new Map<number, { x: number; z: number; at: number }>();
+  /** The step of the fever that has been told, and whether it was told that it closes in. */
+  private told: { step: number; closing: boolean } | null = null;
   private wasIn: Where | null = null;
   /** The cell the player has to themselves. */
   private alone: Where | null = null;
@@ -134,23 +166,25 @@ export class Game {
   private lastWeapon: ItemKind | null = null;
   /** How far each cell nearby is infected, eased, for its glow. */
   private readonly glow = new Map<number, number>();
-  private announced = new Set<string>();
   /** `help` is read all the time, so a change in the settings counts at once. */
   constructor(private readonly s: Stage, private readonly net: Net, private readonly m: MatchMsg, private readonly help: Readonly<Pick<Settings, "auto" | "turns">>) {
     s.space.burst.fill(0);
-    s.space.shut.fill(0);
-    s.space.leaving.fill(0);
     for (const c of m.burst) s.space.burst[c] = 1;
     for (const i of m.items) this.items.set(i.id, i);
     this.info = m.fighters;
     this.line = new Timeline(s.space);
     this.me = new Predictor(s.space);
     this.signs = new Signs();
-    this.pilot = new Pilot(s.space.world);
-    this.loop = Math.max(...s.space.world.data.tubes.map((t, i) => (t.kind === "trunk" ? s.space.world.tubeLength[i] : 0)));
+    this.pilot = new Pilot(s.ways);
+    this.fight = new Fight(s.ways);
+    this.wayIn = new WayIn(s.ways);
     s.controls.enabled = true;
-    s.controls.yaw = Math.PI * 0.75;
-    s.controls.pitch = -0.25;
+    // Along the way of the needle, and down at the land.
+    s.controls.yaw = yawOf(m.flight.to.x - m.flight.from.x, m.flight.to.z - m.flight.from.z);
+    s.controls.pitch = -0.62;
+    s.controls.leaning = 0;
+    this.drop = m.drop;
+    this.kills = m.kills;
     s.hud.visible(false);
     s.sounds.music(null, 0);
   }
@@ -196,13 +230,16 @@ export class Game {
           const white = e.by === null && e.w in IMMUNE;
           if (e.to === you) {
             const until = this.line.clock + NAMED * TICK_HZ;
-            if (e.by !== null) this.hurtBy = { id: e.by, until };
-            else if (white) {
-              const biter = this.line.latest?.immune.filter((c) => c.kind === e.w).sort((a, b) => Number(b.target === you) - Number(a.target === you) || gap(a, this.at) - gap(b, this.at))[0];
-              if (biter) this.bitten = { id: biter.id, until };
+            let from: V3 | null = null;
+            if (e.by !== null) {
+              this.hurtBy = { id: e.by, until };
+              from = this.line.latest?.fighters.find((f) => f.id === e.by) ?? null;
+            } else if (white) {
+              from = this.line.latest?.immune.filter((c) => c.kind === e.w).sort((a, b) => Number(b.target === you) - Number(a.target === you) || gap(a, this.at) - gap(b, this.at))[0] ?? null;
+              if (from) this.bitten = { id: (from as { id: number } & V3).id, until };
             }
             const cause: Cause = fever ? "fever" : e.by === null ? "body" : "foe";
-            hud.hurt(cause, clamp(e.dmg / 30, 0.15, 1));
+            hud.hurt(cause, clamp(e.dmg / 30, 0.15, 1), from);
             sounds.play(e.dmg > 14 ? "hurt1" : "hurt0", { gain: fever ? 0.5 : 0.9, rate: HURT_PITCH[cause] });
             if (!fever) chase.jolt(e.dmg / 50);
           }
@@ -229,6 +266,7 @@ export class Game {
           if (e.by === you && e.to !== you) {
             // The picture holds its breath for a moment. The match does not.
             this.hold = 0.09;
+            this.kills++;
             hud.hit("kill");
             hud.say("kill", `You killed ${victim.name}`);
             sounds.play("kill");
@@ -244,7 +282,7 @@ export class Game {
           break;
         }
         case "burst": {
-          const c = space.world.data.cells[e.cell];
+          const c = space.land.data.cells[e.cell];
           space.burst[e.cell] = 1;
           this.glow.delete(e.cell);
           const at = { x: c.p[0], y: c.p[1], z: c.p[2] };
@@ -291,6 +329,14 @@ export class Game {
         case "items":
           for (const i of e.list) this.items.set(i.id, i);
           break;
+        case "drop": {
+          this.drop = e;
+          const place = this.placeAt({ x: e.x, y: 0, z: e.z });
+          hud.say("news", "Airdrop", place && PLACE_NAME[place]);
+          sounds.play("take_weapon", { gain: 0.6 });
+          sounds.play("eject", { at: { x: e.x, y: AIRDROP.high, z: e.z }, range: 700 });
+          break;
+        }
         case "took": {
           const i = this.items.get(e.id);
           this.items.delete(e.id);
@@ -298,6 +344,7 @@ export class Game {
           fx.spawn({ kind: i.kind === "sugar" ? "heal" : "take", at: i, side: this.side(e.by) });
           if (e.by === you) {
             sounds.play(isWeapon(i.kind) ? "take_weapon" : i.kind === "sugar" ? "heal" : "membrane");
+            this.got = { name: itemName(i.kind), until: this.line.clock + 1.5 * TICK_HZ };
             if (!coach.knows(`item-${i.kind}`)) this.found = { kind: i.kind, until: this.line.clock + 14 * TICK_HZ };
           }
           break;
@@ -316,12 +363,10 @@ export class Game {
           break;
         case "ping": {
           const at = { x: e.x, y: e.y, z: e.z };
-          const { world } = this.s.space;
-          const organ = world.organAt(e.x, e.y, e.z);
-          const near = organ === world.organAt(this.at.x, this.at.y, this.at.z) && gap(at, this.at) < 200;
-          this.pings.push({ by: this.info[e.by].name, at, near, until: this.line.clock + (near ? 6 : 10) * TICK_HZ });
-          // The way to another organ leads through the blood, so an arrow straight at it would only mislead.
-          if (!near && organ >= 0) hud.say("news", `${e.by === you ? "You" : this.info[e.by].name}: ${ORGAN_TEXT[ORGANS[organ]].name}`);
+          const near = gap(at, this.at) < 200;
+          this.pings.push({ by: this.info[e.by].name, at, near, until: this.line.clock + (near ? 6 : 14) * TICK_HZ });
+          const place = this.placeAt(at);
+          if (!near && place) hud.say("news", `${e.by === you ? "You" : this.info[e.by].name}: ${PLACE_NAME[place]}`);
           sounds.play("tick");
           break;
         }
@@ -339,8 +384,8 @@ export class Game {
 
   frame(dt: number, now: number): void {
     const { s } = this;
+    this.step = dt;
     this.line.advance(dt);
-    this.drift += dt * TORRENT;
     env.uTime.value = now % 3600;
     const latest = this.line.latest;
     if (!latest) return;
@@ -352,17 +397,11 @@ export class Game {
       s.hud.visible(true);
       s.opener.rest();
     }
-    shutOrgans(s.space, this.m.fever, Math.round(this.line.clock));
 
     const own = latest.fighters.find((f) => f.id === this.m.you);
     const riding = own?.life === "riding";
     const alive = own?.life === "alive";
-    this.input(dt, alive);
-    if (this.pilot.goal !== this.goal) {
-      this.goal = this.pilot.goal;
-      this.net.send({ t: "go", organ: this.goal });
-    }
-
+    this.input(dt, alive, riding);
     const fighters = this.line.fighters();
     const depth = clamp((this.line.clock - this.m.downTick) / (this.m.emptyTick - this.m.downTick), 0, 1);
     let watching: string | null = null;
@@ -370,8 +409,8 @@ export class Game {
       this.me.place(this.due, dt, this.at);
       this.where = this.me.body.where;
     } else if (riding && this.m.you !== null) {
-      Object.assign(this.at, riderAt(s.space.world.data.needle, depth, 0));
-      this.where = TISSUE;
+      Object.assign(this.at, riderAt(this.m.flight, depth, 0));
+      this.where = OPEN;
     } else {
       const f = fighters.find((x) => x.id === (own?.life === "spore" ? own.id : latest.eye));
       if (f) {
@@ -381,6 +420,10 @@ export class Game {
       }
     }
     if (alive && this.outAt === Infinity) this.outAt = this.line.clock;
+    const gliding = alive && this.me.body.glide;
+    if (alive && !gliding && this.downAt === Infinity) this.downAt = this.line.clock;
+    // It has done its work when one is down, or there. Left standing it was taken for the way into the circle.
+    if (this.pin && alive && !gliding && (this.pin.landing || Math.hypot(this.pin.x - this.at.x, this.pin.z - this.at.z) < ARRIVED)) this.pin = null;
     this.early = alive ? this.early - dt : 0;
     // "Get out" is no answer to it: nobody pressed that, and it would throw them out of their hiding place.
     if (this.early > 0 && this.shownAct && this.shownAct.do !== "out" && !this.pilot.going) {
@@ -389,9 +432,17 @@ export class Game {
     }
     // What a germ was on its way to is over when it falls. Woken up again it stays with whoever woke it.
     if (!alive && !riding) this.pilot.stopIt();
-    if (this.help.turns && !this.followPrey(dt, alive) && !this.followAct(dt, alive) && !this.showEnemy(dt, alive)) this.followStream(dt, alive);
+    if (this.help.turns && !gliding && !this.followPrey(dt, alive) && !this.followAct(dt, alive)) this.showEnemy(dt, alive);
+    if (this.help.turns && gliding && this.pin && s.controls.lookIdle > 0.4) this.turnTo({ x: this.pin.x - this.at.x, y: -0.7 * Math.hypot(this.pin.x - this.at.x, this.pin.z - this.at.z) - 1, z: this.pin.z - this.at.z }, dt, 2.5, 1.6);
+    // Whoever comes down looks down. On the ground the view comes up again, unless they look around themselves.
+    if (alive && !gliding && this.line.clock < this.downAt + 1.2 * TICK_HZ && s.controls.lookIdle > 0.25 && s.controls.pitch < LEVEL + s.controls.leaning) s.controls.nudge(0, (LEVEL + s.controls.leaning - s.controls.pitch) * (1 - Math.exp(-dt * 5)));
+    const onFoot = alive && !gliding && this.where === OPEN;
+    // A fight turns the view up or down. It comes back to level for whoever runs on without touching it.
+    if (this.help.turns && onFoot && !this.fighting && !this.pilot.going && s.controls.lookIdle > 1.5 && Math.hypot(this.me.body.vx, this.me.body.vz) > 6) s.controls.nudge(0, (LEVEL + s.controls.leaning - s.controls.pitch) * (1 - Math.exp(-dt * 1.6)));
+    s.controls.lean(this.fight.on ? s.controls.leaning : onFoot ? leanAt(this.at, s.controls.yaw, s.space) : 0, dt);
     const { yaw, pitch } = s.controls;
-    s.chase.update(this.at, this.where, yaw, pitch, s.space, dt, now * 1000, riding ? NEEDLE_ARM : undefined);
+    if (!onFoot || this.me.body.ground) this.tookOff = this.at.y;
+    s.chase.update(this.at, this.where, yaw, pitch, s.space, dt, now * 1000, Math.max(0, this.at.y - this.tookOff), riding ? NEEDLE_ARM : gliding ? ARM.glide : undefined);
     env.uMe.value.copy(this.at);
     env.uMyVeil.value += ((this.hidesTarget() ? 0.6 : 0) - env.uMyVeil.value) * (1 - Math.exp(-dt * 9));
 
@@ -401,7 +452,7 @@ export class Game {
     this.night = Math.max(0, this.night - dt);
     env.uNight.value = clamp(this.night / 0.25, 0, 1);
     // The fever shows in the picture itself. It comes fast and goes slowly.
-    this.heat = alive ? feverHeat(this.m.fever, s.space.world, this.at, this.line.clock) : 0;
+    this.heat = alive && !gliding ? feverHeat(this.m.fever, this.at, this.line.clock) : 0;
     env.uHeat.value += (this.heat - env.uHeat.value) * (1 - Math.exp(-dt * (this.heat > env.uHeat.value ? 6 : 2.2)));
 
     // Above zero for the player's own team, below for an enemy, which shows in another colour.
@@ -411,42 +462,32 @@ export class Game {
     const picked = act?.do === "enter" ? act.cell : -1;
     const held = this.held();
     const doomed = this.doomed();
-    s.world.update(s.chase.camera, this.where, this.drift, (c) => {
+    // The edge of the circle is a wall of fire one can see from far away. While it holds the whole body there is nothing to be seen of it.
+    const circle = circleAt(this.m.fever, this.line.clock);
+    s.land.setFever(this.line.clock >= this.m.fever.steps[1].from ? circle : null);
+    s.land.update(s.chase.camera, this.where, (c) => {
       const v = this.glow.get(c) ?? 0;
       // An enemy in a cell shows at once, before anything has grown.
       return (held.has(c) ? -Math.max(Math.abs(v), 0.01) : v) + (c === picked ? 4 : 0) + (doomed.has(c) ? 8 : 0);
     }, dt);
 
-    s.world.setRings((organ) => {
-      const st = organStatus(this.m.fever, organ, this.line.clock);
-      return st === "closed" || st === "closing" ? st : "open";
-    });
-    // The edge of the last circle is a wall of heat one can see.
-    const circle = circleAt(this.m.fever, this.line.clock);
-    s.world.setDome(this.line.clock >= this.m.fever.at[4] && circle.r > 0 ? circle : null);
     const germs = this.germStates(fighters, own?.id ?? null, dt, riding, depth);
-    this.doorT -= dt;
-    // A sign alone does not show which spot of all those walls it means.
-    const door = act && (act.do === "out" || (act.do === "way" && act.to === "blood" && this.where === TISSUE)) ? act : null;
-    if (door && this.doorT <= 0) {
-      this.doorT = 0.8; // often enough that there is always one to be seen
-      // A little this side of the wall, or it would be hidden in there.
-      const k = Math.min(1, (door.do === "way" ? 3 : 1) / Math.max(gap(door.at, this.at), 0.1));
-      s.fx.spawn({ kind: "door", urgent: door.do === "way", at: { x: door.at.x + (this.at.x - door.at.x) * k, y: door.at.y + (this.at.y - door.at.y) * k, z: door.at.z + (this.at.z - door.at.z) * k } });
-    }
     const immune = this.immuneStates();
     const carries = latest.self && own ? { health: own.health, maxHealth: own.maxHealth, membrane: own.membrane, weapon: latest.self.weapon } : null;
     const items: ItemState[] = [...this.items.values()].filter((i) => gap(i, this.at) < 130 && this.visible(i.where)).map((i) => ({ ...i, useful: !carries || takes(carries, i) }));
     const shots: ShotState[] = this.line.shots().filter((x) => this.visible(x.where)).map((x) => ({ id: x.id, kind: x.kind, side: this.side(x.owner), x: x.x, y: x.y, z: x.z, dir: x.dir, where: x.where }));
-    s.germs.update(s.chase.inside && !riding ? germs.filter((g) => g.side !== "me") : germs, dt, now);
+    s.germs.update(germs, dt, now);
     s.germs.updateTwins(immune.filter((c) => c.kind === "twin"));
     s.immune.update(immune.filter((c) => c.kind !== "twin"), dt, this.marked?.germ == null ? [this.at] : [this.at, this.marked]);
-    s.items.update(items, now);
+    s.items.update([...items, ...this.airdrop(now)], now);
     s.shots.update(shots, dt, now);
     s.fx.update(dt, now);
-    const needleOut = (this.line.clock - this.m.emptyTick) / TICK_HZ;
-    s.needle.group.visible = needleOut < 9 && this.where === TISSUE;
-    if (s.needle.group.visible) s.needle.update(depth + Math.max(0, needleOut) * 0.12, now);
+    const { flight } = this.m;
+    if (!this.drop) s.needle.ride(needleAt(flight, depth), (this.line.clock - this.m.emptyTick) / TICK_HZ);
+    const casters: Caster[] = germs.filter((g) => !g.hidden && g.where === OPEN && g.life !== "riding").map((g) => ({ x: g.x, y: g.y, z: g.z, r: 1.5 }));
+    for (const c of immune) if (c.where === OPEN) casters.push({ x: c.x, y: c.y, z: c.z, r: IMMUNE[c.kind].r * 0.95 });
+    for (const i of items) if (gap(i, this.at) < 70) casters.push({ x: i.x, y: i.y, z: i.z, r: 1 });
+    s.shadows.update(casters);
 
     if (!this.over) {
       this.aim(fighters, immune, alive);
@@ -462,7 +503,7 @@ export class Game {
   private playOpening(): void {
     const { s } = this;
     const t = this.line.clock / TICK_HZ;
-    if (!this.rehearsed && s.world.has("skin")) this.rehearse();
+    if (!this.rehearsed) this.rehearse();
     // On a slow line the film may still be on its way. Better an empty screen that says so than the menu's picture, frozen.
     if (!s.opener.ready) s.renderer.clear();
     s.opener.render(clamp(t, 0, this.m.downTick / TICK_HZ));
@@ -478,17 +519,18 @@ export class Game {
   private rehearse(): void {
     this.rehearsed = true;
     const { s } = this;
-    const { needle } = s.space.world.data;
+    const { flight } = this.m;
     const riders = this.info.map((f): GermState => ({
-      id: f.id, germ: f.germ, tint: f.tint, name: f.name, side: this.side(f.id), life: "riding", where: TISSUE, ...riderAt(needle, 0, f.id), yaw: 0, pitch: 0, speed: 0, health: 1, maxHealth: 1, membrane: 0, level: 0, weapon: null, flags: 0, attacks: 0, ray: null,
+      id: f.id, germ: f.germ, tint: f.tint, name: f.name, side: this.side(f.id), life: "riding", where: OPEN, ...riderAt(flight, 0, f.id), yaw: 0, pitch: 0, speed: 0, health: 1, maxHealth: 1, membrane: 0, level: 0, weapon: null, flags: 0, attacks: 0, ray: null,
     }));
-    const at = riderAt(needle, 0, 0);
-    s.chase.update(at, TISSUE, s.controls.yaw, s.controls.pitch, s.space, DT, 0, NEEDLE_ARM);
+    const at = riderAt(flight, 0, 0);
+    s.chase.update(at, OPEN, s.controls.yaw, s.controls.pitch, s.space, DT, 0, 0, NEEDLE_ARM);
     env.uMe.value.set(at.x, at.y, at.z);
-    s.world.update(s.chase.camera, TISSUE, 0, () => 0, DT);
+    s.land.setFever(null);
+    s.land.update(s.chase.camera, OPEN, () => 0, DT);
     s.germs.update(riders, DT, 0);
-    s.items.update([...this.items.values()].filter((i) => i.where === TISSUE && gap(i, at) < 130).map((i) => ({ ...i, useful: true })), 0);
-    s.needle.group.visible = true;
+    s.items.update([...this.items.values()].slice(0, 12).map((i) => ({ ...i, useful: true })), 0);
+    s.needle.ride(at, -1);
     const picture = new THREE.WebGLRenderTarget(64, 36);
     s.renderer.setRenderTarget(picture);
     s.renderer.render(s.scene, s.chase.camera);
@@ -496,13 +538,36 @@ export class Game {
     picture.dispose();
   }
 
-  /** Things in a vessel show through its wall from the tissue; everything else only shows from the same place. */
+  /** What is on the land shows from the land, and out of a cell when the lens is outside of it. */
   private visible(where: Where): boolean {
-    return where === this.where || (where < 0 && (this.where === TISSUE || (this.where >= 0 && this.s.world.lensOut)));
+    return where === this.where || (where === OPEN && this.s.land.lensOut);
   }
   /** Next one to watch. */
   next(): void {
     if (this.line.latest && !this.line.latest.self) this.net.send({ t: "watch" });
+  }
+  /** A click or a tap on the picture. Whoever watches goes on to the next germ. From the needle and on the way down it is where one wants to land. */
+  tap(x: number, y: number): void {
+    if (!this.line.latest?.self) this.next();
+    else if (this.downAt === Infinity) {
+      const spot = this.signs.placeAt(x, y) ?? this.landAt(x, y);
+      if (spot) this.mark(spot.x, spot.z);
+    }
+  }
+  /** What of the land shows at a point of the screen, or the nearest spot beside it that one can stand on. */
+  private landAt(x: number, y: number): { x: number; z: number } | null {
+    const { chase, space, ways } = this.s;
+    const eye = chase.camera.position;
+    const d = new THREE.Vector3((x / innerWidth) * 2 - 1, 1 - (y / innerHeight) * 2, 0.5).unproject(chase.camera).sub(eye).normalize();
+    for (let t = 20; t < 1800; t += 4) {
+      const [px, py, pz] = [eye.x + d.x * t, eye.y + d.y * t, eye.z + d.z * t];
+      if (py > space.land.floor(px, pz)) continue;
+      const o = ways.nearest(px, pz);
+      if (o < 0) return null;
+      const [ox, oz] = ways.at(o);
+      return { x: ox, z: oz };
+    }
+    return null;
   }
   /** The action button. */
   act(): void {
@@ -521,11 +586,15 @@ export class Game {
   private get shownAct() {
     const { going, offer } = this.pilot;
     const a = going ?? offer;
-    return a?.do === "out" && (this.where === TISSUE || (this.where >= 0 && !this.inDanger)) ? null : a;
+    return a?.do === "out" && (this.where === OPEN || !this.inDanger) ? null : a;
   }
   /** Nobody outside can get at a germ in a cell. That leaves an enemy in the same one, and the killer T cell. */
   private get inDanger(): boolean {
     return this.condemned || this.held().has(this.where);
+  }
+  /** Still in the needle. */
+  get aboard(): boolean {
+    return this.line.latest?.fighters.find((f) => f.id === this.m.you)?.life === "riding";
   }
   /** So little health that the cell is the better choice: it heals. */
   private get weak(): boolean {
@@ -547,26 +616,11 @@ export class Game {
   private get condemned(): boolean {
     return this.doomed().has(this.where);
   }
-  /** An organ was picked on the body map: go there, and let the team know. */
-  travel(organ: OrganId): void {
-    const own = this.line.latest?.fighters.find((f) => f.id === this.m.you);
-    const i = ORGANS.indexOf(organ);
-    // In the needle one may already plan ahead.
-    if (own?.life !== "alive" && own?.life !== "riding") return;
-    const status = organStatus(this.m.fever, i, this.line.clock);
-    if (status === "closing" || status === "closed") {
-      this.s.hud.say("news", burns(organ));
-      return;
-    }
-    const { world } = this.s.space;
-    if (world.organAt(this.at.x, this.at.y, this.at.z) !== i) {
-      this.pilot.travel(i);
-      this.s.hud.hush("lesson");
-      this.s.hud.say("news", `To the ${ORGAN_TEXT[organ].name.toLowerCase()}`);
-    } else this.pilot.stopIt();
-    if (this.m.mode === "solo") return;
-    const [x, y, z] = world.data.organs[i].c;
-    this.net.send({ t: "ping", x, y, z });
+  /** A spot was marked on the map, or its mark taken away: for the player, and for the team as well. */
+  mark(x: number, z: number): void {
+    this.pin = Number.isFinite(x) && Number.isFinite(z) ? { x, z, landing: this.downAt === Infinity, since: this.line.clock, least: Infinity } : null;
+    this.s.sounds.play("tick");
+    if (this.pin && this.m.mode !== "solo") this.net.send({ t: "ping", x, y: this.s.space.land.floor(x, z) + 1, z });
   }
   /** Marks what is under the crosshair for the team. */
   ping(): void {
@@ -575,11 +629,12 @@ export class Game {
     let at: V3 = { x: this.at.x, y: this.at.y, z: this.at.z };
     if (this.marked) at = { x: this.marked.x, y: this.marked.y, z: this.marked.z };
     else {
+      const eye = this.s.chase.camera.position;
       const d = lookDir(controls.yaw, controls.pitch);
-      for (let t = 2; t <= 60; t += 2) {
-        const p = { x: this.at.x + d.x * t, y: this.at.y + d.y * t, z: this.at.z + d.z * t };
-        if (space.clearance(this.where, p.x, p.y, p.z) < 0.5) break;
+      for (let t = 12; t <= 240; t += 2) {
+        const p = { x: eye.x + d.x * t, y: eye.y + d.y * t, z: eye.z + d.z * t };
         at = p;
+        if (space.clearance(OPEN, p.x, p.y, p.z) < 0.5) break;
       }
     }
     this.net.send({ t: "ping", ...at });
@@ -589,54 +644,64 @@ export class Game {
     const l = this.line.latest;
     const { space, controls } = this.s;
     const b = this.me.body;
-    const { fever } = this.m;
     return {
-      space, p: b, where: b.where, eye: this.s.chase.camera.position, yaw: controls.yaw, pitch: controls.pitch, way: l?.self?.way ?? null,
+      space, p: b, where: b.where, eye: this.s.chase.camera.position, yaw: controls.yaw, pitch: controls.pitch,
       taken: this.held(),
       doomed: this.doomed(),
       hiding: this.hunted > 0 || this.weak,
       refuge: this.fought && this.fought.until > this.line.clock ? (l?.fighters.find((f) => f.id === this.fought?.id && f.life === "alive")?.where ?? -1) : -1,
       spores: (l?.fighters ?? []).filter((f) => f.life === "spore" && this.side(f.id) === "mate"),
-      worth: (organ, seconds) => fever.order.indexOf(organ) === fever.order.length - 1 || (fever.at[fever.order.indexOf(organ)] - this.line.clock) / TICK_HZ - seconds > WORTH_SECONDS,
-      busy: this.marked?.germ != null && (this.fighting || (this.help.auto && controls.touch && this.marked.reached)),
+      burns: (x, z) => willBurn(this.m.fever, this.line.clock, x, z), way: this.flight,
+      threats: (l?.immune ?? []).filter((c) => c.kind !== "twin" && c.mood !== "calm" && c.team !== this.info[this.m.you ?? 0]?.team).map((c) => ({ x: c.x, z: c.z, r: IMMUNE[c.kind].r })),
     };
   }
 
   /**
-   * Which way "ahead" is. The camera looks past the germ's shoulder, so straight ahead passes two units beside whatever the crosshair is on,
-   * which is as much as a gap between two cells. Whoever swims at a sign is taken right to it.
+   * Which way "ahead" is. The camera looks past the germ's shoulder, so straight ahead passes two units beside whatever the crosshair is on. Whoever runs at
+   * a thing is taken right to it.
    */
-  private course(): { yaw: number; pitch: number } {
+  private course(): number {
     const { controls } = this.s;
     const to = this.signs.under;
     const b = this.me.body;
-    const { yaw: y, pitch: p } = controls;
-    if (!to || gap(to, b) < 1.5) return { yaw: y, pitch: p };
+    if (!to || gap(to, b) < 1.5) return controls.yaw;
     const yaw = yawOf(to.x - b.x, to.z - b.z);
-    const pitch = pitchOf(to.x - b.x, to.y - b.y, to.z - b.z);
-    return Math.hypot(angleDelta(y, yaw), pitch - p) < 0.75 ? { yaw, pitch } : { yaw: y, pitch: p };
+    return Math.abs(angleDelta(controls.yaw, yaw)) < 0.6 ? yaw : controls.yaw;
   }
-  private swims = false;
-  private input(dt: number, alive: boolean): void {
+  /** Two traits need somebody, and stay ready where there is nobody (server/traits.ts). A press that does nothing has to say why. */
+  private explain(): void {
+    const l = this.line.latest;
+    const mine = this.info[this.m.you ?? 0];
+    if (!l?.self || l.self.traitIn > 0 || !mine) return;
+    const { where } = this.me.body;
+    const white = (reach: number, also: boolean) => l.immune.some((c) => c.team !== mine.team && (also || c.kind !== "twin") && gap(c, this.at) < reach + IMMUNE[c.kind].r);
+    if (mine.germ === "prion" && !white(TRAIT.convert.reach, false)) this.s.hud.say("news", "No white cell near");
+    if (mine.germ === "fungus" && !white(TRAIT.sprout.radius, true) && !l.fighters.some((f) => f.life === "alive" && f.where === where && this.side(f.id) === "foe" && gap(f, this.at) < TRAIT.sprout.radius + 2)) this.s.hud.say("news", "Nobody near enough");
+  }
+  private input(dt: number, alive: boolean, riding: boolean): void {
     const { controls } = this.s;
+    const leaves = riding && this.canReach();
     this.due = Math.min(this.due + dt, 0.25);
     while (this.due >= DT) {
       this.due -= DT;
       const c = controls.sample();
       const { mx, mz } = c;
       let { buttons } = c;
-      this.swims = Math.abs(mx) + Math.abs(mz) > 0.3;
       // On a phone the marked target is attacked by itself, if the player wants that. Not with a found weapon: nobody wants to see its few
       // charges go without having pressed anything. And not a white cell that means no harm: that would only wake it.
       const t = this.marked;
       const angry = this.line.latest?.immune.some((c) => c.id === t?.immune && (c.mood === "hunting" || c.mood === "striking"));
-      if (alive && this.help.auto && controls.touch && !this.line.latest?.self?.weapon && t?.reached && (t.germ !== null || angry)) buttons |= BTN.attack;
-      if (alive && this.fight.on && t?.reached) buttons |= BTN.attack;
+      const found = this.line.latest?.self?.weapon != null;
+      if (alive && this.help.auto && controls.touch && !found && t?.reached && (t.germ !== null || angry)) buttons |= BTN.attack;
+      if (leaves) buttons |= BTN.leave;
+      if (alive && (c.pressed & BTN.trait) !== 0) this.explain();
+      if (alive) buttons = this.fight.fires((buttons & BTN.attack) !== 0, (c.pressed & BTN.attack) !== 0, found) ? buttons | BTN.attack : buttons & ~BTN.attack;
       let keys = { mx, mz, yaw: controls.yaw, pitch: controls.pitch, buttons };
-      if (alive) {
-        keys = this.fight.steer(keys, this.me.body, this.line.latest?.self?.way ?? null, this.s.space);
+      if (alive && this.me.body.glide) keys = { ...keys, ...this.toPin(mx, mz) };
+      else if (alive) {
+        keys = this.fight.steer(keys, this.me.body, this.s.space);
         const { led, ...driven } = this.pilot.drive(this.scene(), this.me.body, keys);
-        keys = led || mz < 0.6 || Math.abs(mx) > 0.4 || (buttons & (BTN.attack | BTN.trait)) !== 0 ? driven : { ...driven, ...this.course() };
+        keys = led || mz < 0.6 || Math.abs(mx) > 0.4 || (buttons & (BTN.attack | BTN.trait)) !== 0 ? driven : { ...driven, yaw: this.course() };
       }
       const input: Input = { seq: ++this.seq, ...keys, seenTick: this.line.shown, target: this.marked?.mark ?? NO_MARK };
       // The server gets the rounded numbers, so the prediction has to use them too.
@@ -644,6 +709,24 @@ export class Game {
       this.net.sendInput(wire);
       if (alive) this.me.step(quantize(input));
     }
+  }
+
+  /**
+   * Whether it is time to jump for the spot that is marked: once one can glide there, or once it only gets further away. A click on a place is all it takes. With
+   * "Click where you want to land" and "Jump" side by side nobody knew which of the two it was.
+   */
+  private canReach(): boolean {
+    const { pin } = this;
+    if (!pin || this.line.clock < pin.since + 0.5 * TICK_HZ) return false;
+    const far = Math.hypot(pin.x - this.at.x, pin.z - this.at.z);
+    pin.least = Math.min(pin.least, far);
+    return far < GLIDE_REACH || far > pin.least + 5;
+  }
+  /** With a spot marked on the map, whoever lets go of the needle and does not steer glides there by themselves. */
+  private toPin(mx: number, mz: number): Partial<Input> {
+    if (!this.pin || mx !== 0 || mz !== 0) return {};
+    const { x, z } = this.pin;
+    return glideTo(this.me.body, { x, y: this.s.space.land.floor(x, z), z });
   }
 
   /** The germ is at somebody, or the button is held. */
@@ -670,8 +753,8 @@ export class Game {
     controls.nudge(dy * k, dp * k);
   }
   /**
-   * The view goes with whoever the germ fights. Something that swims in three dimensions cannot be kept under a crosshair by hand, and it takes a few
-   * seconds to kill it. A sharp swing of the view lets go of it.
+   * The view goes with whoever the germ fights. Somebody who runs round one's own germ is hard to keep under a crosshair by hand, and it takes a few
+   * seconds to kill them. A sharp swing of the view lets go of them.
    */
   private followPrey(dt: number, alive: boolean): boolean {
     const { chase } = this.s;
@@ -685,10 +768,9 @@ export class Game {
   private followAct(dt: number, alive: boolean): boolean {
     const { going } = this.pilot;
     if (!alive || !going || this.s.controls.lookIdle < 0.3 || this.fighting) return false;
-    // Out of the great vessels: with the stream, as whoever just drifts.
-    if (going.do === "off") return false;
-    const d = going.do === "out" ? going.dir : { x: going.at.x - this.at.x, y: going.at.y - this.at.y, z: going.at.z - this.at.z };
-    if (Math.hypot(d.x, d.y, d.z) > 0.5) this.turnTo(d, dt, 4, 3.2);
+    if (going.do === "run") {
+      if (this.guide) this.turnTo({ x: this.guide.x - this.at.x, y: -6, z: this.guide.z - this.at.z }, dt, 3, 2.4);
+    } else if (going.do !== "out") this.turnTo({ x: going.at.x - this.at.x, y: Math.min(0, going.at.y - this.at.y - 3), z: going.at.z - this.at.z }, dt, 4, 3.2);
     return true;
   }
 
@@ -700,7 +782,7 @@ export class Game {
    */
   private showEnemy(dt: number, alive: boolean): boolean {
     this.outside = this.where >= 0 ? 0 : this.outside + dt;
-    if (!alive || this.outside > 1.6 || this.where === TUBE || this.fighting || this.s.controls.lookIdle < 0.8 || (this.pilot.going && this.where < 0)) return false;
+    if (!alive || this.outside > 1.6 || this.fighting || this.s.controls.lookIdle < 0.8 || (this.pilot.going && this.where < 0)) return false;
     const near = this.nearest();
     if (!near || gap(near, this.at) > VEIL.fades) return false;
     const eye = this.s.chase.camera.position;
@@ -709,42 +791,13 @@ export class Game {
   }
   /** Somebody is near enough for a click to go for them, on the screen or not. */
   private get near(): boolean {
-    const foe = this.where === TUBE ? null : this.nearest();
+    const foe = this.nearest();
     return foe !== null && gap(foe, this.at) < FIGHT.through;
   }
   /** The enemy nearest to the player, wherever it is, but for one in its coat. */
   private nearest(): FighterSnap | null {
     const cloaked = (f: FighterSnap) => (f.flags & FLAG.trait) !== 0 && this.info[f.id].germ === "parasite";
     return (this.line.latest?.fighters ?? []).filter((f) => f.life === "alive" && this.side(f.id) === "foe" && !cloaked(f)).sort((a, b) => gap(a, this.at) - gap(b, this.at))[0] ?? null;
-  }
-
-  /** The player looks somewhere else than where the stream goes, on purpose. */
-  private aims = false;
-  /**
-   * In a vessel the view turns with the stream, so that a ride needs no steering. Never against the player's will: whoever has aimed at a
-   * wall or an opening and swims there keeps that aim.
-   */
-  private followStream(dt: number, alive: boolean): void {
-    const { controls, space } = this.s;
-    if (!alive || this.where !== TUBE) {
-      this.aims = false;
-      return;
-    }
-    const f = space.flow(this.at, { x: 0, y: 0, z: 0 });
-    const v = Math.hypot(f.x, f.y, f.z);
-    // Along the wall of a small vessel it creeps at five units a second, and still has a direction.
-    if (v < 2) return;
-    if (controls.lookIdle < 0.15) {
-      const d = lookDir(controls.yaw, controls.pitch);
-      const great = space.world.organAt(this.at.x, this.at.y, this.at.z) < 0;
-      this.aims = Math.acos(clamp((d.x * f.x + d.y * f.y + d.z * f.z) / v, -1, 1)) > (great ? 0.12 : 0.45);
-    }
-    // Out of an organ that burns, the stream leads whatever one was swimming at.
-    const organ = space.world.organAt(this.at.x, this.at.y, this.at.z);
-    const aims = this.aims && !(organ >= 0 && space.leaving[organ]);
-    if (this.fighting || controls.lookIdle < 0.6 || (aims && (this.swims || controls.lookIdle < 1.6))) return;
-    const k = 1 - Math.exp(-dt * clamp(v / 26, 0.8, 2.6));
-    controls.nudge(angleDelta(controls.yaw, yawOf(f.x, f.z)) * k, (clamp(pitchOf(f.x, f.y, f.z), -0.9, 0.9) - controls.pitch) * k * 0.7);
   }
 
   // ---------- What is around ----------
@@ -759,19 +812,29 @@ export class Game {
       if (hidden && veil < 0.02) return [];
       const info = this.info[f.id];
       let { x, y, z, yaw, pitch, flags } = f;
-      if (f.life === "riding") ({ x, y, z } = riderAt(this.s.space.world.data.needle, depth, me ? 0 : f.id === 0 ? (meId ?? 0) : f.id)); // the player sits in front
+      if (f.life === "riding") ({ x, y, z } = riderAt(this.m.flight, depth, me ? 0 : f.id === 0 ? (meId ?? 0) : f.id)); // the player sits in front
       else if (me && f.life === "alive") {
         ({ x, y, z } = this.at);
         ({ yaw, pitch } = this.s.controls);
         const b = this.me.body;
         // In a fight it faces whom it fights, and not the middle of the picture.
         if (this.fight.on && this.marked) [yaw, pitch] = [yawOf(this.marked.x - x, this.marked.z - z), pitchOf(this.marked.x - x, this.marked.y - y, this.marked.z - z)];
-        flags = (flags & ~(FLAG.dashing | FLAG.crossing)) | (b.dashT > 0 ? FLAG.dashing : 0) | (b.crossT > 0 ? FLAG.crossing : 0);
+        flags = (flags & ~(FLAG.dashing | FLAG.crossing | FLAG.gliding)) | (b.dashT > 0 ? FLAG.dashing : 0) | (b.crossT > 0 ? FLAG.crossing : 0) | (b.glide ? FLAG.gliding : 0);
       }
+      if (f.life !== "riding") {
+        // It lies along the slope it stands on, and stands on it and not in it.
+        const { land } = this.s.space;
+        const over = y - BODY_R - land.floor(x, z);
+        if (over < 1.5) pitch = clamp(-(Math.sin(yaw) * land.gx + Math.cos(yaw) * land.gz) * 0.8, -0.7, 0.7);
+        else pitch *= 0.4;
+        y += STANDS[info.germ];
+      }
+      // Whoever comes down from the needle does so in a drop of spit.
+      if (flags & FLAG.gliding) flags |= FLAG.safe;
       const aim = f.aim === 255 ? undefined : byId.get(f.aim);
       const prev = this.speeds.get(f.id);
       const b = this.me.body;
-      const speed = me ? Math.hypot(b.vx, b.vy, b.vz) : (prev?.v ?? 0);
+      const speed = me ? Math.hypot(b.vx, b.vz) : (prev?.v ?? 0);
       const state: GermState = {
         id: f.id, germ: info.germ, tint: info.tint, name: info.name, side: me ? "me" : this.side(f.id), life: f.life, where: f.where, x, y, z, yaw, pitch, speed, health: f.health, maxHealth: f.maxHealth,
         membrane: f.membrane, level: f.level, weapon: f.weapon, flags, attacks: f.attacks, held: flags & FLAG.rooted ? this.s.fx.heldBy({ x, y, z }, me ? "me" : this.side(f.id)) : undefined, ray: aim ? (aim.id === meId && !riding ? { x: this.at.x, y: this.at.y, z: this.at.z } : { x: aim.x, y: aim.y, z: aim.z }) : null, veil, hidden,
@@ -779,6 +842,37 @@ export class Game {
       this.measure(f.id, x, y, z);
       return [state];
     });
+  }
+  private drop: Extract<GameEvent, { e: "drop" }> | null = null;
+  private splashed = false;
+  /** The airdrop: the needle comes down with it, lets go of it, and is drawn out again. Returns what is still in the air. */
+  private airdrop(now: number): ItemState[] {
+    const { needle, beacon, sounds, space } = this.s;
+    const d = this.drop;
+    const left = d ? (d.tick - this.line.clock) / TICK_HZ : -Infinity;
+    if (!d || left < -AIRDROP.shows) {
+      this.drop = null;
+      this.splashed = false;
+      beacon.update(null, 0);
+      return [];
+    }
+    const floor = space.land.floor(d.x, d.z);
+    const spot = { x: d.x, y: floor, z: d.z };
+    beacon.update(spot, smoothstep(DROP.warn, DROP.warn - 2, left) * smoothstep(-AIRDROP.shows, 3 - AIRDROP.shows, left));
+    const tip = floor + AIRDROP.high + 300 * (1 - smoothstep(DROP.warn, DROP.warn - 2.4, left));
+    needle.update({ x: d.x, y: tip, z: d.z }, { x: 0.5, z: 1 }, DROP.fall - left, now);
+    if (left <= 0) {
+      if (!this.splashed) sounds.play("splash", { at: spot, range: 220 });
+      this.splashed = true;
+      return [];
+    }
+    // It hangs together, falls, and comes apart just before it is down.
+    const k = clamp(1 - left / DROP.fall, 0, 1);
+    const wide = 0.5 + 0.5 * k ** 6;
+    return d.list.map((i, n) => ({
+      id: -1 - n, kind: i.kind, where: OPEN, useful: true, x: d.x + (i.x - d.x) * wide, z: d.z + (i.z - d.z) * wide,
+      y: lerp(tip - 4 - (n % 3) * 1.6, space.land.floor(i.x, i.z) + 1.3, k * k),
+    }));
   }
   private looks = 0;
   private readonly veils = new Map<number, { blocked: boolean; shown: number }>();
@@ -809,7 +903,7 @@ export class Game {
     return this.line.immune().filter((c) => this.visible(c.where) || c.target === this.m.you).map((c) => {
       this.measure(1000 + c.id, c.x, c.y, c.z);
       return {
-        id: c.id, kind: c.kind, side: c.team === null ? "body" : c.team !== mine ? "foe" : this.m.mode === "solo" ? "me" : "mate", where: c.where, x: c.x, y: c.y, z: c.z, yaw: c.yaw, speed: this.speeds.get(1000 + c.id)?.v ?? 0, health: c.health, mood: c.mood,
+        id: c.id, kind: c.kind, side: c.team === null ? "body" : c.team !== mine ? "foe" : this.m.mode === "solo" ? "me" : "mate", where: c.where, x: c.x, y: c.y + (c.kind === "twin" ? 0.2 : IMMUNE[c.kind].r * 0.42), z: c.z, yaw: c.yaw, speed: this.speeds.get(1000 + c.id)?.v ?? 0, health: c.health, mood: c.mood,
         onMe: c.target === this.m.you && c.target !== 255,
       };
     });
@@ -829,14 +923,14 @@ export class Game {
     }
     const list: Candidate[] = [];
     // All of them, drawn or not: whoever slips into a cell is still the one the germ is after.
-    for (const f of fighters) if (this.side(f.id) === "foe" && (f.life === "alive" || f.life === "spore")) list.push({ x: f.x, y: f.y, z: f.z, where: f.where, r: 1, mark: f.id, germ: f.id, immune: null, safe: (f.flags & FLAG.safe) !== 0, faint: (f.flags & FLAG.trait) !== 0 && this.info[f.id].germ === "parasite" });
+    for (const f of fighters) if (this.side(f.id) === "foe" && (f.life === "alive" || f.life === "spore") && !(f.flags & FLAG.gliding)) list.push({ x: f.x, y: f.y, z: f.z, where: f.where, r: 1, mark: f.id, germ: f.id, immune: null, safe: (f.flags & FLAG.safe) !== 0, faint: (f.flags & FLAG.trait) !== 0 && this.info[f.id].germ === "parasite" });
     for (const c of immune) {
       if (c.side === "me" || c.side === "mate" || (c.mood === "calm" && c.kind !== "twin" && gap(c, this.at) > IMMUNE[c.kind].r + 7)) continue;
       list.push({ x: c.x, y: c.y, z: c.z, where: c.where, r: IMMUNE[c.kind].r * 0.8, mark: cellMark(c.id), germ: null, immune: c.id, second: c.kind !== "twin" });
     }
     const picked = this.fight.look({
       space, from: { x: this.at.x, y: this.at.y, z: this.at.z, where: this.where }, eye: chase.camera.position, yaw: controls.yaw, pitch: controls.pitch, range: self.weapon ? WEAPONS[self.weapon.id].range : GERM[this.info[this.m.you].germ].attack.range,
-      cone: controls.touch ? ASSIST.touch : ASSIST.mouse, list, hurtBy: this.hurtBy && this.hurtBy.until > this.line.clock ? this.hurtBy.id : null, held: controls.attacking, flick: controls.flick, now: performance.now() / 1000,
+      cone: controls.touch ? ASSIST.touch : ASSIST.mouse, list, hurtBy: this.hurtBy && this.hurtBy.until > this.line.clock ? this.hurtBy.id : null, held: controls.attacking, sent: this.pilot.going !== null, runs: ranBy(controls.steer, controls.yaw), flick: controls.flick, now: performance.now() / 1000,
     });
     if (!picked) return;
     this.early = 0;
@@ -846,43 +940,27 @@ export class Game {
 
   // ---------- The flat part ----------
 
-  private placeNow(riding: boolean): Place {
-    const { world } = this.s.space;
-    if (riding) return { in: "needle" };
-    const o = world.organAt(this.at.x, this.at.y, this.at.z);
-    if (this.where >= 0) return { in: "cell", organ: ORGANS[world.data.cells[this.where].organ] };
-    if (o < 0) return { in: "trunk" };
-    if (this.where === TISSUE) return { in: "tissue", organ: ORGANS[o] };
-    return { in: "blood", organ: ORGANS[o] };
+  private placeAt(p: V3): PlaceId | null {
+    const i = this.s.space.land.place(p.x, p.z);
+    return i < 0 ? null : PLACES[i];
   }
-  private spot(p: V3): MapSpot {
-    const { world } = this.s.space;
-    const o = world.organAt(p.x, p.y, p.z);
-    if (o >= 0) {
-      const c = world.data.organs[o];
-      return { organ: ORGANS[o], u: clamp((p.x - c.c[0]) / (c.r * 0.75), -1, 1), v: clamp((p.z - c.c[2]) / (c.r * 0.75), -1, 1) };
-    }
-    world.tube(p.x, p.y, p.z);
-    return { organ: null, loop: world.nearTube >= 0 && world.data.tubes[world.nearTube].kind === "trunk" ? world.nearAlong / this.loop : 0 };
+  private placeNow(riding: boolean, alive: boolean): Place {
+    const at = this.placeAt(this.at);
+    return { in: riding ? "needle" : alive && this.me.body.glide ? "air" : this.where >= 0 ? "cell" : "land", at };
   }
 
   private hudState(germs: GermState[], immune: ImmuneState[], items: ItemState[], riding: boolean, watching: string | null, dt: number): HudState {
     const { space, chase } = this.s;
-    const { world } = space;
     const l = this.line.latest as Snapshot;
     const tick = this.line.clock;
     const { fever } = this.m;
     const self = l.self;
     const own = l.fighters.find((f) => f.id === this.m.you);
-    const place = this.placeNow(riding);
-    const here = world.organAt(this.at.x, this.at.y, this.at.z);
-    const status = here >= 0 ? organStatus(fever, here, tick) : "open";
-    const organs = Object.fromEntries(ORGANS.map((id, i) => [id, organStatus(fever, i, tick)])) as HudState["organs"];
     const alive = own?.life === "alive";
-    const burning = alive && feverDps(fever, world, this.at, tick) > 0;
-    const upcoming = fever.at.findIndex((t, i) => i < 4 && t > tick);
-    const seconds = upcoming < 0 ? 0 : (fever.at[upcoming] - tick) / TICK_HZ;
-    const next = upcoming < 0 ? null : { seconds, organs: fever.order.filter((_, i) => i < 4 && fever.at[i] === fever.at[upcoming]).map((o) => ORGANS[o]) };
+    const place = this.placeNow(riding, alive);
+    const circle = circleAt(fever, tick);
+    const next = nextCircle(fever, tick);
+    const inFire = alive && place.in !== "air" && safety(circle, this.at.x, this.at.z) < 0;
     this.hunted = alive ? (self?.hunted ?? 0) : 0;
 
     // The dead are in no snapshot. That it has happened is known by there being nothing left to steer.
@@ -895,7 +973,7 @@ export class Game {
       : self ? null
       : {
         title: this.place !== null ? ordinal(this.place) : fell ? "Out" : "Watching",
-        text: fell && this.killer !== "" && this.deadFor < 5 ? `${this.killer} got you` : this.rushed ? "Only bots are left" : (watching ?? ""), over: true, again: !this.m.private,
+        text: fell && this.killer !== "" && this.deadFor < 5 ? `${this.killer} got you` : watching === null ? "" : this.rushed ? `Bots play the rest at full speed. Watching ${watching}` : `Watching ${watching}`, over: true, again: !this.m.private,
       };
 
     const foes = new Map<number, Foe>();
@@ -906,65 +984,100 @@ export class Game {
     }
     // Whoever is out sees somebody else, and has to know whom.
     if (out?.over && l.eye !== own?.id) foes.set(l.eye, { mark: "none", reached: false });
-    const { stop } = this.pilot;
+    // Outside of the circle that comes next, and it comes soon: that is the one thing to know now.
+    // Everything about the way into it goes by the way on foot. The straight line once led across the gap between the legs, into the skin.
+    const goal = next ?? circle;
+    const flies = place.in === "air";
+    const outside = alive && !riding && safety(goal, this.at.x, this.at.z) < 0;
+    const way = !outside ? null : flies ? [straightInto(this.at, goal)] : this.wayIn.from(this.at, goal);
+    const ahead = along(this.at, way ?? [], GUIDE);
+    const far = ahead.length;
+    // The corners of the way change as one goes, and the sign must not jump with them.
+    if (!way) this.guide = null;
+    else if (!this.guide) this.guide = { x: ahead.x, z: ahead.z };
+    const guide = this.guide;
+    if (guide) for (const k of ["x", "z"] as const) guide[k] += (ahead[k] - guide[k]) * (1 - Math.exp(-dt * 5));
+    const late = outside && !flies && timeToGo(this.m.fever, tick, far / RUN);
+    this.flight = outside && !flies && mustRun(this.m.fever, this.at, tick, far) ? way : null;
     const markers = this.signs.build(chase.camera, {
       eye: this.at, where: this.where, germs, immune, items, mates: l.mates, nameOf: (id) => this.info[id].name, foes, biter: alive && this.bitten && this.bitten.until > tick ? this.bitten.id : null, alive,
-      act: alive ? this.shownAct : null, exit: alive && stop ? { organ: stop.organ, at: stop.mouth, far: stop.far } : null, pings: this.pings.filter((p) => p.near && p.until > tick), tag: riding || (alive && tick < this.outAt + 3 * TICK_HZ) ? this.at : null, wordFor: (c) => this.wordFor(c),
-      scent: alive && !riding && !this.fight.on ? this.scentOf(germs) : null, touch: this.s.controls.touch,
+      act: alive ? this.shownAct : null, safe: guide && (inFire || late) ? { at: { x: guide.x, y: space.land.floor(guide.x, guide.z) + 3, z: guide.z }, far } : null, pings: this.pings.filter((p) => p.near && p.until > tick), tag: riding || (alive && tick < this.downAt + 3 * TICK_HZ) ? this.at : null, wordFor: (c) => this.wordFor(c),
+      scent: alive && !riding && place.in !== "air" && !this.fight.on ? this.scentOf(germs) : null, touch: this.s.controls.touch,
+      names: riding || flies ? this.names() : [], hiding: this.hunted > 0 || this.weak, calm: !this.fight.on && this.hunted === 0 && !inFire, pin: this.pin && (alive || riding) ? { x: this.pin.x, y: space.land.floor(this.pin.x, this.pin.z) + 3, z: this.pin.z } : null,
     });
     // With two in it nothing grows, and the ring would only cover the enemy.
     const contested = this.where >= 0 && !this.condemned && this.held().has(this.where);
-    // Some walls take a while. Without a sign of progress people stop pushing too early.
-    const wall = here >= 0 && this.where < 0 ? world.data.organs[here].wall : 0;
-    const squeeze = wall >= 0.5 && this.me.body.push > 0.12 ? clamp(this.me.body.push / wall, 0, 1) : 0;
-    const goal = this.pilot.goal >= 0 ? this.pilot.goal : this.pilot.bound;
     return {
       self: self && own && own.life !== "spore" ? {
         germ: this.info[own.id].germ, health: own.health, maxHealth: own.maxHealth, membrane: own.membrane, strain: Math.max(own.level, strain(this.cells)),
-        traitIn: self.traitIn, dashIn: this.me.body.dashCd, weapon: self.weapon, progress: contested ? 0 : self.progress > 0 ? self.progress : squeeze,
+        traitIn: self.traitIn, dashIn: this.me.body.dashCd, weapon: self.weapon, progress: contested ? 0 : self.progress, held: self.rooted, got: this.got && this.line.clock < this.got.until ? this.got.name : null,
       } : null,
-      place, aim: !alive || riding || !self ? null : !this.marked ? "none" : this.marked.reached ? "near" : "far", chasing: alive && this.fight.on && this.marked?.reached === false, alive: l.alive, next, organs,
-      banner: alive && !riding ? this.lasting(here, status, burning, seconds) : null,
-      map: {
-        me: this.spot(this.at), goal: alive && goal >= 0 ? ORGANS[goal] : null, mates: l.mates.map((m) => ({ name: this.info[m.id].name, spot: this.spot(m) })), pings: this.pings.filter((p) => p.until > tick).map((p) => this.spot(p.at)),
-      },
+      place, aim: !self ? null : riding || flies ? (this.s.controls.touch ? null : "none") : !alive ? null : !this.marked ? "none" : this.marked.reached ? "near" : "far", chasing: alive && this.fight.on && this.marked?.reached === false, strike: alive && this.marked?.reached === true && (this.marked.germ !== null || this.fight.on || this.hunted === 0), alive: l.alive,
+      banner: alive && !riding && place.in !== "air" ? this.lasting(inFire, late) : null,
+      map: this.mapState(l, riding, alive, way),
       markers,
-      body: (alive || own?.life === "spore") && !chase.inside ? chase.spot(this.at, 1.7) : null,
+      body: alive || own?.life === "spore" ? chase.spot(this.at, 1.7) : null,
       act: this.button(riding, alive),
-      out,
+      out, kills: this.kills,
     };
+  }
+  private mapState(l: Snapshot, riding: boolean, alive: boolean, way: MapState["way"]): MapState {
+    const tick = this.line.clock;
+    const { fever, flight, downTick, emptyTick } = this.m;
+    const i = stepAt(fever, tick);
+    const next = nextCircle(fever, tick);
+    const closing = next !== null && tick >= next.from;
+    for (const [id, n] of this.noises) if (tick - n.at > NOISE.stay * TICK_HZ) this.noises.delete(id);
+    return {
+      me: { x: this.at.x, z: this.at.z, yaw: this.s.controls.yaw },
+      circle: i > 1 || closing ? circleAt(fever, tick) : null, next: next && { x: next.x, z: next.z, r: next.r },
+      timer: next && tick >= emptyTick ? { closing, seconds: ((closing ? next.to : next.from) - tick) / TICK_HZ } : null,
+      mates: l.mates.filter((m) => m.life !== "dead").map((m) => ({ name: this.info[m.id].name, x: m.x, z: m.z, down: m.life === "spore" })),
+      pings: this.pings.filter((p) => p.until > tick).map((p) => ({ x: p.at.x, z: p.at.z })),
+      noises: [...this.noises.values()].map((n) => ({ x: n.x, z: n.z, age: clamp((tick - n.at) / (NOISE.stay * TICK_HZ), 0, 1) })),
+      flight: riding || (alive && this.me.body.glide) ? { from: { x: flight.from.x, z: flight.from.z }, to: { x: flight.to.x, z: flight.to.z }, at: clamp((tick - downTick) / (emptyTick - downTick), 0, 1) } : null,
+      pin: this.pin, drop: this.drop, way,
+    };
+  }
+  /** Names over the places, for whoever looks for one to come down at. */
+  private names(): { name: string; at: V3; near: boolean }[] {
+    const { land } = this.s.space;
+    // Twice for what there are two of, one on each side.
+    return land.data.places.flatMap((p) => p.spots.filter(([x], i) => i === 0 || (i === 1 && Math.abs(x + p.spots[0][0]) < 20)).map(([x, z, r]) => ({ name: PLACE_NAME[p.id], at: { x, y: land.floor(x, z) + 22, z }, near: Math.hypot(x - this.at.x, z - this.at.z) < r + 45 })));
   }
   /** What a white cell is, on the first of its kind that comes by. Not in the middle of a fight, when nobody reads. */
   private wordFor(c: ImmuneState): readonly [string, string] | null {
     if (c.kind === "twin") return null;
     let until = this.words.get(c.id);
-    if (until === undefined && ![...this.words.values()].some((t) => t > this.line.clock) && this.marked?.germ == null && this.s.coach.learn(`white-${c.kind}`)) this.words.set(c.id, (until = this.line.clock + 5 * TICK_HZ));
+    if (until === undefined && ![...this.words.values()].some((t) => t > this.line.clock) && this.marked?.germ == null && canSee({ ...this.at, where: this.where }, { ...c, r: IMMUNE[c.kind].r }, this.s.space) && this.s.coach.learn(`white-${c.kind}`)) this.words.set(c.id, (until = this.line.clock + 5 * TICK_HZ));
     return until !== undefined && until > this.line.clock ? IMMUNE_WORD[c.kind] : null;
   }
-  /** The nearest enemy, if none is on the screen: seen or showing through something, one there is enough. In the great vessels nobody can go to anybody. */
+  /** The nearest enemy, if none is on the screen: seen or showing through something, one there is enough. */
   private scentOf(germs: readonly GermState[]): V3 | null {
-    if (this.s.space.world.organAt(this.at.x, this.at.y, this.at.z) < 0) return null;
     const shows = germs.some((g) => {
       if (g.side !== "foe" || g.life !== "alive" || gap(g, this.at) > VEIL.fades) return false;
       const p = this.signs.project(this.s.chase.camera, g);
       return !p.behind && p.x > 0 && p.x < innerWidth && p.y > 0 && p.y < innerHeight;
     });
-    return shows ? null : this.nearest();
+    const near = shows ? null : this.nearest();
+    return near && gap(near, this.at) < SCENT ? near : null;
   }
-  /** What lasts, and how much longer: only the most urgent. In the blood of a burning organ one is on the way out already, and that is what counts. */
-  private lasting(here: number, status: OrganStatus, burning: boolean, seconds: number): HudState["banner"] {
-    const { pilot } = this;
-    const { leaving } = this.s.space;
-    // A journey picked on the map begins between the cells, on the way to a vessel.
-    if (this.where !== TUBE && pilot.goal >= 0 && !burning && here >= 0 && !leaving[here] && this.hunted === 0) return { kind: "ride", text: `To the ${ORGAN_TEXT[ORGANS[pilot.goal]].name.toLowerCase()}`, line: null, seconds: null };
-    if (this.where === TUBE && pilot.bound >= 0 && (here < 0 || pilot.goal >= 0 || leaving[here] === 1)) return { kind: "ride", text: `To the ${ORGAN_TEXT[ORGANS[pilot.bound]].name.toLowerCase()}`, line: null, seconds: pilot.stop?.seconds ?? null };
-    if (burning) return { kind: "burning", text: status === "last" ? "You burn" : `${burns(ORGANS[here])}`, line: status === "last" ? "Get back into the circle" : "Get out through the blood", seconds: null };
-    const hunted = this.hunted > 0 ? { kind: "hunted" as const, text: "Hunted", line: "White cells are coming. Hide in a cell", seconds: this.hunted } : null;
-    // The button says "Escape" as soon as this organ is on the way out. "Hide in a cell" above it was one order too many.
-    if (status === "closing" && here >= 0) return { kind: "closing", text: `${burns(ORGANS[here])} in`, line: null, seconds };
-    return hunted;
+  /** What lasts, and how much longer: only the most urgent. */
+  private lasting(inFire: boolean, late: boolean): HudState["banner"] {
+    if (inFire) return { kind: "burning", text: "You burn", line: "Get into the circle", seconds: null };
+    if (this.hunted > 0) return { kind: "hunted", text: "Hunted", line: late ? "Get into the circle" : this.where >= 0 ? (this.inDanger ? "Get out of here" : "Stay in here") : `Your kill woke the white cells. ${this.shownAct?.do === "enter" ? "Hide in a cell" : "Get away"}`, seconds: this.hunted };
+    const next = nextCircle(this.m.fever, this.line.clock);
+    if (!late || !next) return null;
+    const closing = this.line.clock >= next.from;
+    return { kind: "closing", text: closing ? "The fever is coming" : "Fever in", line: "Get into the circle", seconds: closing ? null : (next.from - this.line.clock) / TICK_HZ };
+  }
+  /** Somebody has just hurt the player. */
+  private get struck(): boolean {
+    return Math.max(this.hurtBy?.until ?? 0, this.bitten?.until ?? 0) > this.line.clock;
   }
   private deadFor = 0;
+  /** Has been nearly dead, and has not recovered yet. */
+  private wasLow = false;
   /** Seconds for which white cells still hunt the player. */
   private hunted = 0;
   /** 0..1: how hot it is here. */
@@ -976,21 +1089,26 @@ export class Game {
   private button(riding: boolean, alive: boolean): HudState["act"] {
     const { going } = this.pilot;
     // Not before it works: a button that does nothing looks broken.
-    if (riding) return this.line.clock > this.m.downTick + BITE.hold * TICK_HZ ? { word: "Jump out", icon: "leave", tone: "main", busy: false } : null;
-    const a = alive ? this.shownAct : null;
+    if (riding) {
+      // One thing at a time: whoever is here for the first time is asked where to, and it jumps by itself. This is for those who do not say.
+      const asked = !this.pin && !this.s.coach.knows("act") && this.line.clock < this.m.downTick + ASKED * TICK_HZ;
+      return !asked && this.line.clock > this.m.downTick + BITE.hold * TICK_HZ ? { word: "Jump", icon: "leave", tone: "main", busy: false } : null;
+    }
+    const a = alive && !this.me.body.glide ? this.shownAct : null;
     if (!a) return null;
     const busy = going !== null;
     // Hunted or nearly dead, a cell is the way out, and that is what the button says.
     const flee = this.hunted > 0 || (this.weak && this.where < 0);
-    const into = flee ? { word: busy ? "Hiding" : "Hide", icon: "enter" as const, tone: "urgent" as const, busy } : { word: busy ? "Going in" : "Infect", icon: "enter" as const, tone: "main" as const, busy };
     switch (a.do) {
-      // With an enemy marked nobody should be talked into a cell before it is needed.
-      case "enter": return !flee && !busy && this.fight.on ? { ...into, tone: "quiet" } : into;
-      case "out": return { word: busy ? "Getting out" : "Get out", icon: "leave", tone: this.condemned ? "urgent" : this.where === TUBE ? "main" : "quiet", busy };
-      // In the great vessels nobody can get out on the spot. The stream takes them to the next organ, and all one can do is to hurry.
-      case "off": return { word: "Faster", icon: "dash", tone: "main", busy };
-      // On a journey there is nothing to press until it is in the blood: the banner says where it goes.
-      case "way": return a.to === "cell" ? into : a.to === "blood" && this.pilot.goal >= 0 && this.heat === 0 ? null : { word: busy ? "Escaping" : "Escape", icon: "out", tone: "urgent", busy };
+      case "enter": {
+        // Into a cell with an enemy in it one goes after them.
+        if (!flee && this.held().has(a.cell)) return { word: busy ? "Following" : "Follow", icon: "enter", tone: this.fight.on && !busy ? "quiet" : "main", busy };
+        const into = flee ? { word: busy ? "On the way" : "Hide", icon: "enter" as const, tone: "urgent" as const, busy } : { word: busy ? "Going in" : "Infect", icon: "enter" as const, tone: "main" as const, busy };
+        // With an enemy marked nobody should be talked into a cell before it is needed.
+        return !flee && !busy && this.fight.on ? { ...into, tone: "quiet" } : into;
+      }
+      case "run": return { word: busy ? "On the way" : "To the circle", icon: "dash", tone: "urgent", busy };
+      case "out": return { word: busy ? "Getting out" : "Get out", icon: "leave", tone: this.condemned ? "urgent" : "quiet", busy };
       case "wake": return { word: busy ? "Waking" : "Wake", icon: "wake", tone: "main", busy };
     }
   }
@@ -1001,15 +1119,29 @@ export class Game {
     const { sounds, controls, chase, fx } = this.s;
     sounds.hear(this.at.x, this.at.y, this.at.z, controls.yaw);
     const { place } = hud;
-    sounds.place(place.in, "organ" in place ? place.organ : null);
+    sounds.place(place.in, place.at);
     const urgency = clamp(1 - (hud.alive - 1) / 23, 0, 1);
-    sounds.music(hud.organs && Object.values(hud.organs).includes("last") ? "last" : "match", urgency);
+    const step = stepAt(this.m.fever, this.line.clock);
+    sounds.music(step >= this.m.fever.steps.length - 1 ? "last" : "match", urgency);
     // The patient's heart is the clock of the match.
     // Hunted or nearly dead, it is one's own that races.
     const hunted = this.hunted > 0 || (hud.self !== null && hud.self.health < hud.self.maxHealth * LOW);
-    sounds.heartbeat(now, Sounds.tempo(urgency) * (hunted ? 1.8 : 1), hunted ? 1.5 : place.in === "trunk" ? 1 : 0.75);
+    sounds.heartbeat(now, Sounds.tempo(urgency) * (hunted ? 1.8 : 1), hunted ? 1.5 : 0.75);
     sounds.loop("infect", hud.self && place.in === "cell" && hud.self.progress > 0 ? 0.7 + hud.self.progress * 0.3 : 0, 1 + (hud.self?.progress ?? 0) * 0.6);
-    sounds.loop("burn", this.heat === 1 ? 0.9 : this.heat * 0.6);
+    sounds.loop("burn", this.heat === 1 ? 0.9 : 0);
+    // The wall of fire, the rivers and the wind are heard from as near as they are.
+    const circle = circleAt(this.m.fever, this.line.clock);
+    const wall = this.line.clock >= this.m.fever.steps[1].from ? Math.abs(safety(circle, this.at.x, this.at.z)) : 1e9;
+    const high = place.in === "needle" || place.in === "air";
+    sounds.loop("fire", high ? 0 : clamp(1 - wall / 80, 0, 1) ** 1.5);
+    sounds.loop("river", high ? 0 : clamp(1 - this.riverAway() / 40, 0, 1) ** 1.5);
+    const b0 = this.me.body;
+    if (place.in === "air") {
+      const dive = smoothstep(22, 40, -b0.vy);
+      sounds.loop("glide", 0.75 + 0.25 * dive, 1 + 0.2 * dive);
+    }
+    sounds.feet(this.step, Math.hypot(b0.vx, b0.vz), hud.self && b0.ground && !high ? this.s.space.land.kind(b0.x, b0.z) : null);
+    this.feet(b0, place);
     const firing = this.line.latest?.fighters.some((f) => f.aim !== 255 && gap(f, this.at) < 60) ?? false;
     sounds.loop("beam", firing ? 0.7 : 0);
 
@@ -1019,20 +1151,21 @@ export class Game {
       this.wasReady = self.traitIn === 0;
       if (this.lastWeapon && !self.weapon) {
         sounds.play("empty");
-        if (isWeapon(this.lastWeapon)) this.s.hud.say("news", `${WEAPONS[this.lastWeapon].name} used up`);
+        if (isWeapon(this.lastWeapon)) this.s.hud.say("news", `${WEAPONS[this.lastWeapon].name} used up`, this.s.coach.learn("spent") ? "Your own attack never runs out" : null);
       }
       this.lastWeapon = self.weapon?.id ?? null;
     }
     // Squeezing through a wall.
     const b = this.me.body;
     if (self && b.crossT > 0 && !this.crossing) {
-      sounds.play(b.to >= 0 || b.to === TUBE ? "cross_in" : "cross_out");
+      sounds.play(b.to >= 0 ? "cross_in" : "cross_out");
       fx.spawn({ kind: "cross", at: { x: this.at.x, y: this.at.y, z: this.at.z }, side: "me" });
       chase.jolt(0.25);
     }
     this.crossing = b.crossT > 0;
     if (self && b.dashT > 0 && !this.dashing) {
       sounds.play("dash");
+      if (this.help.turns) chase.rush();
       this.s.coach.learn("dash");
     }
     this.dashing = b.dashT > 0;
@@ -1042,6 +1175,40 @@ export class Game {
     this.wasRiding = place.in === "needle";
   }
   private wasRiding = false;
+  /** Seconds since the last frame. */
+  private step = 0;
+  /** How the germ moved up and down in the last frame. */
+  private foot = { ground: true, vy: 0, wet: false };
+  /** Jumping, landing, being thrown up by a globe of fat, falling into a river. */
+  private feet(b: { ground: boolean; vy: number; x: number; y: number; z: number; glide: boolean }, place: Place): void {
+    const { sounds, chase, fx } = this.s;
+    const was = this.foot;
+    const wet = b.ground && this.s.space.land.wet(b.x, b.z);
+    this.foot = { ground: b.ground, vy: b.vy, wet };
+    if (place.in !== "land" && place.in !== "air") return;
+    if (b.vy > 24 && was.vy < 5) sounds.play("bounce");
+    else if (was.ground && !b.ground && b.vy > 8) {
+      sounds.play("jump");
+      this.s.coach.learn("jump");
+    } else if (!was.ground && b.ground && was.vy < -FALL) {
+      const hard = clamp(-was.vy / 40, 0.2, 1);
+      sounds.play(wet ? "splash" : "land", { gain: 0.5 + hard });
+      if (hard > 0.4) {
+        chase.jolt(hard * 0.6);
+        fx.spawn({ kind: "cross", at: { x: b.x, y: b.y, z: b.z }, side: "me" });
+      }
+    } else if (wet && !was.wet && was.ground) sounds.play("splash", { gain: 0.6 });
+  }
+  private riverAt = { d: 1e9, x: 1e9, z: 0 };
+  /** Units to the nearest river. Worked out anew when the player has moved a little. */
+  private riverAway(): number {
+    const r = this.riverAt;
+    if (Math.hypot(r.x - this.at.x, r.z - this.at.z) < 4) return r.d;
+    let d = 1e9;
+    for (const { pts } of this.s.space.land.data.rivers) for (let i = 0; i < pts.length; i += 5) d = Math.min(d, Math.hypot(pts[i] - this.at.x, pts[i + 2] - this.at.z) - pts[i + 3]);
+    this.riverAt = { d: Math.max(0, d), x: this.at.x, z: this.at.z };
+    return this.riverAt.d;
+  }
   private readonly moods = new Map<number, string>();
   /** You hear an immune cell open up before it hits. */
   private immuneSounds(): void {
@@ -1062,7 +1229,10 @@ export class Game {
     for (const f of this.line.latest?.fighters ?? []) {
       const before = this.heard.get(f.id);
       this.heard.set(f.id, f.attacks);
-      if (before === undefined || before === f.attacks || gap(f, this.at) > 70) continue;
+      if (before === undefined || before === f.attacks) continue;
+      // Whoever shoots shows on the map, as far as one can hear them.
+      if (this.side(f.id) === "foe" && gap(f, this.at) < NOISE.far) this.noises.set(f.id, { x: f.x, z: f.z, at: this.line.clock });
+      if (gap(f, this.at) > 90) continue;
       const at = f.id === this.m.you ? undefined : { x: f.x, y: f.y, z: f.z };
       const kind = GERM[this.info[f.id].germ].attack.kind;
       const sound = f.weapon === "sickle" || f.weapon === "acid" || f.weapon === "phages" || f.weapon === "clot" ? f.weapon : f.weapon === "nerve" ? null : kind === "shots" ? (this.info[f.id].germ === "virus" ? "virion" : "toxin") : kind === "lunge" ? "drill" : null;
@@ -1083,17 +1253,19 @@ export class Game {
         // A blink of darkness with nothing in it but the own germ. A change of light is seen from the corner of the eye, a word is not.
         this.night = 0.32;
         chase.jolt(0.5);
-      } else ui.say("news", "They have lost you");
+      } else if (!this.struck) ui.say("news", "They have lost you");
       sounds.play(hunted ? "hunted" : "ui_back");
     }
     this.wasHunted = me !== null && hunted;
+    // Two of three went from half their health to nothing in a brawl and never knew that it was time to run, nor that a cell heals.
+    const low = me !== null && me.health < me.maxHealth * LOW;
+    if (low && !this.wasLow && !hunted && this.where === OPEN) ui.say("danger", "Nearly dead", this.shownAct?.do === "enter" ? "A cell heals you" : null);
+    this.wasLow = me !== null && me.health < me.maxHealth * (this.wasLow ? 0.55 : LOW);
 
     const { place } = hud;
-    const here = "organ" in place && place.in !== "blood" ? ORGAN_TEXT[place.organ].name : this.lastPlace;
-    if (here !== this.lastPlace) {
-      this.lastPlace = here;
-      if (me && here) ui.say("place", here);
-    }
+    if (place.at !== this.inPlace.at) this.inPlace = { at: place.at, since: now };
+    // Once one is well inside, and if something else is being said a moment later: whoever has just come down wants to know where.
+    if (place.at !== null && place.at !== this.lastPlace && place.in !== "needle" && place.in !== "air" && now - this.inPlace.since > 1 && (!me || (!hud.banner && ui.say("place", PLACE_NAME[place.at])))) this.lastPlace = place.at;
     // Whoever comes into the player's cell is announced: nobody watches its wall all the time, and it looked like any other infection.
     const guest = me !== null && this.where >= 0 && this.held().has(this.where);
     if (guest && this.alone === this.where) {
@@ -1104,19 +1276,23 @@ export class Game {
     const doomed = me !== null && this.condemned;
     if (doomed && !this.wasDoomed) ui.say("danger", "Get out", "A killer T cell is killing this cell");
     this.wasDoomed = doomed;
-    const news = ORGANS.filter((id) => hud.organs[id] !== "open" && !this.announced.has(`${id}-${hud.organs[id]}`));
-    for (const id of news) this.announced.add(`${id}-${hud.organs[id]}`);
-    const some = (status: OrganStatus) => news.filter((id) => hud.organs[id] === status);
-    const [last] = some("last");
-    if (last && me) ui.say("news", `Last organ: ${ORGAN_TEXT[last].name}`);
-    const soon = some("closing");
-    if (soon.length > 0) {
-      sounds.play("organ_warning");
-      ui.alarm();
-      // For whoever is in one of them there is the banner.
-      if (me && !("organ" in place && soon.includes(place.organ))) ui.say("news", `${soon.map((id, i) => (i === 0 ? ORGAN_TEXT[id].name : ORGAN_TEXT[id].name.toLowerCase())).join(" and ")} will burn`);
+    // The circle: everybody is told when it begins to close in, and the corner map swells so that one looks.
+    const step = Math.max(1, stepAt(this.m.fever, this.line.clock));
+    const next = nextCircle(this.m.fever, this.line.clock);
+    const closing = next !== null && this.line.clock >= next.from;
+    // What was so when the player came in is no news.
+    this.told ??= { step, closing };
+    if (step !== this.told.step) {
+      sounds.play("circle_closed");
+      this.told = { step, closing: false };
+      if (step < this.m.fever.steps.length) ui.alarm();
     }
-    if (some("closed").length > 0) sounds.play("organ_closed", { gain: 0.8 });
+    if (closing && !this.told.closing) {
+      this.told.closing = true;
+      sounds.play("circle_closes");
+      ui.alarm();
+      if (me && hud.banner === null) ui.say("news", step >= this.m.fever.steps.length - 1 ? "Last circle" : "The fever closes in");
+    }
     while (this.pings.length > 0 && this.pings[0].until < this.line.clock) this.pings.shift();
 
     // One thing to learn at a time, and only while nothing else is being said.
@@ -1126,18 +1302,18 @@ export class Game {
     // The first cell bursts in three seconds, so what it is has to be said at once.
     const first = hud.place.in === "cell" && !coach.knows("inside");
     if (me && germ && (this.quietFor > 0.6 || first) && !ui.mapOpen) {
-      const lesson = coach.lesson({ place: hud.place, act: hud.act, foe: this.marked?.germ != null || this.near, busy: (hud.banner !== null && hud.banner.kind !== "ride") || this.fight.on, trait: me.traitIn === 0 ? germ : null, found: this.found && this.found.until > this.line.clock ? this.found.kind : null, touch: controls.touch }, now);
+      const lesson = coach.lesson({ place: hud.place, act: hud.act, marked: this.pin !== null, ring: me.progress > 0, foe: this.marked?.germ != null || this.near, river: this.s.space.drifts(this.me.body), busy: hud.banner !== null || this.fight.on || this.struck, trait: me.traitIn === 0 ? germ : null, found: this.found && this.found.until > this.line.clock ? this.found.kind : null, touch: controls.touch }, now);
       if (lesson) {
         ui.say("lesson", lesson.text, lesson.line);
         coach.tell(lesson, now);
         if (lesson.id.startsWith("item-")) this.found = null;
-        this.pointed = lesson.id === "goal" ? null : { id: lesson.id, at: lesson.point, until: now + 5 };
+        this.pointed = { id: lesson.id, at: lesson.point, until: now + 5 };
       }
     }
     if (this.pointed) {
       const { id, until } = this.pointed;
       // What only explains something is known as soon as it is told. It goes on pointing until its time is up, or the trait is used.
-      const tells = id.startsWith("about-") || id.startsWith("item-") || id === "inside";
+      const tells = id.startsWith("about-") || id.startsWith("item-") || id === "inside" || id === "circle" || id === "goal";
       const done = tells ? coach.knows(id.replace("about", "trait")) && id.startsWith("about-") : coach.knows(id) || (id === "infect" && this.where >= 0) || (id === "act" && place.in !== "needle");
       // "Jump out" was still to be read in the blood, above a button that said something else.
       if (done && !tells) ui.hush("lesson");
@@ -1147,21 +1323,30 @@ export class Game {
     }
     ui.point(this.pointed?.at ?? null);
     const grown = coach.knows("infect");
-    ui.known({ attack: coach.knows("attack"), trait: germ !== null && coach.knows(`trait-${germ}`), dash: coach.knows("dash"), map: coach.knows("map"), showTrait: grown, showDash: grown });
+    ui.known({ attack: coach.knows("attack"), trait: germ !== null && coach.knows(`trait-${germ}`), dash: coach.knows("dash"), jump: coach.knows("jump"), map: coach.knows("map"), showTrait: grown, showDash: grown });
   }
   private wasDoomed = false;
+  /** What was picked up last, until it is old news. */
+  private got: { name: string; until: number } | null = null;
   /** The first of a kind that was picked up, until it is old news. */
   private found: { kind: ItemKind; until: number } | null = null;
   private pointed: { id: string; at: Thing | null; until: number } | null = null;
 
-  end(): void {
+  /** It is over. `place`: that of the player's team, or null for somebody who only watched. `won`: who did, as a sentence. */
+  end(place: number | null, won: string): void {
+    this.stop();
+    // Whoever fell as the last one saw every sign vanish, and never knew that they were dead.
+    const mine = this.killer !== "" && this.deadFor < 5;
+    this.s.hud.finish(place === 1 ? "You win" : place === null ? "Over" : ordinal(place), place === 1 ? "" : mine ? `${this.killer} got you` : won);
+  }
+  private stop(): void {
     this.over = true;
     this.s.controls.enabled = false;
-    this.s.hud.visible(false);
-    for (const loop of ["infect", "burn", "beam"] as const) this.s.sounds.loop(loop, 0);
+    for (const loop of ["infect", "burn", "beam", "fire", "river", "glide"] as const) this.s.sounds.loop(loop, 0);
   }
   dispose(): void {
-    if (!this.over) this.end();
+    if (!this.over) this.stop();
+    this.s.hud.visible(false);
     env.uMyVeil.value = env.uDread.value = env.uNight.value = env.uHeat.value = 0;
     const { s } = this;
     s.germs.update([], 0, 0);
@@ -1170,6 +1355,9 @@ export class Game {
     s.items.update([], 0);
     s.shots.update([], 0, 0);
     s.needle.group.visible = false;
+    s.shadows.update([]);
+    s.beacon.update(null, 0);
+    s.land.setFever(null);
   }
 }
 
@@ -1181,4 +1369,3 @@ function quantize(i: Input): Input {
     yaw: Math.round((((i.yaw % T) + T) % T) * (65535 / T)) * (T / 65535), pitch: Math.max(-1.5, (Math.round((clamp(i.pitch, -1.5, 1.5) / 1.5) * 127) / 127) * 1.5),
   };
 }
-export type { OrganId };

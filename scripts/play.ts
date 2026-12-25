@@ -79,7 +79,7 @@ interface Handle {
 function autopilot({ stay, pointer }: { stay: boolean; pointer: string }): void {
   type Sign = { kind: string; x: number; y: number; dist: number; edge: boolean; walled?: boolean };
   type State = {
-    self: { health: number; strain: number } | null; place: { in: string; organ?: string }; markers: Sign[]; alive: number;
+    self: { health: number; strain: number } | null; place: { in: string; at: string | null }; markers: Sign[]; alive: number;
     act: { word: string; tone: string; busy: boolean } | null;
   };
   const w = window as never as { battlecell: { stage: { hud: { update(s: State, dt: number): void } }; game(): { at: { x: number; y: number; z: number } } | null }; pilot: { report(): string; truth(): unknown } };
@@ -121,7 +121,7 @@ function autopilot({ stay, pointer }: { stay: boolean; pointer: string }): void 
     frames++;
     const now = performance.now();
     const note = (text: string) => log.push(`${((now - start) / 1000).toFixed(0)}s ${text}`);
-    const place = `${s.place.in}${s.place.organ ? ` ${s.place.organ}` : ""}`;
+    const place = `${s.place.in}${s.place.at ? ` ${s.place.at}` : ""}`;
     if (place !== last) note(place);
     last = place;
     const { at } = w.battlecell.game() ?? {};

@@ -2,31 +2,36 @@ import * as THREE from "three";
 import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
 import { clamp, lookDir, smoothstep, type V3 } from "../../shared/math.ts";
 import { IMMUNE, type ImmuneKind } from "../../shared/rules.ts";
-import { TISSUE, TUBE, WALL, type Space, type Where } from "../../shared/world.ts";
+import { OPEN, type Space, type Where } from "../../shared/land.ts";
 import type { Doer, ImmuneState } from "../state.ts";
 import { ball } from "./ball.ts";
-import { PACK_SHAPE, env, lin, shader } from "./shaders.ts";
+import { PARTS, env, glass, lin, shader } from "./shaders.ts";
 import { SIDE_HEX } from "./shots-view.ts";
 
 /**
  * The body's own white cells. The game moves only a small core through gaps, so the drawn cell, several times wider,
- * has to flow around whatever is in its way. Each vertex lies on a ray from the core and is stopped by the first
- * obstacle on that ray; what is lost there is pushed out where there is room.
+ * has to give way to whatever is near. Each vertex lies on a ray from the core. The ground, every cell and every post
+ * near by count as a flat wall where they come closest, so that how far a ray gets changes smoothly from one ray to
+ * the next; what is lost there is pushed out where there is room. Where that is not exact the cell sinks a little into
+ * what is there, which nobody sees. Stopped by the true shapes it tore: one ray hit an edge and the next one missed.
  *
- * What it is up to has to be seen at a glance, by shape and light alone. Calm, it is scenery: dim, soft, half see-through.
- * Looking or coming, it is bone to ice with a hard edge and a glow, and reaches ahead. Winding up, it swells, flares white
- * and a ball shows how far the blow goes. One that fights for a germ has its edge, glow and ball in that side's colour.
+ * What it is up to has to be seen at a glance, by shape and light alone. Calm, it is scenery: solid, matt and dull, its
+ * arms and hairs drawn in. Looking or coming, it is icy white with a cold edge and a glow, and reaches ahead. Winding up, it
+ * swells, flares white, opens a mouth full of teeth, and a ring on the ground shows how far the blow goes. One that fights for a germ has its edge, glow and ring in that side's colour.
+ *
+ * It is solid. Only where it would hide the player's germ, or the lens is in it, it turns into a soft veil, one layer deep:
+ * with all of its folds seen through each other it looked like broken glass.
  */
 
 export type Looked = Exclude<ImmuneKind, "twin">;
 
-const ELLS = 10;
-const CAPS = 8;
-const PLANES = 2;
+/** The ground, and the nearest cells and posts. */
+const PLANES = 8;
+/** Closer to the core than this share of its radius nothing presses the body in, or it would be pulled out to a blade beside what it touches. */
+const DENT = 0.55;
 const LOBES = 8;
 const BUBBLES = 5;
 const ARMS = 7;
-const GRID = 24;
 /** Cells further from the lens than this are lost in the haze anyway. */
 const SEEN = 170;
 const FAR = 90;
@@ -44,9 +49,9 @@ interface Shape {
   grainAmount: number;
 }
 const SHAPES: Record<Looked, Shape> = {
-  neutrophil: { extent: 2.05, gape: 0.62, detail: { high: 20, low: 10 }, body: "#e4eaee", shade: "#66707f", grain: "#b4c0cc", grainScale: 0.19, grainAmount: 0.75 },
-  macrophage: { extent: 2.4, gape: 0.46, detail: { high: 22, low: 8 }, body: "#dbe2e6", shade: "#5b6573", grain: "#a3aebb", grainScale: 0.09, grainAmount: 0.45 },
-  tcell: { extent: 1.9, gape: 0.66, detail: { high: 12, low: 8 }, body: "#eef4f7", shade: "#707b8c", grain: "#c6d2de", grainScale: 0.2, grainAmount: 0.3 },
+  neutrophil: { extent: 2.05, gape: 0.62, detail: { high: 20, low: 14 }, body: "#e4eaee", shade: "#66707f", grain: "#b4c0cc", grainScale: 0.19, grainAmount: 0.75 },
+  macrophage: { extent: 2.4, gape: 0.46, detail: { high: 22, low: 15 }, body: "#dbe2e6", shade: "#5b6573", grain: "#a3aebb", grainScale: 0.09, grainAmount: 0.45 },
+  tcell: { extent: 1.9, gape: 0.66, detail: { high: 12, low: 10 }, body: "#eef4f7", shade: "#707b8c", grain: "#c6d2de", grainScale: 0.2, grainAmount: 0.3 },
 };
 
 // ---------- Geometry ----------
@@ -121,7 +126,7 @@ function geometryFor(kind: Looked, quality: "high" | "low"): THREE.BufferGeometr
   const m: Mesh3 = { position: [], part: [], index: [] };
   const high = quality === "high";
   addBody(m, SHAPES[kind].detail[quality]);
-  if (kind === "macrophage") for (let i = 0; i < ARMS; i++) addArm(m, i, high ? 12 : 6, high ? 7 : 4);
+  if (kind === "macrophage") for (let i = 0; i < ARMS; i++) addArm(m, i, high ? 14 : 10, high ? 12 : 9);
   if (kind === "tcell") addVilli(m, high ? 130 : 56, high ? 5 : 3);
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.Float32BufferAttribute(m.position, 3));
@@ -140,10 +145,8 @@ const COLLAR = /* glsl */ `float collar(vec3 world) {
 
 const VERT = /* glsl */ `
 uniform highp sampler3D uNoise;
-uniform float uTime, uR, uCore, uPol, uPhase, uCup, uSnap, uRagged, uBulge, uStretch, uSeed, uMost, uGape, uTight, uAlert, uReach;
-uniform vec3 uCentre, uAxis; uniform mat3 uFrame;
-uniform vec4 uEll[${ELLS * 3}]; uniform int uNEll, uBoxFrom;
-uniform vec4 uCapA[${CAPS}], uCapB[${CAPS}]; uniform int uNCap, uInside;
+uniform float uTime, uR, uCore, uPol, uPhase, uCup, uSnap, uRagged, uBulge, uSeed, uMost, uGape, uTight, uAlert, uReach;
+uniform vec3 uCentre; uniform mat3 uFrame;
 uniform vec4 uPlane[${PLANES}]; uniform int uNPlane;
 uniform vec3 uArmA[${ARMS}], uArmB[${ARMS}], uArmC[${ARMS}];
 uniform float uArmR;
@@ -151,84 +154,16 @@ in vec4 part;
 out vec3 vWorld; out vec3 vN; out float vCup; out float vContact; out float vThin; out float vPart;
 
 float smin(float a, float b, float k) { float h = max(k - abs(a - b), 0.0) / k; return min(a, b) - h * h * k * 0.25; }
-${PACK_SHAPE}
-
-/**
- * The limit for a ray that just misses, m obstacle radii away at distance tc. It starts at the point of touching and
- * opens up gradually, both sideways and toward rays that lead away, so flesh wraps round an edge instead of tearing.
- */
-float letGo(float tc, float m) {
-  float wide = smoothstep(1.0, 2.3, m);
-  return tc + (wide * 0.55 + wide * wide * 0.45) * uR * 3.2 + (1.0 - smoothstep(0.0, uR, tc)) * smoothstep(1.0, 1.3, m) * uR * 3.2;
-}
 
 /** How far the body may reach from its core along rd before it meets something. */
 float limitAlong(vec3 rd) {
   float lim = ${FAR}.0;
-  float k = uR * 0.34;
-  vec3 ro = uCentre;
-  for (int i = 0; i < ${ELLS}; i++) {
-    if (i >= uNEll) break;
-    vec4 a = uEll[i * 3], b = uEll[i * 3 + 1], c = uEll[i * 3 + 2];
-    vec3 o = vec3(dot(a.xyz, ro) + a.w, dot(b.xyz, ro) + b.w, dot(c.xyz, ro) + c.w);
-    vec3 d = vec3(dot(a.xyz, rd), dot(b.xyz, rd), dot(c.xyz, rd));
-    float dd = dot(d, d);
-    float tc = -dot(o, d) / dd;
-    if (tc <= 0.0) continue;
-    vec3 near = o + d * tc;
-    float m = length(near);
-    float rad = 1.0;
-    if (i >= uBoxFrom) {
-      // A boxy cell: find how far its rounded corner sticks out where this ray passes, twice.
-      float h = tc - sqrt(max(1.3 - m * m, 0.0) / dd);
-      for (int j = 0; j < 2; j++) {
-        vec3 u = o + d * h;
-        rad = length(u) / max(packShape(u).w, 1e-4);
-        h = tc - sqrt(max(rad * rad - m * m, 0.0) / dd);
-      }
-    }
-    float hit = m < rad ? tc - sqrt((rad * rad - m * m) / dd) : letGo(tc, m / rad);
-    if (m < rad * 2.3) lim = smin(lim, max(hit, 0.0), k);
-  }
-  if (uInside == 0) {
-    for (int i = 0; i < ${CAPS}; i++) {
-      if (i >= uNCap) break;
-      vec3 a = uCapA[i].xyz, ax = uCapB[i].xyz - a;
-      float len = length(ax); ax /= len;
-      vec3 w = ro - a;
-      float rdax = dot(rd, ax), wax = dot(w, ax);
-      vec3 dp = rd - ax * rdax, wp = w - ax * wax;
-      float dd = max(dot(dp, dp), 1e-4);
-      float tc = -dot(wp, dp) / dd;
-      if (tc <= 0.0) continue;
-      float m = length(wp + dp * tc);
-      float along = clamp((wax + rdax * tc) / len, 0.0, 1.0);
-      float r = mix(uCapA[i].w, uCapB[i].w, along);
-      float hit = m < r ? tc - sqrt((r * r - m * m) / dd) : letGo(tc, m / r);
-      float s = (wax + rdax * max(hit, 0.0)) / len;
-      float over = max(max(-s, s - 1.0), 0.0) * len;
-      hit += smoothstep(0.0, r, over) * uR * 3.4;
-      if (m < r * 2.3) lim = smin(lim, max(hit, 0.0), k);
-    }
-  } else if (uNCap > 0) {
-    float t = 0.0;
-    for (int step = 0; step < 6; step++) {
-      vec3 p = ro + rd * t;
-      float best = 1e3;
-      for (int i = 0; i < ${CAPS}; i++) {
-        if (i >= uNCap) break;
-        vec3 a = uCapA[i].xyz, ab = uCapB[i].xyz - a, ap = p - a;
-        float h = clamp(dot(ap, ab) / dot(ab, ab), 0.0, 1.0);
-        best = min(best, length(ap - ab * h) - mix(uCapA[i].w, uCapB[i].w, h));
-      }
-      t += max(-best, 0.0);
-    }
-    lim = smin(lim, t, k);
-  }
   for (int i = 0; i < ${PLANES}; i++) {
     if (i >= uNPlane) break;
-    float fall = dot(uPlane[i].xyz, rd);
-    if (fall < -0.02) lim = smin(lim, max((dot(uPlane[i].xyz, ro) - uPlane[i].w) / -fall, 0.0), k);
+    float into = max(-dot(uPlane[i].xyz, rd), 0.02);
+    // The ground is flat. What else presses on it leaves a round dent: cut off flat, the cell showed faces and straight edges like a shard.
+    if (i > 0) into *= into;
+    lim = smin(lim, max(dot(uPlane[i].xyz, uCentre) - uPlane[i].w, uR * ${DENT}) / into, uR * 0.34);
   }
   return lim;
 }
@@ -255,20 +190,20 @@ vec3 form(vec3 d, float calmed, out float cup, out float thin) {
   // The ruffled edge: soft folds that keep travelling back over the front.
   float n = textureLod(uNoise, d * 0.8 + vec3(uSeed, t * 0.05, -t * 0.09), 0.0).a;
   float edge = smoothstep(0.0, 0.7, z) * (1.0 - smoothstep(0.6, 0.98, abs(d.y)));
-  float fold = 1.0 - smoothstep(0.0, 0.22, abs(n - 0.5));
+  float fold = 1.0 - smoothstep(0.0, 0.36, abs(n - 0.5));
   p *= 1.0 + edge * (fold * fold * 0.19 - 0.05) * (0.5 + 0.5 * pol) * calmed;
   p.y += edge * sin(d.x * 6.0 + t * 1.6) * 0.09;
   p.xy *= 1.0 + 0.1 * pol * sin(z * 5.5 + t * 3.1) * (1.0 - front);
   thin = front * pol;
 #endif
 #ifdef MACROPHAGE
-  p *= 0.93 + wave * 0.6;
+  p *= 0.94 + wave * 0.48;
   float r1 = textureLod(uNoise, d * 0.62 + vec3(uSeed, t * 0.022, 0.0), 0.0).g;
   float r2 = textureLod(uNoise, d * 0.8 + vec3(-t * 0.028, uSeed, 0.3), 0.0).a;
   // Standing folds of membrane, like crumpled cloth, where the noise crosses its middle.
-  float ridge = 1.0 - smoothstep(0.0, 0.2, abs(r1 - 0.5));
-  float fold = 1.0 - smoothstep(0.0, 0.2, abs(r2 - 0.5));
-  p *= 1.0 + (ridge * ridge * 0.2 + fold * fold * 0.09 - 0.08) * calmed;
+  float ridge = 1.0 - smoothstep(0.0, 0.34, abs(r1 - 0.5));
+  float fold = 1.0 - smoothstep(0.0, 0.34, abs(r2 - 0.5));
+  p *= 1.0 + (ridge * ridge * 0.17 + fold * fold * 0.05 - 0.07) * calmed;
   p.y *= 0.84 - 0.1 * max(-d.y, 0.0);
   p.z *= 1.0 + 0.16 * uPol;
   p.x *= 1.0 + 0.14 * uPol * smoothstep(-0.2, 0.8, d.z);
@@ -307,7 +242,8 @@ vec3 form(vec3 d, float calmed, out float cup, out float thin) {
   if (uRagged > 0.0) {
     float pits = textureLod(uNoise, d * 1.15 + uSeed * 3.0, 0.0).r;
     float shred = textureLod(uNoise, d * 1.25 - uSeed, 0.0).a - 0.5;
-    p *= 1.0 - uRagged * (0.34 * (1.0 - smoothstep(0.15, 0.55, pits)) - 0.3 * shred);
+    // Dented and no more. Torn to shreds, its triangles stood out as large flat shards.
+    p *= 1.0 - uRagged * (0.2 * (1.0 - smoothstep(0.1, 0.6, pits)) - 0.08 * shred);
   }
   return p;
 }
@@ -318,8 +254,7 @@ vec3 surfaceAt(vec3 d, out float cup, out float thin, out float contact) {
   vec3 v = uFrame * form(d, 1.0 - uTight, cup, thin) * uR;
   float len = length(v);
   vec3 dir = v / max(len, 1e-4);
-  float along = dot(dir, uAxis);
-  float want = len * uBulge * (1.0 + uStretch * along * along);
+  float want = len * uBulge;
   float lim = limitAlong(dir);
   // Pressed against something, the folds are ironed flat.
   if (lim < want * 1.15) {
@@ -329,10 +264,9 @@ vec3 surfaceAt(vec3 d, out float cup, out float thin, out float contact) {
   }
   float got = smin(want, lim - 0.12, uR * 0.3);
   // Squeezed, it reaches into a gap with a round bulge, not a blade.
-  got = smin(got, uMost * (1.0 + uStretch * along * along), uR * 0.5);
-  // It never pinches thinner than this. Among the cells a little of it may sit inside one, where nobody can see;
-  // a vessel wall is thin and seen from both sides, so there only the core holds.
-  got = max(got, min(want, uInside == 0 ? max(uCore * 0.8, uR * 0.38) : uCore * 0.8));
+  got = smin(got, uMost, uR * 0.5);
+  // It never pinches thinner than this. A little of it may sit inside a cell, where nobody can see.
+  got = max(got, min(want, max(uCore * 0.8, uR * 0.38)));
   contact = clamp((want - got) / (uR * 0.35), 0.0, 1.0);
   return uCentre + dir * got;
 }
@@ -353,8 +287,8 @@ void main() {
     n = normalize(n + normalize(p - uCentre) * (uTight * 0.9 + contact * 0.4));
     if (part.x > 1.5) {
       float grow = 0.75 + 0.45 * sin(uPhase * 1.6 + part.w * 40.0);
-      // Short while it sleeps. Awake it bristles, longest toward its prey.
-      float len = uR * 0.165 * (0.55 + 0.45 * uAlert + 1.25 * uReach * smoothstep(0.1, 0.95, d.z)) * (0.6 + part.w * 0.7) * grow * (1.0 - contact * 0.8) * (1.0 - smoothstep(0.0, 0.3, uCup) * smoothstep(0.0, 0.2, cup));
+      // Stubs while it sleeps. Awake it bristles, longest toward its prey.
+      float len = uR * 0.165 * (0.16 + 0.84 * uAlert + 1.25 * uReach * smoothstep(0.1, 0.95, d.z)) * (0.6 + part.w * 0.7) * grow * (1.0 - contact * 0.8) * (1.0 - smoothstep(0.0, 0.3, uCup) * smoothstep(0.0, 0.2, cup));
       vec3 s1 = normalize(cross(n, vec3(0.31, 0.89, 0.33))), s2 = cross(n, s1);
       vec3 lean = vec3(sin(part.w * 71.0 + uPhase), cos(part.w * 53.0 + uPhase * 0.8), sin(part.w * 29.0)) * 0.35;
       vec3 axis = normalize(n + lean - uFrame[2] * uPol * 0.45);
@@ -385,7 +319,7 @@ void main() {
     float tip = max(0.0, (t - 0.82) / 0.18);
     // An arm with no room to reach is drawn back into the body.
     float stretched = smoothstep(0.1, 0.9, length(c - a) / uR);
-    float r = uArmR * stretched * (mix(1.0, 0.3, smoothstep(0.0, 0.7, t)) + 0.13 * smoothstep(0.68, 0.84, t)) * knob * sqrt(max(0.0, 1.0 - tip * tip * 0.995));
+    float r = uArmR * stretched * (mix(1.0, 0.52, smoothstep(0.0, 0.7, t)) + 0.13 * smoothstep(0.68, 0.84, t)) * knob * sqrt(max(0.0, 1.0 - tip * tip * 0.995));
     p = at + ring * r;
     n = ring;
     cup = 0.0;
@@ -407,17 +341,50 @@ ${COLLAR}
 float sphereHit(vec3 ro, vec3 rd, vec4 s) { vec3 o = ro - s.xyz; float b = dot(o, rd); float h = b * b - dot(o, o) + s.w * s.w; return h < 0.0 ? 1e5 : max(-b - sqrt(h), 0.0) + step(-b + sqrt(h), 0.0) * 1e5; }
 
 void main() {
-  partForPlayer(vWorld, 2.3);
-  // With the lens inside a cell, its hairs would be left floating: they go first.
-  // The lens can end up inside a cell this large. Then it is drawn from inside, as a thin veil: one sees that it is there, and past it.
-  if (!gl_FrontFacing && uVeil < 0.01) discard;
-  if (uVeil > 0.01 && dither() > mix(1.0, 0.3, uVeil)) discard;
-  if (dither() > 1.0 - uHides) discard;
+  // Where it is in the way it turns into a veil, one layer deep: see Cell.under.
+  float veiled = max(uHides, uVeil);
+  bool within = distance(uCam, uCentre) < uR * 1.15;
+  // Both sides are drawn, as a fold can turn a piece of the surface inside out and would leave a hole with a jagged rim. Where a hole
+  // is meant, the inner side is cut wider, or one would look into the cell through it.
+  float inner = gl_FrontFacing || veiled > 0.0 ? 0.0 : 1.0;
+  // A solid one opens round the line to the germ and next to the lens. A veil has no holes: their ragged rims looked like something broken.
+  partForPlayer(vWorld, mix(2.3 + 5.0 * inner, -12.0, smoothstep(0.0, 0.5, veiled)));
   float lens = distance(uCam, vWorld);
-  if (vPart > 1.5 && dither() >= smoothstep(6.0, 10.0, lens)) discard;
+  // With the lens inside a cell, its hairs would be left floating: they go first.
+  if (vPart > 1.5) cut(lens - 8.0);
+  // An arm next to the lens is a bar across the picture, and in a veil it is one more: neither is drawn.
+  else if (vPart > 0.5) cut(min(lens - 11.0, (0.5 - veiled) * 20.0));
   // A white cell is larger than the way from the lens to the player. Next to the lens it would be a white sheet over everything.
-  if (dither() >= smoothstep(3.0, 9.0, lens)) discard;
+  cut(lens - (6.0 + 8.0 * inner) * (1.0 - veiled));
   vec3 V = normalize(uCam - vWorld);
+  // The edge goes by the outline of the whole, not by each fold and facet of the surface: with a line on every one it looked like crumpled glass.
+  vec3 round = normalize(vN);
+  if (vPart < 0.5) round = normalize(mix(round, normalize(vWorld - uCentre), 0.55));
+  float turnedAway = 1.0 - abs(dot(round, V));
+  // As a veil it goes by how far a point is, with the germ at 1. Nearer than the germ there is only a soft outline, and next to the lens nothing,
+  // where its triangles would stand large and flat. Beyond the germ it is all but solid: that hides nothing, and it is what makes it one big cell.
+  // With the lens inside it is an even milk: any shading of it from there showed flat faces and straight edges.
+  float alpha = 1.0;
+  if (veiled > 0.0) {
+    float far = lens / max(distance(uCam, uMe), 1.0);
+    float thin = mix(0.06, 0.55, smoothstep(0.3, 0.9, turnedAway)) * smoothstep(0.35, 0.85, far) * collar(vWorld);
+    thin = mix(thin, 0.9, smoothstep(0.98, 1.2, far));
+    if (within) thin = 0.1 + 0.14 * uCharge;
+    // Nor is it drawn where it lies on the ground: what is pressed flat there made sheets with straight edges under the germ.
+    alpha = mix(1.0, thin * smoothstep(0.1, 1.6, vWorld.y - groundAt(vWorld.xz)), veiled);
+  }
+  // What cannot be seen must not be written to the depth either: see Cell.under.
+  if (alpha < 0.02) discard;
+#ifdef DEPTH
+  frag = vec4(0.0);
+  return;
+#endif
+  // The inner side fills where a fold has turned the surface inside out, and behind the hole next to the lens: lit as round, and nothing else, which costs next to nothing.
+  if (inner > 0.0) {
+    float lit = 0.5 - 0.5 * dot(normalize(vN), uKey);
+    frag = vec4(tone(mix(mix(vec3(0.07, 0.048, 0.062), vec3(0.36, 0.29, 0.3), lit), mix(vec3(0.24, 0.31, 0.44), vec3(0.8, 0.87, 0.93), lit), uAlert)), shown);
+    return;
+  }
   vec3 local = transpose(uFrame) * (vWorld - uCentre);
   vec3 bump = textureLod(uNoise, local * (1.1 / uR) + uSeed, 0.0).gar - 0.5;
   vec3 N = normalize(vN + bump * (0.12 + uRagged * 0.35));
@@ -450,6 +417,7 @@ void main() {
   }
 
   float best = 1e5; vec3 nn = N;
+  float kernel = 0.0;
   for (int i = 0; i < ${LOBES}; i++) {
     if (i >= uNLobe) break;
     float t = sphereHit(vWorld, rd, uLobe[i]);
@@ -464,54 +432,55 @@ void main() {
     // The deeper it lies, the more milk is in front of it.
     float veil = 0.04 + 0.5 * smoothstep(0.0, 1.05, best / uR);
     col = mix(nc, col, veil);
+    kernel = 1.0 - veil;
   }
 
   // A soft white edge, as light comes through the thin parts.
   float fres = pow(1.0 - ndv, 2.6);
   col += uBody * fres * (0.34 + 0.25 * vThin);
   col *= 1.0 - 0.32 * vContact;
-  if (vPart > 1.5) col = mix(col, uBody * 0.96, vThin * 0.6) * (0.78 + 0.22 * fres + 0.12 * key);
+  if (vPart > 1.5) col = mix(col, uBody * 0.96, vThin * 0.6 * uAlert) * (0.78 + 0.22 * fres + 0.12 * key);
   vec3 H = normalize(uKey + V);
-  col += vec3(1.0, 0.98, 0.96) * (pow(max(dot(N, H), 0.0), 60.0) * 0.34 + pow(max(dot(N, H), 0.0), 12.0) * 0.06);
+  // Matt while it sleeps.
+  col += vec3(1.0, 0.98, 0.96) * (pow(max(dot(N, H), 0.0), 60.0) * 0.3 + pow(max(dot(N, H), 0.0), 12.0) * 0.06) * uAlert;
   col *= 1.0 - uRagged * 0.42 * smoothstep(0.5, 0.72, textureLod(uNoise, local * (0.9 / uR) + 0.7, 0.0).r);
 
   // Everything above is only the cell's own light and dark. What it is up to decides what that looks like.
   float shape = dot(col, vec3(0.3, 0.55, 0.15));
-  // The edge goes by the surface itself, not its bumps: a clean line.
-  float turnedAway = 1.0 - abs(dot(normalize(vN), V));
+  // Asleep: a solid, dull, matt body, warm like what it lies on. Its nucleus is only just there: dark and clear, the lobes looked like the eyes of a skull.
+  vec3 asleep = mix(vec3(0.07, 0.048, 0.062), vec3(0.36, 0.29, 0.3), smoothstep(0.05, 0.85, mix(shape, 0.3 + 0.35 * key, kernel * 0.7)));
 
-  // Asleep: a dim grey ghost of the same shape.
-  vec3 asleep = mix(vec3(0.07, 0.077, 0.095), vec3(0.28, 0.295, 0.32), shape);
-
-  // Awake: lit from within, bone in the middle to ice at a hard cold edge. The middle is calm and stays well below the edge, so the edge reads.
-  vec3 awake = max(mix(vec3(0.38, 0.43, 0.5), col * 0.85, 0.58), vec3(0.13, 0.16, 0.22));
+  // Awake: icy white, shaded enough to be round, its nucleus and grain showing.
+  vec3 awake = mix(vec3(0.24, 0.31, 0.44), vec3(0.8, 0.87, 0.93), smoothstep(0.0, 0.8, shape + 0.2 * ndv - 0.04));
+  awake *= 1.0 - 0.3 * clamp(grains * uGrain, 0.0, 1.0);
+  awake = mix(awake, uNuc * (0.7 + 0.6 * key), kernel * 0.75);
   awake = mix(awake, uEdge * (0.25 + 0.5 * shape), uTurned * 0.3);
 
-  // Close to the lens it takes up much of the picture: then only its lines are white, or the germ would be lost in it.
+  // Close to the lens it takes up much of the picture: then it is dimmer, or the germ would be lost in it.
   float away = smoothstep(uR * 2.3, uR * 4.8, distance(uCam, uCentre));
-  // The open mouth before the blow: white lips, a dark throat, rings of light running into it.
+  // The open mouth before the blow: a row of teeth round a dark throat, the same as the mark of a bite on the screen. A real one closes over its prey with a
+  // ruffled lip. Painted like that, with rings of light running into it, three of three took it for a cave, and one wanted to hide in it.
   float mouth = smoothstep(0.0, 0.4, max(uCup, uSnap)) * smoothstep(0.02, 0.13, vCup);
   if (mouth > 0.0) {
-    float rings = smoothstep(0.55, 1.0, sin(vCup * 24.0 - uTime * 20.0));
-    vec3 lips = mix(vec3(0.45, 0.51, 0.6), vec3(1.1, 1.2, 1.3), away);
-    vec3 gullet = mix(lips, vec3(0.025, 0.045, 0.09), smoothstep(0.16, 0.62, vCup)) + uEdge * rings * 0.4 * uCup;
-    awake = mix(awake, gullet, clamp(mouth * 1.3, 0.0, 1.0));
+    vec3 lips = mix(vec3(0.6, 0.66, 0.74), vec3(1.1, 1.2, 1.3), away);
+    float gap = abs(fract(atan(local.y, local.x) * (19.0 / 6.28318) + uSeed) - 0.5) * 2.0, tip = (vCup - 0.13) / 0.2;
+    vec3 gullet = mix(vec3(0.014, 0.022, 0.05), vec3(0.95, 1.02, 1.1) * (0.6 + 0.5 * key), smoothstep(-0.06, 0.06, 1.0 - tip - gap));
+    awake = mix(awake, mix(lips, gullet, smoothstep(0.09, 0.13, vCup)), clamp(mouth * 1.3, 0.0, 1.0));
   }
-  // The flare: the whole of it goes white as the blow comes, all but the throat.
-  vec3 flare = mix(vec3(0.16, 0.19, 0.25), vec3(0.93, 1.02, 1.12), away) * (0.7 + 0.45 * shape);
-  awake = mix(awake, flare, uCharge * 0.8 * (1.0 - smoothstep(0.2, 0.5, vCup)));
-  awake *= mix(0.74, 1.0, away);
-  float soft = fwidth(turnedAway) + 0.015;
-  float edge = smoothstep(-soft, soft, turnedAway - (0.57 - 0.05 * uTurned - 0.1 * uCharge * away + 0.1 * uCharge * (1.0 - away)));
-  awake = mix(awake, uEdge, edge);
+  // The flare: it goes white as the blow comes, all but the throat, and stays round.
+  vec3 flare = mix(vec3(0.5, 0.57, 0.68), vec3(0.93, 1.02, 1.12), away) * (0.4 + 0.85 * smoothstep(0.15, 0.85, shape));
+  awake = mix(awake, flare, uCharge * 0.75 * (1.0 - smoothstep(0.06, 0.13, vCup)));
+  awake *= mix(0.86, 1.0, away);
+  // An arm is all outline: only its very rim is lit, or it is a flat white blade.
+  float edge = smoothstep((vPart > 0.5 ? 0.68 : 0.42) - 0.08 * max(uTurned, uCharge), 0.92 + 0.08 * step(0.5, vPart), turnedAway);
+  awake = mix(awake, uEdge, edge * (0.8 + 0.2 * uTurned));
 
   col = mix(asleep, awake, uAlert);
   col = mix(col, vec3(1.4), smoothstep(0.35, 0.8, 1.0 - ndv) * uFlash);
   col *= mix(1.0, collar(vWorld), uAlert);
-  // Asleep it can be seen through, most of all round its edge.
-  float glass = 0.74 * (1.0 - 0.7 * smoothstep(0.3, 1.0, turnedAway));
+  if (within) col = mix(col, uBody * 0.75, uAlert * veiled);
   // Awake, the haze barely touches it.
-  frag = vec4(tone(mix(col, foggy(col, vWorld), mix(0.8, 0.2, uAlert))), mix(glass, 1.0, smoothstep(0.1, 0.5, uAlert)));
+  frag = vec4(tone(mix(col, foggy(col, vWorld), mix(0.85, 0.2, uAlert))), alpha * shown);
 }`;
 
 /** The glow round one that is awake. Only what stands out past the body is seen of it, as the rest is behind the body. */
@@ -526,7 +495,7 @@ void main() {
   gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
 }`;
 const HALO_FRAG = /* glsl */ `
-uniform vec3 uEdge; uniform float uGlow, uR, uThrough;
+uniform vec3 uEdge; uniform float uGlow, uR;
 in vec3 vWorld; in vec2 vUv; out vec4 frag;
 ${COLLAR}
 void main() {
@@ -536,13 +505,13 @@ void main() {
   float wide = smoothstep(22.0, 55.0, lens);
   float a = exp(-max(r - 0.95, 0.0) * mix(3.0, 1.5, wide)) * (1.0 - smoothstep(1.6, ${HALO_SIZE}, r)) * uGlow * (1.0 + 0.3 * wide) * smoothstep(uR * 0.6, uR * 2.0, lens);
   // Seen through the blood cells it is only a ring, or it would lie over the cell itself.
-  a = min(a * collar(vWorld), 0.9) * mix(1.0, 1.3 * smoothstep(0.6, 1.0, r), uThrough);
+  a = min(a * collar(vWorld), 0.9);
   if (a < 0.004) discard;
   // It covers more than it adds: light added to the red of the body would come out pink.
   frag = vec4(tone(uEdge) * a, a * 0.8);
 }`;
 
-/** How far the blow goes: a ball round the cell with a bright outline and a ring about its middle, which can be seen from inside too. */
+/** How far the blow goes: a ring on the ground, where a ball round the cell meets it. The ball itself was a glass dome that nobody could make sense of. */
 const REACH_VERT = /* glsl */ `
 uniform vec3 uCentre; uniform float uRad;
 out vec3 vWorld; out vec3 vN;
@@ -553,227 +522,56 @@ in vec3 vWorld; in vec3 vN; out vec4 frag;
 ${COLLAR}
 void main() {
   vec3 n = normalize(vN);
-  float turnedAway = 1.0 - abs(dot(n, normalize(uCam - vWorld)));
-  float line = max(smoothstep(0.72, 0.92, turnedAway), 1.0 - smoothstep(1.0, 2.5, abs(n.y) / max(fwidth(n.y), 1e-4)));
-  float a = (line * 0.8 + 0.05 + 0.09 * uCharge) * uShow * (gl_FrontFacing ? 1.0 : 0.55) * smoothstep(1.5, 5.0, distance(uCam, vWorld)) * collar(vWorld);
+  // The ring is as wide over the ground where the ball lies flat on it as where it stands steeply on it.
+  float ring = smoothstep(1.0, 0.0, abs(vWorld.y - groundAt(vWorld.xz) - 0.4) / (sqrt(1.0 - n.y * n.y) + 0.05));
+  if (ring <= 0.0) discard;
+  float a = ring * 0.85 * uShow * smoothstep(1.5, 5.0, distance(uCam, vWorld)) * collar(vWorld);
   frag = vec4(tone(uEdge) * a, a * 0.75);
 }`;
 
 // ---------- Obstacles ----------
 
-interface Seg {
-  a: V3;
-  b: V3;
-  ra: number;
-  rb: number;
-}
-
-/** What is near: cells and vessel pieces bucketed once, so finding them is cheap. */
+/** What is near: the ground, cells, and whatever else stands on it. */
 class Obstacles {
-  private readonly cells = new Map<number, number[]>();
-  private readonly segs = new Map<number, Seg[]>();
-  private readonly seen = new Set<number>();
+  constructor(private readonly space: Space) {}
 
-  constructor(private readonly space: Space) {
-    const { data } = space.world;
-    data.cells.forEach((c, i) => {
-      const r = Math.max(...c.r) * (c.box ? 1.3 : 1.05);
-      this.each(c.p[0] - r, c.p[1] - r, c.p[2] - r, c.p[0] + r, c.p[1] + r, c.p[2] + r, (k) => push(this.cells, k, i));
-    });
-    for (const t of data.tubes) {
-      for (let i = 0; i + 7 < t.pts.length; i += 4) {
-        const [ax, ay, az, ra, bx, by, bz, rb] = t.pts.slice(i, i + 8);
-        const seg = { a: { x: ax, y: ay, z: az }, b: { x: bx, y: by, z: bz }, ra, rb };
-        const r = Math.max(ra, rb) + WALL;
-        this.each(Math.min(ax, bx) - r, Math.min(ay, by) - r, Math.min(az, bz) - r, Math.max(ax, bx) + r, Math.max(ay, by) + r, Math.max(az, bz) + r, (k) => push(this.segs, k, seg));
-      }
-    }
-  }
-  private each(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, f: (key: number) => void): void {
-    for (let i = Math.floor(x0 / GRID); i <= Math.floor(x1 / GRID); i++)
-      for (let j = Math.floor(y0 / GRID); j <= Math.floor(y1 / GRID); j++)
-        for (let k = Math.floor(z0 / GRID); k <= Math.floor(z1 / GRID); k++) f(((i + 512) * 1024 + (j + 512)) * 1024 + (k + 512));
-  }
-
-  /** Fills `into` with what lies within `reach` of a point, nearest first. */
+  /** Fills `into` with what lies within `reach` of a point: the ground, then the nearest. */
   find(into: Around, where: Where, p: V3, reach: number): void {
-    const { world } = this.space;
-    into.nEll = into.nCap = into.nPlane = 0;
-    into.inside = where === TUBE;
-    into.boxFrom = 0;
-    if (where >= 0) return;
-    if (where === TISSUE) {
-      this.seen.clear();
-      const near: { i: number; d: number; box: boolean }[] = [];
-      this.each(p.x - reach, p.y - reach, p.z - reach, p.x + reach, p.y + reach, p.z + reach, (k) => {
-        for (const i of this.cells.get(k) ?? []) {
-          if (this.seen.has(i) || this.space.burst[i]) continue;
-          this.seen.add(i);
-          const d = world.cellDistance(i, p.x, p.y, p.z);
-          if (d < reach) near.push({ i, d, box: world.data.cells[i].box });
-        }
-      });
-      near.sort((a, b) => a.d - b.d);
-      near.length = Math.min(near.length, ELLS);
-      // Round ones first: the shader treats everything from boxFrom on as boxy.
-      near.sort((a, b) => Number(a.box) - Number(b.box));
-      for (const { i, box } of near) into.addCell(world.data.cells[i].p, world.data.cells[i].q, world.data.cells[i].r, box);
-    }
-    const inside = where === TUBE;
-    const found = new Set<Seg>();
-    const segs: { s: Seg; d: number }[] = [];
-    this.each(p.x - reach, p.y - reach, p.z - reach, p.x + reach, p.y + reach, p.z + reach, (k) => {
-      for (const s of this.segs.get(k) ?? []) {
-        if (found.has(s)) continue;
-        found.add(s);
-        const { dist, t } = segDistance(s, p);
-        const d = dist - (s.ra + (s.rb - s.ra) * t);
-        if (d < reach) segs.push({ s, d });
-      }
-    });
-    segs.sort((a, b) => a.d - b.d);
-    for (let n = 0; n < Math.min(segs.length, CAPS); n++) {
-      const { s } = segs[n];
-      const grow = inside ? -0.1 : WALL;
-      into.addCap(s.a, s.ra + grow, s.b, s.rb + grow);
-    }
-    if (where === TISSUE && world.room(p.x, p.y, p.z) < reach) {
-      const d = world.room(p.x, p.y, p.z);
-      const n = world.roomN;
-      into.addPlane(n.x, n.y, n.z, n.x * (p.x - n.x * d) + n.y * (p.y - n.y * d) + n.z * (p.z - n.z * d));
-    }
+    const { land } = this.space;
+    into.count = 0;
+    if (where !== OPEN) return;
+    const floor = land.floor(p.x, p.z);
+    const l = Math.hypot(land.gx, 1, land.gz);
+    into.add(p, -land.gx / l, 1 / l, -land.gz / l, (p.y - floor) / l);
+    const near: { x: number; y: number; z: number; away: number }[] = [];
+    // The distance comes with its direction in `land.n`, until the next question.
+    const take = (away: number) => {
+      if (away < reach) near.push({ x: land.n.x, y: land.n.y, z: land.n.z, away });
+    };
+    for (const i of land.cellsNear(p.x, p.z)) if (!this.space.burst[i]) take(land.cellDistance(i, p.x, p.y, p.z));
+    for (const i of land.solidsNear(p.x, p.z)) take(land.solidDistance(i, p.x, p.y, p.z));
+    near.sort((a, b) => a.away - b.away);
+    for (const o of near.slice(0, PLANES - 1)) into.add(p, o.x, o.y, o.z, o.away);
   }
 }
-function push<T>(map: Map<number, T[]>, key: number, value: T): void {
-  const list = map.get(key);
-  if (list) list.push(value);
-  else map.set(key, [value]);
-}
-function segDistance(s: Seg, p: V3): { dist: number; t: number } {
-  const bx = s.b.x - s.a.x;
-  const by = s.b.y - s.a.y;
-  const bz = s.b.z - s.a.z;
-  const ax = p.x - s.a.x;
-  const ay = p.y - s.a.y;
-  const az = p.z - s.a.z;
-  const t = clamp((ax * bx + ay * by + az * bz) / Math.max(1e-6, bx * bx + by * by + bz * bz), 0, 1);
-  return { dist: Math.hypot(ax - bx * t, ay - by * t, az - bz * t), t };
-}
 
-const quat = new THREE.Quaternion();
-const axis = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
-
-/** The obstacles of one cell, in the layout the shader reads, and the same test for things placed on the CPU. */
+/** The walls round one cell, in the layout the shader reads, and the same test for things placed on the CPU. */
 class Around {
-  readonly ell = Array.from({ length: ELLS * 3 }, () => new THREE.Vector4());
-  readonly capA = Array.from({ length: CAPS }, () => new THREE.Vector4());
-  readonly capB = Array.from({ length: CAPS }, () => new THREE.Vector4());
   readonly plane = Array.from({ length: PLANES }, () => new THREE.Vector4());
-  nEll = 0;
-  nCap = 0;
-  nPlane = 0;
-  boxFrom = 0;
-  inside = false;
+  count = 0;
 
-  addCell(c: [number, number, number], q: [number, number, number, number], r: [number, number, number], box: boolean): void {
-    quat.set(...q);
-    axis[0].set(1, 0, 0).applyQuaternion(quat);
-    axis[1].set(0, 1, 0).applyQuaternion(quat);
-    axis[2].set(0, 0, 1).applyQuaternion(quat);
-    // Round cells are drawn lumpy, so keep a little off them.
-    const grow = box ? 1 : 1.05;
-    for (let k = 0; k < 3; k++) {
-      const a = axis[k];
-      const size = r[k] * grow;
-      this.ell[this.nEll * 3 + k].set(a.x / size, a.y / size, a.z / size, -(a.x * c[0] + a.y * c[1] + a.z * c[2]) / size);
-    }
-    this.nEll++;
-    if (!box) this.boxFrom = this.nEll;
-  }
-  addCap(a: V3, ra: number, b: V3, rb: number): void {
-    if (Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) < 0.05) return;
-    this.capA[this.nCap].set(a.x, a.y, a.z, ra);
-    this.capB[this.nCap].set(b.x, b.y, b.z, rb);
-    this.nCap++;
-  }
-  addPlane(x: number, y: number, z: number, d: number): void {
-    if (this.nPlane < PLANES) this.plane[this.nPlane++].set(x, y, z, d);
+  /** A wall `away` from p, whose normal points back at p. */
+  add(p: V3, x: number, y: number, z: number, away: number): void {
+    this.plane[this.count++].set(x, y, z, x * p.x + y * p.y + z * p.z - away);
   }
 
-  /** Free distance from a point along a direction of length 1. The same test as the shader, without its smoothing. */
+  /** Free distance from a point along a direction of length 1. As the shader has it, without its smoothing and with every wall flat, which keeps arms and nucleus further in. */
   limit(o: V3, d: THREE.Vector3): number {
     let lim = FAR;
-    for (let i = 0; i < this.nEll; i++) {
-      let ox = 0, oy = 0, oz = 0, dx = 0, dy = 0, dz = 0;
-      for (let k = 0; k < 3; k++) {
-        const e = this.ell[i * 3 + k];
-        const vo = e.x * o.x + e.y * o.y + e.z * o.z + e.w;
-        const vd = e.x * d.x + e.y * d.y + e.z * d.z;
-        if (k === 0) {
-          ox = vo;
-          dx = vd;
-        } else if (k === 1) {
-          oy = vo;
-          dy = vd;
-        } else {
-          oz = vo;
-          dz = vd;
-        }
-      }
-      const dd = dx * dx + dy * dy + dz * dz;
-      const tc = -(ox * dx + oy * dy + oz * dz) / dd;
-      if (tc <= 0) continue;
-      const rad = i >= this.boxFrom ? 1.07 : 1;
-      const m2 = (ox + dx * tc) ** 2 + (oy + dy * tc) ** 2 + (oz + dz * tc) ** 2;
-      if (m2 < rad * rad) lim = Math.min(lim, Math.max(0, tc - Math.sqrt((rad * rad - m2) / dd)));
-    }
-    if (this.inside) {
-      if (this.nCap > 0) {
-        let t = 0;
-        for (let step = 0; step < 6; step++) {
-          let best = 1e3;
-          for (let i = 0; i < this.nCap; i++) {
-            const a = this.capA[i];
-            const b = this.capB[i];
-            const bx = b.x - a.x, by = b.y - a.y, bz = b.z - a.z;
-            const px = o.x + d.x * t - a.x, py = o.y + d.y * t - a.y, pz = o.z + d.z * t - a.z;
-            const h = clamp((px * bx + py * by + pz * bz) / (bx * bx + by * by + bz * bz), 0, 1);
-            const qx = px - bx * h, qy = py - by * h, qz = pz - bz * h;
-            best = Math.min(best, Math.sqrt(qx * qx + qy * qy + qz * qz) - (a.w + (b.w - a.w) * h));
-          }
-          t += Math.max(-best, 0);
-        }
-        lim = Math.min(lim, t);
-      }
-    } else {
-      for (let i = 0; i < this.nCap; i++) {
-        const a = this.capA[i];
-        const b = this.capB[i];
-        let ax = b.x - a.x, ay = b.y - a.y, az = b.z - a.z;
-        const len = Math.hypot(ax, ay, az);
-        ax /= len;
-        ay /= len;
-        az /= len;
-        const wx = o.x - a.x, wy = o.y - a.y, wz = o.z - a.z;
-        const rdax = d.x * ax + d.y * ay + d.z * az;
-        const wax = wx * ax + wy * ay + wz * az;
-        const px = d.x - ax * rdax, py = d.y - ay * rdax, pz = d.z - az * rdax;
-        const qx = wx - ax * wax, qy = wy - ay * wax, qz = wz - az * wax;
-        const dd = Math.max(px * px + py * py + pz * pz, 1e-4);
-        const tc = -(qx * px + qy * py + qz * pz) / dd;
-        if (tc <= 0) continue;
-        const m2 = (qx + px * tc) ** 2 + (qy + py * tc) ** 2 + (qz + pz * tc) ** 2;
-        const r = a.w + (b.w - a.w) * clamp((wax + rdax * tc) / len, 0, 1);
-        if (m2 >= r * r) continue;
-        const hit = Math.max(0, tc - Math.sqrt((r * r - m2) / dd));
-        const s = (wax + rdax * hit) / len;
-        if (s > -0.15 && s < 1.15) lim = Math.min(lim, hit);
-      }
-    }
-    for (let i = 0; i < this.nPlane; i++) {
+    for (let i = 0; i < this.count; i++) {
       const p = this.plane[i];
-      const fall = p.x * d.x + p.y * d.y + p.z * d.z;
-      if (fall < -0.02) lim = Math.min(lim, Math.max(0, (p.x * o.x + p.y * o.y + p.z * o.z - p.w) / -fall));
+      const into = -(p.x * d.x + p.y * d.y + p.z * d.z);
+      if (into > 0.02) lim = Math.min(lim, Math.max(0, p.x * o.x + p.y * o.y + p.z * o.z - p.w) / into);
     }
     return lim;
   }
@@ -817,6 +615,8 @@ class Cell {
   /** The body, its glow and the ball of its reach: shown and hidden as one. */
   readonly node = new THREE.Group();
   private readonly mesh: THREE.Mesh;
+  /** The depth of a veil, drawn before its colour, so that only its nearest side is seen and not every fold through every other. */
+  private readonly under: THREE.Mesh;
   private readonly body: THREE.ShaderMaterial;
   private readonly halo: THREE.Mesh;
   private readonly ball: THREE.Mesh;
@@ -835,7 +635,6 @@ class Cell {
   private alert = 0;
   private bulge = 1;
   private most = 99;
-  private stretch = 0;
   private reach = 0;
   private flash = 0;
   private time = 0;
@@ -852,18 +651,17 @@ class Cell {
     this.body = material;
     this.mesh = new THREE.Mesh(geometry, material);
     this.u = material.uniforms;
+    this.under = new THREE.Mesh(geometry, shader(VERT, FRAG, this.u, { defines: { ...material.defines, DEPTH: 1 }, side: THREE.DoubleSide, transparent: true, colorWrite: false }));
+    this.under.renderOrder = 9;
     const { uCentre, uR, uCharge } = this.u;
     const over = { transparent: true, depthWrite: false, premultipliedAlpha: true };
     const light = { value: new THREE.Color() };
-    this.halo = new THREE.Mesh(quad, shader(HALO_VERT, HALO_FRAG, { uCentre, uR, uEdge: light, uGlow: { value: 0 }, uThrough: { value: 0 } }, over));
+    this.halo = new THREE.Mesh(quad, shader(HALO_VERT, HALO_FRAG, { uCentre, uR, uEdge: light, uGlow: { value: 0 } }, over));
     this.ball = new THREE.Mesh(sphere, shader(REACH_VERT, REACH_FRAG, { uCentre, uEdge: light, uCharge, uRad: { value: 1 }, uShow: { value: 0 } }, { ...over, side: THREE.DoubleSide }));
     this.halo.renderOrder = this.ball.renderOrder = 5;
-    for (const m of [this.mesh, this.halo, this.ball]) m.frustumCulled = false;
-    this.node.add(this.mesh, this.halo, this.ball);
+    for (const m of [this.under, this.mesh, this.halo, this.ball]) m.frustumCulled = false;
+    this.node.add(this.under, this.mesh, this.halo, this.ball);
     // The obstacle arrays are the cell's own: it fills them and the shader reads them.
-    this.u.uEll.value = this.around.ell;
-    this.u.uCapA.value = this.around.capA;
-    this.u.uCapB.value = this.around.capB;
     this.u.uPlane.value = this.around.plane;
   }
 
@@ -953,8 +751,7 @@ class Cell {
     this.health = s.health;
     this.flash = Math.max(0, this.flash - dt * 6);
 
-    // In a vessel the body draws out long, so more of the vessel has to be known.
-    const extent = R * SHAPES[this.kind].extent * (s.where === TUBE ? 1.35 : 1);
+    const extent = R * SHAPES[this.kind].extent;
     this.foundAge += dt;
     const fresh = s.where !== this.foundFor || at.distanceToSquared(this.found) > 1 || this.foundAge > 0.4;
     if (fresh) {
@@ -964,11 +761,7 @@ class Cell {
       this.foundAge = 0;
     }
     const a = this.around;
-    u.uNEll.value = a.nEll;
-    u.uBoxFrom.value = a.boxFrom;
-    u.uNCap.value = a.nCap;
-    u.uInside.value = a.inside ? 1 : 0;
-    u.uNPlane.value = a.nPlane;
+    u.uNPlane.value = a.count;
 
     // Flesh that has no room on one side goes out on the others.
     if (fresh) {
@@ -977,29 +770,24 @@ class Cell {
     }
     const { volume } = this;
     const lost = PROBES.length / Math.max(volume, PROBES.length * 0.2);
-    const tubeAxis = u.uAxis.value as THREE.Vector3;
-    if (a.inside && a.nCap > 0) tubeAxis.set(a.capB[0].x - a.capA[0].x, a.capB[0].y - a.capA[0].y, a.capB[0].z - a.capA[0].z).normalize();
-    else tubeAxis.copy(forward);
-    this.bulge += (clamp(lost ** 0.4, 1, a.inside ? 1.12 : 1.42) - this.bulge) * smooth(7);
+    this.bulge += (clamp(lost ** 0.4, 1, 1.42) - this.bulge) * smooth(7);
     // How far any part may reach: far in the open, less the tighter it is all round.
     const room = R * Math.cbrt(volume / PROBES.length);
     this.most += ((lost < 1.08 ? R * 4 : room * 1.25 + R * 0.34) - this.most) * smooth(7);
     u.uMost.value = this.most;
     u.uTight.value = clamp((this.bulge - 1.04) * 2.6, 0, 0.9);
-    this.stretch += ((a.inside ? clamp((lost - 1) * 0.75, 0, 1.15) : 0) - this.stretch) * smooth(5);
 
     u.uR.value = R * (this.kind === "neutrophil" ? 0.98 : this.kind === "tcell" ? 1.02 : 0.95);
     u.uCore.value = rule.core;
-    u.uVeil.value = 1 - smoothstep(R * 1.05, R * 1.6, at.distanceTo(env.uCam.value));
+    u.uVeil.value = 1 - smoothstep(R * 1.2, R * 1.8, at.distanceTo(env.uCam.value));
     this.hides += (this.covers(see, R) - this.hides) * smooth(8);
-    u.uHides.value = this.hides * 0.88;
+    u.uHides.value = this.hides;
     u.uPol.value = this.pol;
     u.uPhase.value = this.phase;
     u.uCup.value = this.cup;
     u.uSnap.value = this.bite < 0.32 ? Math.sin((this.bite / 0.32) * Math.PI) ** 0.6 : 0;
     u.uRagged.value = smoothstep(0.02, 0.85, 1 - s.health);
     u.uBulge.value = this.bulge;
-    u.uStretch.value = this.stretch;
     u.uSeed.value = this.seed;
     u.uAlert.value = this.alert;
     u.uReach.value = this.reach;
@@ -1012,15 +800,16 @@ class Cell {
     // White from the first moment of the wind-up and until the blow is over.
     const charge = this.strike >= 0 ? 0.35 + 0.65 * smoothstep(0, rule.windup * 0.85, this.strike) : clamp(1 - this.bite / 0.3, 0, 1);
     u.uCharge.value = charge;
-    // Asleep it is see-through, and then it must not hide what is drawn after it.
-    const glass = this.alert < 0.5;
-    this.body.transparent = glass;
-    this.body.depthWrite = !glass;
-    this.mesh.renderOrder = glass ? -1 : 0;
+    // Round the lens and before the player it is a veil, which is drawn after everything else.
+    const thin = u.uVeil.value > 0.01 || u.uHides.value > 0.01;
+    glass(this.body, thin);
+    this.under.visible = thin;
+    this.mesh.renderOrder = thin ? 10 : 0;
 
     // Hunting, the glow beats. Looking, it only breathes. It is what catches the corner of the eye.
     const beat = angry ? 0.72 + 0.22 * Math.sin(this.time * 8) : 0.3 + 0.08 * Math.sin(this.time * 2.5);
-    const glow = this.alert * (beat + 0.35 * charge) * (1 - u.uVeil.value) * (1 - u.uHides.value);
+    const near = smoothstep(R * 1.5, R * 3.2, at.distanceTo(env.uCam.value));
+    const glow = this.alert * (beat + 0.35 * charge) * near * (1 - u.uVeil.value) * (1 - 0.88 * u.uHides.value);
     this.halo.visible = glow > 0.02;
     halo.uniforms.uGlow.value = glow;
 
@@ -1031,10 +820,6 @@ class Cell {
     const full = R + rule.reach + GRACE;
     ball.uniforms.uRad.value = this.strike >= 0 && !this.bitten ? R * 0.8 + (full - R * 0.8) * smoothstep(0, rule.windup * 0.9, this.strike) : full;
 
-    // In a vessel the blood cells are in the way of nearly everything. The warning is drawn over them.
-    const through = s.where === TUBE;
-    halo.uniforms.uThrough.value = through ? 1 : 0;
-    halo.depthTest = ball.depthTest = !through;
 
     this.nucleus(at, R, frame);
     if (this.kind === "macrophage") this.arms(at, R, frame);
@@ -1123,7 +908,7 @@ class Cell {
       const d = ARM_DIRS[i];
       const front = i < 5 ? this.reach : 0;
       // Each arm feels about on its own clock.
-      const out = 1.1 + 0.4 * this.reach + 0.4 * Math.sin(t * 0.7 + i * 2.3 + this.seed * 8);
+      const out = 0.55 + 0.55 * this.alert + 0.4 * this.reach + 0.4 * this.alert * Math.sin(t * 0.7 + i * 2.3 + this.seed * 8);
       const wx = Math.sin(t * 0.9 + i * 1.7) * 0.22;
       const wy = Math.cos(t * 0.75 + i * 2.9) * 0.22;
       // Hunting, the front arms swing round toward the prey; winding up they spread wide of the mouth, then close.
@@ -1135,10 +920,11 @@ class Cell {
       // The middle arm would stand in the open mouth, so it ducks under.
       const duck = i === 4 ? cup * 2.6 : 0;
       this.local(A[i], at, frame, d.x * R * 0.55, d.y * R * 0.5, d.z * R * 0.55, 0.5);
-      this.local(B[i], at, frame, (d.x * 1.55 * wide + wx) * R, (d.y * 1.35 * wide + wy - duck) * R, (d.z * 1.4 + front * 0.2 - cup * 0.5) * R, 0.6);
+      const bow = 0.4 + 0.6 * this.alert;
+      this.local(B[i], at, frame, (d.x * 1.55 * wide + wx) * bow * R, (d.y * 1.35 * wide + wy - duck) * bow * R, (d.z * 1.4 + front * 0.2 - cup * 0.5) * bow * R, 0.6);
       this.local(C[i], at, frame, (tx + wx) * R, (ty + wy - duck) * R, tz * R, 0.7);
     }
-    this.u.uArmR.value = R * 0.2;
+    this.u.uArmR.value = R * 0.23;
   }
 }
 
@@ -1164,14 +950,14 @@ export class ImmuneView {
     const fours = (n: number) => Array.from({ length: n }, () => new THREE.Vector4());
     const value = <T>(v: T) => ({ value: v });
     return shader(VERT, FRAG, {
-      uR: value(1), uCore: value(1), uPol: value(0), uPhase: value(0), uCup: value(0), uSnap: value(0), uRagged: value(0), uBulge: value(1), uStretch: value(0), uSeed: value(0), uMost: value(99), uGape: value(shape.gape), uTight: value(0), uAlert: value(0), uReach: value(0), uTurned: value(0), uCharge: value(0), uVeil: value(0), uHides: value(0),
-      uCentre: value(new THREE.Vector3()), uAxis: value(new THREE.Vector3(0, 0, 1)), uFrame: value(new THREE.Matrix3()),
-      uEll: value([]), uNEll: value(0), uBoxFrom: value(0), uCapA: value([]), uCapB: value([]), uNCap: value(0), uInside: value(0), uPlane: value([]), uNPlane: value(0),
+      uR: value(1), uCore: value(1), uPol: value(0), uPhase: value(0), uCup: value(0), uSnap: value(0), uRagged: value(0), uBulge: value(1), uSeed: value(0), uMost: value(99), uGape: value(shape.gape), uTight: value(0), uAlert: value(0), uReach: value(0), uTurned: value(0), uCharge: value(0), uVeil: value(0), uHides: value(0),
+      uCentre: value(new THREE.Vector3()), uFrame: value(new THREE.Matrix3()),
+      uPlane: value([]), uNPlane: value(0),
       uArmA: value(vectors(ARMS)), uArmB: value(vectors(ARMS)), uArmC: value(vectors(ARMS)), uArmR: value(1),
       uBody: value(lin(shape.body)), uShade: value(lin(shape.shade)), uNuc: value(lin("#46567a")), uGrainColor: value(lin(shape.grain)),
       uEdge: value(new THREE.Color()), uFlash: value(0), uGrainScale: value(shape.grainScale * 2.2), uGrain: value(shape.grainAmount),
       uLobe: value(fours(LOBES)), uNLobe: value(0), uBubble: value(fours(BUBBLES)), uNBubble: value(0),
-    }, { defines: { [kind.toUpperCase()]: 1 }, side: THREE.DoubleSide });
+    }, { ...PARTS, defines: { [kind.toUpperCase()]: 1 }, side: THREE.DoubleSide });
   }
 
   private take(kind: Looked, id: number): Cell {

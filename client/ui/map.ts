@@ -357,6 +357,8 @@ function letters(g: CanvasRenderingContext2D, text: string, x: number, y: number
 
 interface Name {
   at: Point;
+  /** The middle of the place, or of both of them where there is one on each side. */
+  spots: readonly Point[];
   text: string;
   /** How far the place reaches, which makes its name larger or smaller. */
   reach: number;
@@ -501,6 +503,7 @@ export class MapView {
     this.cut = cutOut(data.image);
     this.names = data.places.map((p) => ({
       at: { x: p.at[0], z: p.at[1] },
+      spots: p.spots.map(([x, z]) => ({ x, z })),
       text: PLACE_NAME[p.id],
       reach: Math.max(...p.spots.map((s) => s[2])),
       size: 0, w: 0, h: 0, dx: 0, dy: 0,
@@ -570,6 +573,8 @@ export class MapView {
     this.smallClock(state.timer);
     const { me, circle, next, flight, way } = state;
     this.corner.classList.toggle("burning", me !== null && circle !== null && safety(circle, me.x, me.z) < 0);
+    // In the next circle already. Its edge is mostly out of the window then, and nobody knew whether they were in it.
+    this.corner.classList.toggle("safe", me !== null && next !== null && !flight && safety(next, me.x, me.z) > 0);
     const s = surface(this.small);
     if (!s) return;
     const { g, w } = s;
@@ -827,8 +832,15 @@ export class MapView {
     const pin = this.state?.pin;
     // Anywhere on the drawing of the pin, which stands above its spot.
     if (pin && Math.hypot(tap.x - px(this.shown, pin.x), tap.y - (py(this.shown, pin.z) - 12)) < 26) this.onPin(NaN, NaN);
-    else if (this.cut.inside(spot)) this.onPin(spot.x, spot.z);
-    else return;
+    else {
+      // A name means its place, also where it is written beside the body. Clicks on it did nothing there, and nobody knew why.
+      const v = this.shown;
+      const name = this.names.find((n) => Math.abs(px(v, n.at.x) + n.dx - tap.x) < n.w / 2 + 3 && Math.abs(py(v, n.at.z) + n.dy - tap.y) < n.h / 2 + 3);
+      const far = (p: Point) => Math.hypot(p.x - spot.x, p.z - spot.z);
+      const at = name ? name.spots.reduce((a, b) => (far(b) < far(a) ? b : a)) : this.cut.inside(spot) ? spot : null;
+      if (!at) return;
+      this.onPin(at.x, at.z);
+    }
     this.dirty = true;
   }
 }

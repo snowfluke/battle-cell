@@ -54,8 +54,9 @@ export interface Seen {
   /** There is time to read what lies around. */
   calm: boolean;
   pings: { by: string; at: V3 }[];
-  /** Point out the player's own germ. */
+  /** Point out the player's own germ, and the twin that has just come out of it. */
   tag: V3 | null;
+  twin: V3 | null;
   /** What to say of a white cell, if it is the first of its kind. */
   wordFor(c: ImmuneState): readonly [string, string] | null;
   /** The nearest enemy, if none is on the screen. */
@@ -234,9 +235,9 @@ export class Signs {
       const p = n === meant ? null : this.spot(camera, n.at, 0, gap(n.at, s.eye), false);
       if (p) out.push({ ...p, kind: "place", name: n.name, near: n.near, aimed: n.at === aimed });
     }
-    if (s.tag) {
-      const p = this.spot(camera, s.tag, 2.3, 0, false);
-      if (p) out.push({ ...p, kind: "you" });
+    for (const [at, name] of [[s.tag, "You"], [s.twin, "Your twin"]] as const) {
+      const p = at && this.spot(camera, at, 2.3, 0, false);
+      if (p) out.push({ ...p, kind: "you", name });
     }
     for (const g of s.pings) {
       const p = this.spot(camera, g.at, 0, gap(g.at, s.eye), "border");

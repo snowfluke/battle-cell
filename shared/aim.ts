@@ -92,6 +92,23 @@ export function leanAt(p: V3, yaw: number, space: Space): number {
   return Math.min(behind > 0 ? -0.85 * slope(behind) : ahead > 0 ? 0.4 * slope(clamp(ahead, 0, 1.2)) : 0, LOWEST - under);
 }
 
+/** How far up one can look from here, up to `pitch`. With a wall at its back the lens is close over the germ, and whoever looked up from there lost it out of the picture. */
+export function highest(p: V3, yaw: number, pitch: number, space: Space): number {
+  const under = (a: number) => {
+    const o = lensFrom(ARM.open, yaw, a);
+    const { reach, y } = springArm(p, o, space);
+    return Math.atan2(y, reach * Math.sqrt(o.x * o.x + o.z * o.z)) + a;
+  };
+  if (under(pitch) <= LOWEST) return pitch;
+  let [low, high] = [-1.2, pitch];
+  for (let i = 0; i < 9; i++) {
+    const a = (low + high) / 2;
+    if (under(a) > LOWEST) high = a;
+    else low = a;
+  }
+  return low;
+}
+
 /** Units from its surface at which an enemy counts wherever it is on the screen, and how wide that is, in radians. */
 const CLOSE = 5;
 const ALL_ROUND = 1;

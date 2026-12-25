@@ -375,7 +375,7 @@ export class ShotsView {
       else if (s.kind === "clot") basis.multiply(spin.makeRotationZ(t * 1.6));
       // Far shots are drawn a little larger, or they would be lost. One that passes the lens shrinks, or it would hide the fight.
       const away = cam.distanceTo(at);
-      const size = Math.min(1.8, Math.max(1, away / 30)) * smoothstep(1.5, 8, away);
+      const size = Math.min(1.8, Math.max(1, away / 30)) * smoothstep(2, 15, away);
       scale.setScalar(size);
       if (s.kind === "toxin") scale.set(size, size, size * 1.15);
       basis.scale(scale).setPosition(at);

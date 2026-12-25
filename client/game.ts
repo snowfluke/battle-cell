@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { Pilot, type Scene } from "../shared/act.ts";
-import { ARM, LEVEL, NO_MARK, canSee, cellMark, leanAt } from "../shared/aim.ts";
+import { ARM, canSee, cellMark, highest, leanAt, LEVEL, NO_MARK } from "../shared/aim.ts";
 import { BODY_R, BTN, RUN, type Input } from "../shared/body.ts";
 import { FIGHT, Fight, type Candidate } from "../shared/fight.ts";
 import { circleAt, feverHeat, mustRun, nextCircle, safety, stepAt, timeToGo, willBurn } from "../shared/fever.ts";
@@ -72,6 +72,8 @@ function ranBy({ mx, mz }: { mx: number; mz: number }, yaw: number): { x: number
   const f = lookDir(yaw, 0);
   return Math.hypot(mx, mz) < 0.3 ? null : { x: f.x * mz - f.z * mx, z: f.z * mz + f.x * mx };
 }
+/** What a trait does to its owner for as long as it runs. Somebody pressed Engulf, "and saw nothing happen". */
+const DOING: Partial<Record<Germ, string>> = { amoeba: "Soaking up", parasite: "Unseen" };
 /** Seconds in the needle for which a new player is only asked where to land. */
 const ASKED = 7;
 /** Units ahead on the way into the circle at which its sign stands. */
@@ -301,7 +303,10 @@ export class Game {
         }
         case "trait": {
           const g = this.info[e.by].germ;
-          if (e.by === you) coach.learn(`trait-${g}`);
+          if (e.by === you) {
+            coach.learn(`trait-${g}`);
+            if (g === "bacterium") this.twinUntil = this.line.clock + 3.5 * TICK_HZ;
+          }
           sounds.play(`trait_${g}`, { at: e, range: 120 });
           if (g === "fungus") fx.spawn({ kind: "sprout", at: e, radius: 11, side: this.side(e.by) });
           else if (g === "amoeba") fx.spawn({ kind: "engulf", at: e, radius: 7, side: this.side(e.by) });
@@ -344,7 +349,8 @@ export class Game {
           fx.spawn({ kind: i.kind === "sugar" ? "heal" : "take", at: i, side: this.side(e.by) });
           if (e.by === you) {
             sounds.play(isWeapon(i.kind) ? "take_weapon" : i.kind === "sugar" ? "heal" : "membrane");
-            this.got = { name: itemName(i.kind), until: this.line.clock + 1.5 * TICK_HZ };
+            // Only what changes the button. Sugar and membrane show on the bar.
+            if (isWeapon(i.kind)) this.got = { name: itemName(i.kind), until: this.line.clock + 1.5 * TICK_HZ };
             if (!coach.knows(`item-${i.kind}`)) this.found = { kind: i.kind, until: this.line.clock + 14 * TICK_HZ };
           }
           break;
@@ -440,6 +446,10 @@ export class Game {
     // A fight turns the view up or down. It comes back to level for whoever runs on without touching it.
     if (this.help.turns && onFoot && !this.fighting && !this.pilot.going && s.controls.lookIdle > 1.5 && Math.hypot(this.me.body.vx, this.me.body.vz) > 6) s.controls.nudge(0, (LEVEL + s.controls.leaning - s.controls.pitch) * (1 - Math.exp(-dt * 1.6)));
     s.controls.lean(this.fight.on ? s.controls.leaning : onFoot ? leanAt(this.at, s.controls.yaw, s.space) : 0, dt);
+    if (onFoot) {
+      const most = highest(this.at, s.controls.yaw, s.controls.pitch, s.space);
+      if (most < s.controls.pitch) s.controls.nudge(0, (most - s.controls.pitch) * (1 - Math.exp(-dt * 14)));
+    }
     const { yaw, pitch } = s.controls;
     if (!onFoot || this.me.body.ground) this.tookOff = this.at.y;
     s.chase.update(this.at, this.where, yaw, pitch, s.space, dt, now * 1000, Math.max(0, this.at.y - this.tookOff), riding ? NEEDLE_ARM : gliding ? ARM.glide : undefined);
@@ -1001,7 +1011,7 @@ export class Game {
     this.flight = outside && !flies && mustRun(this.m.fever, this.at, tick, far) ? way : null;
     const markers = this.signs.build(chase.camera, {
       eye: this.at, where: this.where, germs, immune, items, mates: l.mates, nameOf: (id) => this.info[id].name, foes, biter: alive && this.bitten && this.bitten.until > tick ? this.bitten.id : null, alive,
-      act: alive ? this.shownAct : null, safe: guide && (inFire || late) ? { at: { x: guide.x, y: space.land.floor(guide.x, guide.z) + 3, z: guide.z }, far } : null, pings: this.pings.filter((p) => p.near && p.until > tick), tag: riding || (alive && tick < this.downAt + 3 * TICK_HZ) ? this.at : null, wordFor: (c) => this.wordFor(c),
+      act: alive ? this.shownAct : null, safe: guide && (inFire || late) ? { at: { x: guide.x, y: space.land.floor(guide.x, guide.z) + 3, z: guide.z }, far } : null, pings: this.pings.filter((p) => p.near && p.until > tick), tag: riding || (alive && tick < this.downAt + 3 * TICK_HZ) ? this.at : null, twin: alive ? this.twin() : null, wordFor: (c) => this.wordFor(c),
       scent: alive && !riding && place.in !== "air" && !this.fight.on ? this.scentOf(germs) : null, touch: this.s.controls.touch,
       names: riding || flies ? this.names() : [], hiding: this.hunted > 0 || this.weak, calm: !this.fight.on && this.hunted === 0 && !inFire, pin: this.pin && (alive || riding) ? { x: this.pin.x, y: space.land.floor(this.pin.x, this.pin.z) + 3, z: this.pin.z } : null,
     });
@@ -1010,7 +1020,7 @@ export class Game {
     return {
       self: self && own && own.life !== "spore" ? {
         germ: this.info[own.id].germ, health: own.health, maxHealth: own.maxHealth, membrane: own.membrane, strain: Math.max(own.level, strain(this.cells)),
-        traitIn: self.traitIn, dashIn: this.me.body.dashCd, weapon: self.weapon, progress: contested ? 0 : self.progress, held: self.rooted, got: this.got && this.line.clock < this.got.until ? this.got.name : null,
+        traitIn: self.traitIn, dashIn: this.me.body.dashCd, weapon: self.weapon, progress: contested ? 0 : self.progress, held: self.rooted, doing: (own.flags & FLAG.trait) !== 0 ? (DOING[this.info[own.id].germ] ?? null) : null, got: this.got && this.line.clock < this.got.until ? this.got.name : null,
       } : null,
       place, aim: !self ? null : riding || flies ? (this.s.controls.touch ? null : "none") : !alive ? null : !this.marked ? "none" : this.marked.reached ? "near" : "far", chasing: alive && this.fight.on && this.marked?.reached === false, strike: alive && this.marked?.reached === true && (this.marked.germ !== null || this.fight.on || this.hunted === 0), alive: l.alive,
       banner: alive && !riding && place.in !== "air" ? this.lasting(inFire, late) : null,
@@ -1044,6 +1054,13 @@ export class Game {
     const { land } = this.s.space;
     // Twice for what there are two of, one on each side.
     return land.data.places.flatMap((p) => p.spots.filter(([x], i) => i === 0 || (i === 1 && Math.abs(x + p.spots[0][0]) < 20)).map(([x, z, r]) => ({ name: PLACE_NAME[p.id], at: { x, y: land.floor(x, z) + 22, z }, near: Math.hypot(x - this.at.x, z - this.at.z) < r + 45 })));
+  }
+  /** The twin that has just come out of the player. */
+  private twin(): V3 | null {
+    const l = this.line.latest;
+    if (!l || this.line.clock > this.twinUntil) return null;
+    const mine = l.immune.filter((c) => c.kind === "twin" && c.where === this.where && c.team === this.info[this.m.you ?? 0].team && gap(c, this.at) < 16);
+    return mine.reduce<V3 | null>((a, b) => (a && gap(a, this.at) < gap(b, this.at) ? a : b), null);
   }
   /** What a white cell is, on the first of its kind that comes by. Not in the middle of a fight, when nobody reads. */
   private wordFor(c: ImmuneState): readonly [string, string] | null {
@@ -1102,7 +1119,7 @@ export class Game {
     switch (a.do) {
       case "enter": {
         // Into a cell with an enemy in it one goes after them.
-        if (!flee && this.held().has(a.cell)) return { word: busy ? "Following" : "Follow", icon: "enter", tone: this.fight.on && !busy ? "quiet" : "main", busy };
+        if (!flee && this.held().has(a.cell)) return { word: busy ? "Going in" : "Go in", icon: "enter", tone: this.fight.on && !busy ? "quiet" : "main", busy };
         const into = flee ? { word: busy ? "On the way" : "Hide", icon: "enter" as const, tone: "urgent" as const, busy } : { word: busy ? "Going in" : "Infect", icon: "enter" as const, tone: "main" as const, busy };
         // With an enemy marked nobody should be talked into a cell before it is needed.
         return !flee && !busy && this.fight.on ? { ...into, tone: "quiet" } : into;
@@ -1300,7 +1317,8 @@ export class Game {
     this.quietFor = ui.silent ? this.quietFor + dt : 0;
     const germ = me?.germ ?? null;
     // The first cell bursts in three seconds, so what it is has to be said at once.
-    const first = hud.place.in === "cell" && !coach.knows("inside");
+    // And what to do in the drop, or one presses the first key one can think of.
+    const first = (hud.place.in === "cell" && !coach.knows("inside")) || (hud.place.in === "needle" && !coach.knows("goal"));
     if (me && germ && (this.quietFor > 0.6 || first) && !ui.mapOpen) {
       const lesson = coach.lesson({ place: hud.place, act: hud.act, marked: this.pin !== null, ring: me.progress > 0, foe: this.marked?.germ != null || this.near, river: this.s.space.drifts(this.me.body), busy: hud.banner !== null || this.fight.on || this.struck, trait: me.traitIn === 0 ? germ : null, found: this.found && this.found.until > this.line.clock ? this.found.kind : null, touch: controls.touch }, now);
       if (lesson) {
@@ -1316,7 +1334,7 @@ export class Game {
       const tells = id.startsWith("about-") || id.startsWith("item-") || id === "inside" || id === "circle" || id === "goal";
       const done = tells ? coach.knows(id.replace("about", "trait")) && id.startsWith("about-") : coach.knows(id) || (id === "infect" && this.where >= 0) || (id === "act" && place.in !== "needle");
       // "Jump out" was still to be read in the blood, above a button that said something else.
-      if (done && !tells) ui.hush("lesson");
+      if (done) ui.hush("lesson");
       // Nobody reads what a trait does in the middle of a fight, and it stood right over the enemy.
       if (tells && this.fight.on) ui.hush("lesson");
       if (now > until || done) this.pointed = null;
@@ -1326,6 +1344,8 @@ export class Game {
     ui.known({ attack: coach.knows("attack"), trait: germ !== null && coach.knows(`trait-${germ}`), dash: coach.knows("dash"), jump: coach.knows("jump"), map: coach.knows("map"), showTrait: grown, showDash: grown });
   }
   private wasDoomed = false;
+  /** The tick until which the twin is pointed out: it comes up beside its owner, and behind a hump of the ground nobody saw it. */
+  private twinUntil = 0;
   /** What was picked up last, until it is old news. */
   private got: { name: string; until: number } | null = null;
   /** The first of a kind that was picked up, until it is old news. */

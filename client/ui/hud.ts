@@ -80,6 +80,8 @@ export class Hud {
 
   private call: { kind: Call; left: number; age: number } | null = null;
   private spoken: Box | null = null;
+  /** The map was opened in the middle of a fight. */
+  private boldly = false;
   private measure = 0;
   private hurting: Own["hurt"] = null;
   private looker: Looker | null = null;
@@ -142,6 +144,7 @@ export class Hud {
   toggleMap(): void {
     if (this.root.hidden) return;
     this.showMap(!this.map.open);
+    this.boldly = this.hurting !== null;
     if (this.map.open) {
       if (document.pointerLockElement) document.exitPointerLock();
     } else if (!this.controls.watching) this.controls.lock();
@@ -267,7 +270,7 @@ export class Hud {
       this.flash.style.opacity = this.shock.toFixed(2);
     }
     const at = s.body ?? { x: innerWidth / 2, y: innerHeight * 0.86, r: 0 };
-    const own = me && !needle ? { ...at, health: me.health / me.maxHealth, armour: me.membrane / me.maxHealth, strain: me.strain, busy: me.progress, held: me.held, got: me.got, hurt: this.hurting } : null;
+    const own = me && !needle ? { ...at, health: me.health / me.maxHealth, armour: me.membrane / me.maxHealth, strain: me.strain, busy: me.progress, held: me.held, doing: me.doing, got: me.got, hurt: this.hurting } : null;
     this.looker = s.map.me;
     this.marks.draw(s.markers, own, s.aim, s.map.me, this.words(dt), dt);
     this.map.update(s.map, dt);
@@ -360,7 +363,8 @@ export class Hud {
     this.flash.style.setProperty("--from-y", Math.sin(a).toFixed(2));
     if (from) this.marks.blow(by, from);
     // Nobody looks at a map while they are being hit, and with it open they did not notice that they were.
-    if (this.map.open && by !== "fever") this.toggleMap();
+    // Whoever opens it while they are being hit wants it: it used to close again at once, and seemed not to open at all.
+    if (this.map.open && by !== "fever" && !this.boldly) this.toggleMap();
     this.flash.style.opacity = this.shock.toFixed(2);
     this.hurting = { by, left: HURT_SECONDS };
   }

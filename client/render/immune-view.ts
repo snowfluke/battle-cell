@@ -347,15 +347,12 @@ void main() {
   // Both sides are drawn, as a fold can turn a piece of the surface inside out and would leave a hole with a jagged rim. Where a hole
   // is meant, the inner side is cut wider, or one would look into the cell through it.
   float inner = gl_FrontFacing || veiled > 0.0 ? 0.0 : 1.0;
-  // A solid one opens round the line to the germ and next to the lens. A veil has no holes: their ragged rims looked like something broken.
-  partForPlayer(vWorld, mix(2.3 + 5.0 * inner, -12.0, smoothstep(0.0, 0.5, veiled)));
   float lens = distance(uCam, vWorld);
   // With the lens inside a cell, its hairs would be left floating: they go first.
   if (vPart > 1.5) cut(lens - 8.0);
   // An arm next to the lens is a bar across the picture, and in a veil it is one more: neither is drawn.
   else if (vPart > 0.5) cut(min(lens - 11.0, (0.5 - veiled) * 20.0));
-  // A white cell is larger than the way from the lens to the player. Next to the lens it would be a white sheet over everything.
-  cut(lens - (6.0 + 8.0 * inner) * (1.0 - veiled));
+  // The body itself has no holes, neither for the player nor for the lens: of a surface with so many folds they left splinters, and it looked like torn paper.
   vec3 V = normalize(uCam - vWorld);
   // The edge goes by the outline of the whole, not by each fold and facet of the surface: with a line on every one it looked like crumpled glass.
   vec3 round = normalize(vN);
@@ -779,7 +776,8 @@ class Cell {
 
     u.uR.value = R * (this.kind === "neutrophil" ? 0.98 : this.kind === "tcell" ? 1.02 : 0.95);
     u.uCore.value = rule.core;
-    u.uVeil.value = 1 - smoothstep(R * 1.2, R * 1.8, at.distanceTo(env.uCam.value));
+    // From where its surface would fill the picture.
+    u.uVeil.value = 1 - smoothstep(R * 1.25 + 3, R * 1.25 + 7, at.distanceTo(env.uCam.value));
     this.hides += (this.covers(see, R) - this.hides) * smooth(8);
     u.uHides.value = this.hides;
     u.uPol.value = this.pol;

@@ -115,8 +115,8 @@ export type Marker = { x: number; y: number; dist: number; edge: boolean } & (
   | { kind: "place"; name: string; near: boolean; aimed: boolean }
   /** What the player has marked on the map for themselves, with the name of the place, if it is one. */
   | { kind: "pin"; name: string | null }
-  /** The player's own germ, named for the first moments. */
-  | { kind: "you" }
+  /** The player's own germ, named for the first moments, and the twin that has just come out of it. */
+  | { kind: "you"; name: string }
   | { kind: "spore"; name: string }
   | { kind: "ping"; name: string }
 );
@@ -151,6 +151,8 @@ export interface HudState {
     germ: Germ;
     /** Somebody holds it, and it cannot run. */
     held: boolean;
+    /** What its trait is doing to it: that it soaks up damage, that nobody sees it. */
+    doing: string | null;
     /** The name of what it has just picked up. */
     got: string | null;
     health: number;

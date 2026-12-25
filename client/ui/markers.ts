@@ -29,7 +29,7 @@ export const HURT_SECONDS = 3;
 /** Seconds the crosshair answers a hit, and a kill. */
 const ANSWER = { hit: 0.18, kill: 0.5 } as const;
 /** Seconds for which one sees where a blow came from, and units within which two of them came from the same one. */
-const BLOW = { stays: 1.4, same: 14 } as const;
+const BLOW = { stays: 1.2, same: 14 } as const;
 /** Who looks where: what is marked on a ring round the crosshair is measured from here. */
 export interface Looker {
   x: number;
@@ -52,6 +52,8 @@ export interface Own {
   busy: number;
   /** Somebody holds it, and it cannot run. */
   held: boolean;
+  /** What its trait is doing to it. */
+  doing: string | null;
   /** What it has just picked up. */
   got: string | null;
   /** What has just hurt it, and for how much longer that is to be seen. */
@@ -110,6 +112,8 @@ export class MarkerLayer {
   private readonly named: Box[] = [];
   /** Where enemies have their names and bars. */
   private readonly tags: Box[] = [];
+  /** Which ways the arrows of this frame point that say where somebody is. */
+  private readonly arrows: number[] = [];
   /** Counts down from a new level. */
   private grown = 0;
   private level = 0;
@@ -172,7 +176,7 @@ export class MarkerLayer {
     const u = unit();
     if (own && own.busy > 0) this.ring(own, u);
     // Its bar hangs under the germ: see below.
-    this.full.length = this.named.length = this.tags.length = 0;
+    this.full.length = this.named.length = this.tags.length = this.arrows.length = 0;
     if (own) {
       const bar = this.barY(own, u);
       const half = (own.health < LOW ? 14 : 9) * u + 12;
@@ -205,6 +209,8 @@ export class MarkerLayer {
       else if (m.kind === "ping") this.ping(m, u);
       else this.you(m, u);
     }
+    // Before the own bar, which has to be read just then.
+    if (me) this.struck(me, dt, u);
     if (own) {
       const level = Math.floor(own.strain);
       if (level > this.level) this.grown = 0.6;
@@ -215,9 +221,8 @@ export class MarkerLayer {
       this.tag(own.x, this.barY(own, u), own.health < LOW ? 1.6 : 1, -1, own.health, own.armour, own.strain, COLOR.you, COLOR.you, null, dt, u, own.hurt);
     }
     // The threads round it were seen, but not what they do. And one weapon turned into another without a word.
-    const word = own?.held ? "Held" : own?.got;
-    if (own && word) this.text(word, own.x, own.y - own.r - 1.8 * u, Math.max(17, 3 * u), own.held ? COLOR.foeText : COLOR.item, 900);
-    if (me) this.struck(me, dt, u);
+    const word = own?.held ? "Held" : (own?.doing ?? own?.got);
+    if (own && word) this.text(word, own.x, Math.min(own.y - own.r, this.barY(own, u) - 1.6 * u) - 1.8 * u, Math.max(17, 3 * u), own.held ? COLOR.foeText : own.doing ? COLOR.you : COLOR.item, 900);
     if (aim) this.crosshair(aim, dt, u);
     for (const [id, h] of this.ghosts) if (h.seen !== this.frame) this.ghosts.delete(id);
   }
@@ -290,6 +295,7 @@ export class MarkerLayer {
     this.g.font = `900 ${Math.round(text)}px ${FONT}`;
     const wide = name === "" ? 0 : this.g.measureText(name).width;
     const a = Math.atan2(m.y - this.height / 2, m.x - this.width / 2);
+    if (color !== COLOR.you) this.arrows.push(a);
     const [cos, sin] = [Math.cos(a), Math.sin(a)];
     // On a phone held upright a name beside the arrow pushed the arrow onto the crosshair. There it stands over or under it.
     const upright = this.width < this.height;
@@ -525,39 +531,40 @@ export class MarkerLayer {
     for (const b of this.blows) {
       // Whoever it was often stands right there, with their name over them: then further out.
       const a0 = bearing(me, b.from);
-      const lies = (r: number) => [-0.5, -0.25, 0, 0.25, 0.5].some((a) => [r, r + 3.4 * u].some((d) => {
+      const lies = (r: number) => [-0.32, -0.16, 0, 0.16, 0.32].some((a) => [r, r + 3.4 * u].some((d) => {
         const [x, y] = [this.width / 2 + Math.cos(a0 + a) * d, this.height / 2 + Math.sin(a0 + a) * d];
-        return this.full.some((o, i) => i > 0 && x > o.left && x < o.right && y > o.top && y < o.bottom);
+        return this.full.some((o) => x > o.left && x < o.right && y > o.top && y < o.bottom);
       }));
-      const near = Math.min(15 * u, this.width * 0.3);
-      const r = [1, 1.3, 1.6, 1.9].map((k) => near * k).find((d) => !lies(d)) ?? near;
+      // Outside of the own germ and its bar, which are below the crosshair: on a narrower ring a blow from behind was drawn right across them.
+      const near = Math.min(27 * u, this.width * 0.38);
+      const r = [1, 1.18, 1.36].map((k) => near * k).find((d) => !lies(d)) ?? near;
       b.left -= dt;
+      // An arrow with a name on it says the same, and more.
+      if (this.arrows.some((a) => Math.abs(angleDelta(a, a0)) < 0.45)) continue;
       const age = BLOW.stays - b.left;
-      const thick = 3.4 * u * (1 + 0.5 * (1 - smoothstep(0, 0.16, age)));
-      const at = (a: number, d: number) => [Math.cos(a) * d, Math.sin(a) * d] as const;
+      const thick = Math.max(5, 1.3 * u) * (1 + (1 - smoothstep(0, 0.16, age)));
+      const tip = r + thick * 0.5 + 3 * u;
       g.save();
       g.translate(this.width / 2, this.height / 2);
       g.rotate(a0);
       g.globalAlpha = clamp(b.left / 0.45, 0, 1);
-      g.beginPath();
-      if (b.by === "body") {
-        for (const [a, long, half] of [[-0.42, 0.55, 0.075], [-0.21, 0.95, 0.09], [0, 1.4, 0.105], [0.21, 0.95, 0.09], [0.42, 0.55, 0.075]] as const) {
-          g.moveTo(...at(a - half, r));
-          g.lineTo(...at(a, r + thick * long));
-          g.lineTo(...at(a + half, r));
-          g.closePath();
-        }
-      } else {
-        g.moveTo(...at(-0.52, r));
-        g.quadraticCurveTo(r * 1.12 + thick * 2.1, 0, ...at(0.52, r));
-        g.quadraticCurveTo(r * 1.12, 0, ...at(-0.52, r));
+      // A thin piece of the ring with an arrow on it, the same for whoever it was: that is said by the colour. A thick crescent had the shape of the sickles
+      // that fly about, and claws and teeth beside it were three signs for one thing.
+      for (const [color, more] of [[COLOR.ink, 6], [HURT[b.by].color, 0]] as const) {
+        g.strokeStyle = g.fillStyle = color;
+        g.lineWidth = thick + more;
+        g.beginPath();
+        g.arc(0, 0, r, -0.32, 0.32);
+        g.stroke();
+        g.lineWidth = more;
+        g.beginPath();
+        g.moveTo(tip, 0);
+        g.lineTo(r + thick * 0.3, -2.1 * u);
+        g.lineTo(r + thick * 0.3, 2.1 * u);
         g.closePath();
+        if (more > 0) g.stroke();
+        g.fill();
       }
-      g.lineWidth = 6;
-      g.strokeStyle = COLOR.ink;
-      g.stroke();
-      g.fillStyle = HURT[b.by].color;
-      g.fill();
       g.restore();
     }
     this.blows = this.blows.filter((b) => b.left > 0);
@@ -756,6 +763,6 @@ export class MarkerLayer {
   }
   private you(m: Extract<Marker, { kind: "you" }>, u: number): void {
     this.wedge(m.x, m.y, Math.PI / 2, 10, COLOR.you);
-    this.text("You", m.x, m.y - 24, Math.max(20, 3.4 * u), COLOR.you, 900);
+    this.text(m.name, m.x, m.y - 24, Math.max(20, 3.4 * u), COLOR.you, 900);
   }
 }

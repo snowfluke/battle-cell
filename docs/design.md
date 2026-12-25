@@ -49,9 +49,9 @@ like the body's defence, the fever was nowhere in the picture, and 1,523 of 2,21
 | Colour | Means | Nothing else may use it |
 |---|---|---|
 | Lime `#c4f22a` | you, and what you can do | the action button, a cell to infect, the way out |
-| Pink `#ff2e93` | enemy germs, and all they throw | their hit is claws |
+| Pink `#ff2e93` | enemy germs, and all they throw | |
 | Blue `#39b6ff` | your team | |
-| Icy white `#f4fbff` | the immune system | its hit is a splash of white drops and a row of teeth; hunted, white cells push in from all round |
+| Icy white `#f4fbff` | the immune system | its hit is a splash of white drops; hunted, white cells push in from all round |
 | Orange `#ff7a1a` | the fever | its hit is waves from below; where it burns the picture is on fire |
 | Gold `#ffc21a` | things to take | |
 | Sea green, calm | a cell one can go into. Only the one the button means is lime, or hundreds would be | |
@@ -72,7 +72,7 @@ the germ does it the button says so (Going in, On the way, Getting out). "Hiding
 |---|---|
 | In the drop | Jump. Whoever has marked a place jumps by themselves, as soon as they can glide there |
 | On the way down | nothing |
-| On the land | Infect. Follow, if there is an enemy in that cell. Hide, for whoever is hunted or nearly dead: then never into a cell with an enemy in it. Never into one that burns, or will within the 9 s it takes to get there and burst it (`willBurn`): it once led a player away from the circle, with the fire a second behind them. Whoever flees does not choose with the crosshair: it is the nearest cell up to 95 units away, and none that a white cell stands before, or the way to safety leads through its mouth |
+| On the land | Infect. Go in, if there is an enemy in that cell: it said "Follow", and nobody knew whom. Hide, for whoever is hunted or nearly dead: then never into a cell with an enemy in it. Never into one that burns, or will within the 9 s it takes to get there and burst it (`willBurn`): it once led a player away from the circle, with the fire a second behind them. Whoever flees does not choose with the crosshair: it is the nearest cell up to 95 units away, and none that a white cell stands before, or the way to safety leads through its mouth |
 | Outside of the next circle, when it is time | To the circle: the germ runs there by itself, along the way on foot (`mustRun`). Only where that is more than 40 units, or where it burns already: in the last small circles a cell to heal in is worth more. Whoever has to hide is shown the hiding place first |
 | Inside a cell | nothing, or Get out while an enemy is in it or a killer T cell works on it. The cell bursts after 3 s by itself |
 | Near a teammate's spore | Wake |
@@ -114,7 +114,7 @@ One climbs up to 60 degrees; `Ways` only takes slopes of 48, to have something t
 shorter and looks down on the germ from above. Before, the lens went into hills and out on the other side of ridges, because ground is not drawn from behind; first-time players gave "moving about" 5 of 10 for it. Now the line from
 the lens to the germ is free of ground from every spot and in every direction, and the arm keeps at least 60% of its length in 97 of 100. The view leans with slopes, and with a wall at one's back it looks down as far as it takes to see the germ (`leanAt`). The page and the server work it out alike, because what is
 under the crosshair is what one aims at; the page only eases it. **What stands between the lens and the germ, or right before the lens, goes as a whole** in an eighth of a second: scenery is not drawn (`Standing` in
-`client/render/land/props.ts`, which asks points on its surface), a cell is a thin veil. It took three tries. Dots were taken for a rendering fault by three players out of three. A hole with a clean edge showed the inner wall of a rib and corners as
+`client/render/land/props.ts`, which asks points on its surface), a cell and a white cell are a thin veil. It took three tries. Dots were taken for a rendering fault by three players out of three. A hole with a clean edge showed the inner wall of a rib and corners as
 sharp as knives, and in each of four rounds somebody called that broken. What is only half see-through is a smear over half the picture.
 
 A jump lifts the germ in the picture by half of its height, and the lens goes along with the rest: when it went along with all of it, nobody saw that they had jumped. A dash widens the picture for a third of a second.
@@ -174,9 +174,10 @@ White cells do not get in the way: a germ in plain sight is marked before any of
 a fight for 5 s, wounds close. There are no numbers of damage: the target flashes, and the piece it has lost stays white in its bar for a moment before
 it falls off.
 
-**Who was that, and from where?** A blow leaves a mark on a ring round the crosshair, on the side it came from, as in every shooter: ahead is up, behind is down. A germ's is a pink claw, the immune system's are splinters
-of ice, and the border of the picture flashes on the same side in the same way. That was the one thing that all three first-time players on the open land asked for: until then the claws came up in the same two corners,
-wherever the enemy stood. Whoever hurts the player is also named for three seconds, with an arrow if they are not on the screen: a germ by its name in pink, "White cell" in icy white. The piece that falls off the own bar has the
+**Who was that, and from where?** A blow leaves a mark on a ring round the crosshair, on the side it came from, as in every shooter: ahead is up, behind is down. It is a thin piece of the ring with an arrow on it, pink for a germ, icy white
+for the immune system, and the border of the picture glows softly on the same side. The ring is wide enough to pass outside of one's own germ and its bar. That was the one thing that all three first-time players on the open land asked for: until then claws came up in the
+same two corners, wherever the enemy stood. **One sign for one thing:** for four rounds the mark was a thick crescent, with claws across the border beside it, and in the fifth all three asked for less. The crescent had the shape of the sickles that fly about, the claws "could
+also have meant the white cell". Where an arrow with the attacker's name points the same way there is no mark at all. Whoever hurts the player is also named for three seconds, with an arrow if they are not on the screen: a germ by its name in pink, "White cell" in icy white. The piece that falls off the own bar has the
 same colour, and each of the three its own pitch. The last line of a match names who really did it: it used to name the germ that had hit last ("Pox Populi got you") when a white cell had, because that germ gets the credit.
 
 **The end.** Nothing on the screen but the place and who did it, "2nd. Pox Populi got you", or "You win", for a good two seconds, and only then the results. Whoever fell as the last one used to see every sign vanish at once,
@@ -202,14 +203,14 @@ third as hard: nobody should be out before their first kill.
 while its owner had not killed anybody:** because it aimed well, because it aimed from the germ and not from the lens, and because it saw every enemy at once and
 never pressed the wrong thing. What a simulation leaves out because "nobody would do that" is where the game is broken.
 
-| Made-up beginners, 48 matches each | Kills | Nobody killed | Fights won | First kill | Out within a minute |
-|---|---|---|---|---|---|
-| The clumsiest, rules before | 0.13 | 88% | | | |
-| The clumsiest, now | 3.2 | 2% | 90% | 24 s | 10% |
-| All of them, now | 4.1 | 4% | 90% | 32 s | 4% |
-| All of them on a phone, now | 3.8 | 2% | 88% | 32 s | 8% |
+| Made-up beginners, 96 matches each | Kills | Nobody killed | Fights won | First kill | Out within a minute | Place | Won |
+|---|---|---|---|---|---|---|---|
+| The clumsiest, first rules of all (48) | 0.13 | 88% | | | | | |
+| The clumsiest, now | 2.5 | 5% | 91% | 38 s | 10% | 8 | 7% |
+| All of them, now | 4.4 | 2% | 91% | 28 s | 5% | 5 | 20% |
+| All of them on a phone, now | 4.5 | 1% | 88% | 27 s | 2% | 4 | 14% |
 
-Of what they lose, 84% goes to germs, 10% to the fever and 6% to white cells. They are hunted four times a match, for four seconds each.
+First kill, place: half of them were faster or better. Of these 288 matches a germ ended 242, a white cell 4 and the fever 3, and 39 were won.
 
 **Nobody dies in one volley.** What bots and white cells together take from a person counts in full up to 26 health at once and 12 a second, at the end of a match 60
 and 28; what comes on top counts a third (`MERCY`). "I went from a full bar to dead with nothing I could react to", said two of six players. People among themselves know
@@ -264,20 +265,22 @@ one in three had another cause than the player thought. All of this was still on
 
 | | Round 10 | Round 11 | Round 12 | Round 13 | Round 14 |
 |---|---|---|---|---|---|
-| Choosing where to land | 8, 7, 6 | 8, 8, 8 | 8, 7, 8 | 8, 9, 6 | @landing |
-| Finding one's way | 6, 7, 7 | 6, 6, 4 | 6, 6, 4 | 5, 8, 6 | @way |
-| Knowing the circle | 5, 6, 7 | 4, 6, 7 | 5, 7, 5 | 3, 7, 7 | @circle |
-| Looks of the land | 8, 8, 7 | 7, 6, 7 | 7, 7, 7 | 7, 8, 8 | @looks |
-| Moving about | 6, 5, 5 | 5, -, 4 | -, 6, 4 | 6, 6, 4 | @moving |
-| Infecting | 8, 8, 8 | 7, 8, 8 | 8, 6, 8 | 7, 8, 8 | @infecting |
-| Killing | 7, 6, 5 | 6, 3, 6 | 6, 7, 6 | 7, 7, 6 | @killing |
-| Knowing who hurts me | 5, 4, 4 | 3, 6, 7 | 8, 8, 9 | 6, 8, 7 | @who |
-| Calm screen | 6, 5, 5 | 5, 5, 6 | 5, 5, 6 | 3, 6, 4 | @calm |
-| Fun | 7, 8, 7 | 6, 6, 7 | 6, 7, 6 | 7, 8, 7 | @fun |
-| Kills | 2, 6, 2 | 2, 1, 3 | 3, 3, 2 | 2, 3, 4 | @kills |
+| Choosing where to land | 8, 7, 6 | 8, 8, 8 | 8, 7, 8 | 8, 9, 6 | 7, 6, 7 |
+| Finding one's way | 6, 7, 7 | 6, 6, 4 | 6, 6, 4 | 5, 8, 6 | 8, 8, 6 |
+| Knowing the circle | 5, 6, 7 | 4, 6, 7 | 5, 7, 5 | 3, 7, 7 | 9, 9, 6 |
+| Looks of the land | 8, 8, 7 | 7, 6, 7 | 7, 7, 7 | 7, 8, 8 | 7, 7, 8 |
+| Moving about | 6, 5, 5 | 5, -, 4 | -, 6, 4 | 6, 6, 4 | 6, 6, 6 |
+| Infecting | 8, 8, 8 | 7, 8, 8 | 8, 6, 8 | 7, 8, 8 | 7, 8, 7 |
+| Killing | 7, 6, 5 | 6, 3, 6 | 6, 7, 6 | 7, 7, 6 | 6, 7, 8 |
+| Knowing who hurts me | 5, 4, 4 | 3, 6, 7 | 8, 8, 9 | 6, 8, 7 | 6, 7, 8 |
+| Calm screen | 6, 5, 5 | 5, 5, 6 | 5, 5, 6 | 3, 6, 4 | 4, 5, 4 |
+| Fun | 7, 8, 7 | 6, 6, 7 | 6, 7, 6 | 7, 8, 7 | 7, 8, 8 |
+| Kills | 2, 6, 2 | 2, 1, 3 | 3, 3, 2 | 2, 3, 4 | 5, 6, 7 |
 
 In round 11 the computer was so busy that the clocks of page and server drifted apart. Since round 12 both stop by themselves after exactly the time a step takes. What the rounds found and what became of it stands with each thing in this document: circles that nobody could
 reach in time (one match in four), a hiding place behind the white cell one fled from, a germ that stood before a cell for eight seconds, a mouth that looked like a cave, ribs cut into shards by the lens.
+"This is better than PUBG", said one in round 14 about the way into the circle, which had got a 3 the round before. What was left is the fight itself: too many signs at once. The marks, the claws, white cells that broke into splinters near the lens, words across one's own bar and a germ that
+slid out of the picture were changed after that round, and looked at in three more matches, but nobody has played with it yet.
 
 **Visitors.** On a land this size people hardly meet anybody by chance, and whoever comes down in a foot would have nobody to kill. So wherever a person jumps, two bots come down 45 to 90 units
 away. Whoever has had no enemy within 55 units for 2.5 s after that gets a visitor (`VISIT`): the nearest bot that has nothing better to do comes close and
@@ -345,8 +348,7 @@ the circle is a wall of flames up to 120 units high, to be seen and heard from f
 is orange and red-orange, and flames climb along the border of the screen. Germs, white cells and things to take keep their own colours, so
 one can still fight and find the way out. From the needle one sees at a glance what is left.
 
-A hit comes from the border on the side it came from, and tells who it was by shape as well as colour: a pink claw, an enemy germ; a soft white glow and a row of white teeth, the body (splinters of ice took the hunt back to frost);
-orange waves from below, the fever. Where less motion is asked for, flames and white cells stand still and the fever has no flash of its own.
+A hit glows from the border on the side it came from, pink for a germ and white for the body, and the fever's comes as waves from below. The same colour falls off one's own bar, with a small sign beside it: a germ, a white cell or a flame.
 
 **Start screen, lobby and results** are one place, the shore below the heart with the lungs and ribs behind it, with real germs in it (`client/stage.ts`). The style sheet says where each stands:
 every germ is drawn exactly where an element of the page is, so nothing can cover anything else, and each can be pressed, reached with the keyboard

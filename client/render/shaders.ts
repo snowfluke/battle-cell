@@ -925,7 +925,8 @@ void main() {
   vec3 c = haze(dir);
   // Below the horizon there is ground everywhere. Where the lens is in a slope or under a cell and looks beneath it, it sees dark flesh. The light in a
   // cell is blue, and blue flesh is a black hole.
-  c = mix(c, uRoomKind > 0 ? vec3(0.05, 0.014, 0.017) : c * vec3(0.2, 0.09, 0.1), smoothstep(-0.02, -0.2, dir.y) * (1.0 - uHigh));
+  // On the way down it stays as dark round the body as it was from the drop: the haze below the horizon was a flat brown sheet beside the arm.
+  c = mix(c, uRoomKind > 0 ? vec3(0.05, 0.014, 0.017) : c * mix(vec3(0.2, 0.09, 0.1), vec3(1.0), uHigh * uHigh * uHigh), smoothstep(-0.02, -0.2, dir.y));
   float open = smoothstep(-0.01, 0.22, dir.y) * (1.0 - uHeat) * (1.0 - uDread) * (1.0 - uHigh);
   if (open > 0.0) {
     // The place on the skin one looks at, as if it hung four hundred units up.

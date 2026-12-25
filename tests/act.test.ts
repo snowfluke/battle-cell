@@ -1,5 +1,5 @@
 import { beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { Loop, Pilot, type Scene } from "../shared/act.ts";
+import { Loop, Pilot, offer, type Scene } from "../shared/act.ts";
 import { BTN, newBody, stepBody, type Body } from "../shared/body.ts";
 import { gap, makeRng, pitchOf, yawOf, type V3 } from "../shared/math.ts";
 import { decodeInput, encodeInput } from "../shared/protocol.ts";
@@ -20,7 +20,7 @@ beforeAll(async () => {
   ({ world, nav } = await loadBody());
 });
 const LIMITS = { speed: 1, rooted: false };
-const alone = (space: Space, b: Body, yaw = 0, pitch = 0): Scene => ({ space, p: b, where: b.where, yaw, pitch, way: null, taken: new Set(), refuge: -1, spores: [], worth: () => true, busy: false });
+const alone = (space: Space, b: Body, yaw = 0, pitch = 0): Scene => ({ space, p: b, where: b.where, yaw, pitch, way: null, taken: new Set(), doomed: new Set(), refuge: -1, spores: [], worth: () => true, busy: false });
 /** Moves one germ by a tick, with these keys held and the pilot in charge. */
 function swim(space: Space, b: Body, pilot: Pilot, keys = { mx: 0, mz: 1, yaw: 0, pitch: 0, buttons: 0 }): void {
   const { led: _, ...k } = pilot.drive(alone(space, b, keys.yaw, keys.pitch), b, keys);
@@ -197,26 +197,59 @@ test("leaving a cell leads into the open, and into the blood only where there is
   expect(blood / left).toBeLessThan(0.03);
 });
 
-test("the seconds until the next stop are right", () => {
+test("the button never leads into a cell that a killer T cell is putting down", () => {
+  const space = new Space(world);
+  let led = 0;
+  for (const id of nav.tissue[2].filter((_, i) => i % 9 === 0)) {
+    const b = at(nav.spots[id], TISSUE);
+    const s = alone(space, b);
+    const first = offer(s, null);
+    if (first?.do !== "enter") continue;
+    led++;
+    const doomed = new Set([first.cell]);
+    expect(offer({ ...s, doomed }, first)).not.toMatchObject({ do: "enter", cell: first.cell });
+    // Whoever is on the way there already turns round.
+    const pilot = new Pilot(world);
+    for (let t = 0; t < 4; t++) pilot.drive(s, b, { mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0 });
+    pilot.press();
+    pilot.drive(s, b, { mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0 });
+    expect(pilot.going?.do).toBe("enter");
+    pilot.drive({ ...s, doomed }, b, { mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0 });
+    expect(pilot.going).toBeNull();
+  }
+  expect(led).toBeGreaterThan(5);
+});
+
+test("the seconds until the next stop are right, all the way", () => {
   const rng = makeRng(9);
   const off: number[] = [];
+  const still: number[] = [];
   for (let n = 0; n < 40; n++) {
     const s = nav.spots[nav.trunk[Math.floor(rng() * nav.trunk.length)]];
     const space = new Space(world);
     const b = at(s, TUBE);
     const pilot = new Pilot(world);
-    let told: number | null = null;
-    let t = 0;
-    for (; t < 45 * TICK_HZ && world.organAt(b.x, b.y, b.z) < 0; t++) {
+    const said: number[] = [];
+    for (let t = 0; t < 45 * TICK_HZ && world.organAt(b.x, b.y, b.z) < 0; t++) {
       swim(space, b, pilot, { mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0 });
-      if (t === 15) told = pilot.stop?.seconds ?? null;
+      if (t >= 15 && pilot.stop) said.push(pilot.stop.seconds);
     }
-    if (told !== null) off.push(Math.abs(told - (t - 15) / TICK_HZ));
+    if (said.length < TICK_HZ) continue;
+    off.push(Math.max(...said.map((x, i) => Math.abs(x - (said.length - i) / TICK_HZ))));
+    // How long the same number stands on the screen.
+    let run = 1;
+    let most = 1;
+    for (let i = 1; i < said.length; i++) {
+      run = Math.ceil(said[i]) === Math.ceil(said[i - 1]) ? run + 1 : 1;
+      most = Math.max(most, run);
+    }
+    still.push(most / TICK_HZ);
   }
-  off.sort((a, b) => a - b);
-  console.log(`the countdown is off by ${off[off.length >> 1].toFixed(1)} s, at worst by ${off[off.length - 1].toFixed(1)} s`);
-  expect(off[off.length >> 1]).toBeLessThan(0.8);
-  expect(off[Math.floor(off.length * 0.9)]).toBeLessThan(2);
+  const high = (l: number[]) => l.sort((a, b) => a - b)[Math.floor(l.length * 0.9)];
+  console.log(`${off.length} rides: at its worst the countdown is off by ${high(off).toFixed(1)} s, and a number stands for ${high(still).toFixed(1)} s`);
+  expect(off.length).toBeGreaterThan(25);
+  expect(high(off)).toBeLessThan(1.5);
+  expect(high(still)).toBeLessThan(2);
 });
 
 test("every organ has an opening of its own on the loop, and the next one is always ahead", () => {

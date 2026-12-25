@@ -28,7 +28,7 @@ import type { Settings } from "./settings.ts";
 import { Signs } from "./signs.ts";
 import type { GermState, HudState, ImmuneState, ItemState, MapSpot, OrganStatus, Place, ShotState, Side } from "./state.ts";
 import { Timeline } from "./timeline.ts";
-import type { Hud } from "./ui/hud.ts";
+import { culprit, type Hud } from "./ui/hud.ts";
 
 /** Everything that outlives a match and is handed from one to the next. */
 export interface Stage {
@@ -110,6 +110,7 @@ export class Game {
   private wasReady = true;
   private wasHunted = false;
   private lastWeapon: string | null = null;
+  private lastHealth = Infinity;
   /** How far each cell nearby is infected, eased, for its glow. */
   private readonly glow = new Map<number, number>();
   private announced = new Set<string>();
@@ -174,10 +175,7 @@ export class Game {
   private how(w: DeathCause, by: number | null): string {
     if (w === "attack") return by === null ? "" : GERM[this.info[by].germ].attack.name;
     if (w === "trait") return by === null ? "" : GERM[this.info[by].germ].trait.name;
-    if (w === "fever") return "the fever";
-    if (w === "medicine") return "the medicine";
-    if (w === "burst") return "a bursting cell";
-    return w in WEAPONS ? WEAPONS[w as keyof typeof WEAPONS].name : IMMUNE[w as keyof typeof IMMUNE].name;
+    return culprit(w) ?? WEAPONS[w as keyof typeof WEAPONS].name.toLowerCase();
   }
 
   onEvents(list: GameEvent[]): void {
@@ -193,6 +191,8 @@ export class Game {
             hud.hurt(ambient ? null : this.bearing(e.by, at), clamp(e.dmg / 30, 0.15, 1));
             sounds.play(e.dmg > 14 ? "hurt1" : "hurt0", { gain: ambient ? 0.5 : 0.9 });
             if (!ambient) chase.jolt(e.dmg / 50);
+            // For the fever and the medicine there is a warning as long as they last.
+            if (!ambient && e.w !== "attack") hud.felt(e.dmg, this.how(e.w, e.by));
           }
           if (!ambient) fx.spawn({ kind: "hit", at, side: this.side(e.by) });
           if (e.by === you && e.to !== you) {
@@ -420,7 +420,7 @@ export class Game {
     const shots: ShotState[] = this.line.shots().filter((x) => this.visible(x.where)).map((x) => ({ id: x.id, kind: x.kind, side: this.side(x.owner), x: x.x, y: x.y, z: x.z, dir: x.dir, where: x.where }));
     s.germs.update(s.chase.inside && !riding ? germs.filter((g) => g.side !== "me") : germs, dt, now);
     s.germs.updateTwins(immune.filter((c) => c.kind === "twin"));
-    s.immune.update(immune.filter((c) => c.kind !== "twin"), dt, now);
+    s.immune.update(immune.filter((c) => c.kind !== "twin"), dt, this.target.germ === null ? [this.at] : [this.at, this.targetAt]);
     s.items.update(items, now);
     s.shots.update(shots, dt, now);
     s.fx.update(dt, now);
@@ -517,9 +517,15 @@ export class Game {
     const cloaked = (f: FighterSnap) => (f.flags & FLAG.trait) !== 0 && this.info[f.id].germ === "parasite";
     return new Set((this.line.latest?.fighters ?? []).filter((f) => f.where >= 0 && f.life === "alive" && this.side(f.id) === "foe" && !cloaked(f)).map((f) => f.where));
   }
-  /** A killer T cell is putting down the cell the player is in. */
+  /** Cells a killer T cell is putting down, with whoever is in them. */
+  private doomed(): Set<Where> {
+    const { immune, fighters } = this.line.latest ?? { immune: [], fighters: [] };
+    const prey = new Set(immune.filter((c) => c.kind === "tcell" && c.mood === "striking").map((c) => c.target));
+    return new Set(fighters.filter((f) => f.where >= 0 && prey.has(f.id)).map((f) => f.where));
+  }
+  /** One of them is the cell the player is in. */
   private get condemned(): boolean {
-    return this.where >= 0 && (this.line.latest?.immune.some((c) => c.kind === "tcell" && c.mood === "striking" && c.target === this.m.you) ?? false);
+    return this.doomed().has(this.where);
   }
   /** An organ was picked on the body map: go there, and let the team know. */
   travel(organ: OrganId): void {
@@ -564,6 +570,7 @@ export class Game {
     return {
       space, p: b, where: b.where, yaw: controls.yaw, pitch: controls.pitch, way: l?.self?.way ?? null,
       taken: this.held(),
+      doomed: this.doomed(),
       refuge: this.fought && this.fought.until > this.line.clock ? (l?.fighters.find((f) => f.id === this.fought?.id && f.life === "alive")?.where ?? -1) : -1,
       spores: (l?.fighters ?? []).filter((f) => f.life === "spore" && this.side(f.id) === "mate"),
       worth: (organ) => fever.order.indexOf(organ) === fever.order.length - 1 || (fever.at[fever.order.indexOf(organ)] - this.line.clock) / TICK_HZ > WORTH_SECONDS,
@@ -596,8 +603,9 @@ export class Game {
       let { buttons } = c;
       this.swims = Math.abs(mx) + Math.abs(mz) > 0.3;
       // On a phone the marked target is attacked by itself, if the player wants that. Not with a found weapon: nobody wants to see its few
-      // charges go without having pressed anything.
-      if (alive && this.help.auto && controls.touch && !this.line.latest?.self?.weapon && (this.target.germ !== null || this.target.immune !== null)) buttons |= BTN.attack;
+      // charges go without having pressed anything. And not a white cell that means no harm: that would only wake it.
+      const angry = this.line.latest?.immune.some((c) => c.id === this.target.immune && (c.mood === "hunting" || c.mood === "striking"));
+      if (alive && this.help.auto && controls.touch && !this.line.latest?.self?.weapon && (this.target.germ !== null || angry)) buttons |= BTN.attack;
       let keys = { mx, mz, yaw: controls.yaw, pitch: controls.pitch, buttons };
       if (alive) {
         keys = this.goAfter(keys);
@@ -779,7 +787,7 @@ export class Game {
     for (const g of germs) if (g.side === "foe" && (g.life === "alive" || g.life === "spore") && !(g.flags & FLAG.safe)) list.push({ x: g.x, y: g.y, z: g.z, where: g.where, r: 1, faint: (g.flags & FLAG.trait) !== 0 && g.germ === "parasite", germ: g.id, immune: null });
     for (const c of immune) {
       if (c.side !== "foe" || (c.mood === "calm" && c.kind !== "twin" && gap(c, this.at) > IMMUNE[c.kind].r + 7)) continue;
-      list.push({ x: c.x, y: c.y, z: c.z, where: c.where, r: IMMUNE[c.kind].r * 0.8, germ: null, immune: c.id });
+      list.push({ x: c.x, y: c.y, z: c.z, where: c.where, r: IMMUNE[c.kind].r * 0.8, second: c.kind !== "twin", germ: null, immune: c.id });
     }
     const { controls, space } = this.s;
     const from = { x: this.at.x, y: this.at.y, z: this.at.z, where: this.where };
@@ -1064,6 +1072,11 @@ export class Game {
     const l = this.line.latest;
     if (!l) return;
     this.wasIn = this.where;
+    // Health that comes back all at once, from sugar, a cell or a trait, is told. Wounds that close by themselves only do so in drops.
+    const health = hud.self?.health ?? Infinity;
+    const at = this.signs.project(this.s.chase.camera, this.at, 1.6);
+    if (health - this.lastHealth > 6 && !at.behind) ui.damage(at.x, at.y, health - this.lastHealth, "heal");
+    this.lastHealth = health;
     const organ = hud.place.in === "needle" ? -2 : space.world.organAt(this.at.x, this.at.y, this.at.z);
     if (organ !== this.lastOrgan) {
       this.lastOrgan = organ;
@@ -1105,7 +1118,7 @@ export class Game {
     const { s } = this;
     s.germs.update([], 0, 0);
     s.germs.updateTwins([]);
-    s.immune.update([], 0, 0);
+    s.immune.update([], 0, []);
     s.items.update([], 0);
     s.shots.update([], 0, 0);
     s.needle.group.visible = false;

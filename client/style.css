@@ -656,6 +656,15 @@ input[type="range"] {
 #settings > * + * {
   margin-top: 14px;
 }
+/* On a phone held sideways the way out of here was below the fold. */
+#settings > .row {
+  position: sticky;
+  bottom: -20px;
+  margin: 14px -20px -20px;
+  padding: 12px 20px;
+  background: var(--ink);
+  border-top: 1px solid var(--line);
+}
 #settings dl {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);

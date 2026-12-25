@@ -377,7 +377,7 @@ const FRAG = /* glsl */ `
 uniform vec3 uBody, uShade, uNuc, uGrainColor, uDanger, uSide, uCentre; uniform mat3 uFrame;
 uniform float uR, uCup, uSnap, uDull, uSideK, uFlash, uRagged, uSeed, uGrainScale, uGrain;
 uniform vec4 uLobe[${LOBES}]; uniform int uNLobe;
-uniform vec4 uBubble[${BUBBLES}]; uniform int uNBubble; uniform float uVeil;
+uniform vec4 uBubble[${BUBBLES}]; uniform int uNBubble; uniform float uVeil, uHides;
 in vec3 vWorld; in vec3 vN; in vec3 vDir; in float vCup; in float vContact; in float vThin; in float vPart;
 out vec4 frag;
 
@@ -389,6 +389,7 @@ void main() {
   // The lens can end up inside a cell this large. Then it is drawn from inside, as a thin veil: one sees that it is there, and past it.
   if (!gl_FrontFacing && uVeil < 0.01) discard;
   if (uVeil > 0.01 && dither() > mix(1.0, 0.3, uVeil)) discard;
+  if (dither() > 1.0 - uHides) discard;
   float lens = distance(uCam, vWorld);
   if (vPart > 1.5 && dither() >= smoothstep(6.0, 10.0, lens)) discard;
   // A white cell is larger than the way from the lens to the player. Next to the lens it would be a white sheet over everything.
@@ -742,6 +743,7 @@ class Cell {
   private bite = 9;
   private bitten = false;
   private cup = 0;
+  private hides = 0;
   private fresh = true;
 
   constructor(readonly kind: Looked, geometry: THREE.BufferGeometry, material: THREE.ShaderMaterial, private seed: number) {
@@ -755,6 +757,21 @@ class Cell {
     this.u.uPlane.value = this.around.plane;
   }
 
+  /** How much of it lies between the lens and one of these points, 0..1. Then it turns thin: three of them can hide a whole fight. */
+  private covers(see: readonly V3[], R: number): number {
+    const cam = env.uCam.value;
+    let most = 0;
+    for (const p of see) {
+      const far = tmp.set(p.x, p.y, p.z).sub(cam).length();
+      const to = tmp2.copy(this.u.uCentre.value as THREE.Vector3).sub(cam);
+      const along = to.dot(tmp.divideScalar(far || 1));
+      const aside = Math.sqrt(Math.max(0, to.lengthSq() - along * along));
+      // Its near side has to be before the point, not behind it.
+      if (along > 0 && along - Math.sqrt(Math.max(0, R * R - aside * aside)) < far - 1.5) most = Math.max(most, 1 - smoothstep(R * 0.75, R * 1.15, aside));
+    }
+    return most;
+  }
+
   /** Gives the mesh to another cell of the same kind. */
   reset(id: number): void {
     this.seed = (id * 0.6180339) % 1;
@@ -763,11 +780,13 @@ class Cell {
     this.bite = 9;
     this.cup = 0;
     this.flash = 0;
+    this.hides = 0;
     this.velocity.set(0, 0, 0);
     this.foundFor = 1e9;
   }
 
-  update(s: ImmuneState, dt: number, obstacles: Obstacles): void {
+  /** `see`: what the player must not lose sight of. */
+  update(s: ImmuneState, dt: number, obstacles: Obstacles, see: readonly V3[]): void {
     const rule = IMMUNE[this.kind];
     const R = rule.r;
     const u = this.u;
@@ -856,6 +875,8 @@ class Cell {
     u.uR.value = R * (this.kind === "neutrophil" ? 0.98 : this.kind === "tcell" ? 1.02 : 0.95);
     u.uCore.value = rule.core;
     u.uVeil.value = 1 - smoothstep(R * 1.05, R * 1.6, at.distanceTo(env.uCam.value));
+    this.hides += (this.covers(see, R) - this.hides) * smooth(8);
+    u.uHides.value = this.hides * 0.7;
     u.uPol.value = this.pol;
     u.uPhase.value = this.phase;
     u.uCup.value = this.cup;
@@ -996,7 +1017,7 @@ export class ImmuneView {
     const fours = (n: number) => Array.from({ length: n }, () => new THREE.Vector4());
     const value = <T>(v: T) => ({ value: v });
     return shader(VERT, FRAG, {
-      uR: value(1), uCore: value(1), uPol: value(0), uPhase: value(0), uCup: value(0), uSnap: value(0), uRagged: value(0), uBulge: value(1), uStretch: value(0), uSeed: value(0), uMost: value(99), uGape: value(shape.gape), uTight: value(0), uVeil: value(0),
+      uR: value(1), uCore: value(1), uPol: value(0), uPhase: value(0), uCup: value(0), uSnap: value(0), uRagged: value(0), uBulge: value(1), uStretch: value(0), uSeed: value(0), uMost: value(99), uGape: value(shape.gape), uTight: value(0), uVeil: value(0), uHides: value(0),
       uCentre: value(new THREE.Vector3()), uAxis: value(new THREE.Vector3(0, 0, 1)), uFrame: value(new THREE.Matrix3()),
       uEll: value([]), uNEll: value(0), uBoxFrom: value(0), uCapA: value([]), uCapB: value([]), uNCap: value(0), uInside: value(0), uPlane: value([]), uNPlane: value(0),
       uArmA: value(vectors(ARMS)), uArmB: value(vectors(ARMS)), uArmC: value(vectors(ARMS)), uArmR: value(1),
@@ -1022,7 +1043,7 @@ export class ImmuneView {
     return cell;
   }
 
-  update(list: ImmuneState[], dt: number, _now: number): void {
+  update(list: ImmuneState[], dt: number, see: readonly V3[]): void {
     this.seen.clear();
     for (const s of list) {
       if (s.kind === "twin") continue;
@@ -1034,7 +1055,7 @@ export class ImmuneView {
         this.live.set(s.id, cell);
       }
       cell.mesh.visible = Math.hypot(s.x - env.uCam.value.x, s.y - env.uCam.value.y, s.z - env.uCam.value.z) < SEEN;
-      if (cell.mesh.visible) cell.update(s, dt, this.obstacles);
+      if (cell.mesh.visible) cell.update(s, dt, this.obstacles, see);
     }
     for (const [id, cell] of this.live) if (!this.seen.has(id)) this.drop(id, cell);
   }

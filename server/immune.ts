@@ -209,9 +209,9 @@ export class Immune {
     this.move(c);
   }
 
-  /** A killer T cell is putting this tissue cell down. */
-  condemned(cell: number): boolean {
-    return this.cells.some((c) => c.patient === cell && c.windup > 0);
+  /** Tissue cells that killer T cells are putting down. */
+  get doomed(): ReadonlySet<number> {
+    return new Set(this.cells.flatMap((c) => (c.patient !== null && c.windup > 0 ? [c.patient] : [])));
   }
   /** A tissue cell has burst: what was in it is now in the space around it. */
   release(cell: number): void {

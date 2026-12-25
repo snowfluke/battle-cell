@@ -23,7 +23,7 @@ export function preyOf(match: Match, f: Fighter, reach: number): Aimed[] {
     if (c.team === f.team || c.where !== f.where || gap(c, f.body) > reach + 12) continue;
     // A calm cell is scenery to the aim help. Waking it should be a choice, not an accident.
     if (c.mood === "calm" && c.team === null && gap(c, f.body) > c.rule.r + 7) continue;
-    out.push({ x: c.x, y: c.y, z: c.z, where: c.where, r: c.rule.r * 0.8, prey: c });
+    out.push({ x: c.x, y: c.y, z: c.z, where: c.where, r: c.rule.r * 0.8, second: c.kind !== "twin", prey: c });
   }
   return out;
 }

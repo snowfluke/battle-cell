@@ -39,17 +39,25 @@ function ability(id: string, key: string, d: string): Ability {
   return { root, svg, name, count };
 }
 
+/** What of the body it was, as it reads after "by". Null for what a germ does. */
+export function culprit(w: DeathCause): string | null {
+  if (w === "fever" || w === "medicine") return `the ${w}`;
+  if (w === "burst") return "a bursting cell";
+  if (!(w in IMMUNE)) return null;
+  const { name } = IMMUNE[w as ImmuneKind];
+  return `a ${name === "Killer T cell" ? "killer T cell" : name.toLowerCase()}`;
+}
 /** How the feed says what happened. */
 function sentence(e: FeedEntry): [string, string] {
   const how = e.how as DeathCause;
+  const body = culprit(how);
+  // A kill belongs to whoever hit the victim shortly before, whatever finished it. The banner says so, and this has to say the same.
+  if (body && how !== "twin" && e.by !== null) return [" killed ", ` with ${how === "burst" ? "" : "help from "}${body}`];
   if (how === "fever") return ["", " burned up in the fever"];
   if (how === "medicine") return ["", " was caught by the medicine"];
   if (how === "burst") return ["", " was caught in a bursting cell"];
-  if (how in IMMUNE) {
-    const name = IMMUNE[how as ImmuneKind].name;
-    if (how === "twin" && e.by !== null) return [`'s twin killed `, ""];
-    return ["", ` was killed by a ${name === "Killer T cell" ? "killer T cell" : name.toLowerCase()}`];
-  }
+  if (how === "twin" && e.by !== null) return [`'s twin killed `, ""];
+  if (body) return ["", ` was killed by ${body}`];
   if (how in WEAPONS) return [" killed ", ` with ${WEAPONS[how as keyof typeof WEAPONS].name.toLowerCase()}`];
   if (how === "attack" || how === "trait") return [" killed ", ""];
   return ["", ` ${e.how}`];
@@ -161,6 +169,7 @@ export class Hud {
     this.feedList.replaceChildren();
     this.feedLines = [];
     this.numbers = [];
+    this.blame.left = 0;
     this.blows = [];
     this.cards.length = 0;
     this.shock = this.bannerLeft = this.sayLeft = this.cardLeft = this.measureIn = 0;
@@ -253,7 +262,7 @@ export class Hud {
     const armour = Math.ceil(me.membrane);
     this.healthFill.style.transform = `scaleX(${clamp(me.health / me.maxHealth, 0, 1)})`;
     this.armourFill.style.transform = `scaleX(${clamp(me.membrane / me.maxHealth, 0, 1)})`;
-    setText(this.healthText, me.safe ? "Nobody can hurt you yet" : armour > 0 ? `${health} + ${armour} armour` : `${health} health`);
+    setText(this.healthText, me.safe ? "Nobody can hurt you yet" : this.blame.left > 0 ? `−${this.blame.dmg} from ${this.blame.what}` : armour > 0 ? `${health} + ${armour} armour` : `${health} health`);
     this.health.setAttribute("aria-label", `Health ${health} of ${me.maxHealth}${armour > 0 ? `, armour ${armour}` : ""}`);
     this.health.classList.toggle("low", me.health <= me.maxHealth * 0.3);
 
@@ -294,6 +303,7 @@ export class Hud {
     if (this.reading && this.cardLeft > 0 && (this.cardLeft -= dt) <= 0) this.nextCard();
     for (const line of this.feedLines) if ((line.left -= dt) <= 0) line.node.remove();
     this.feedLines = this.feedLines.filter((l) => l.left > 0);
+    this.blame.left -= dt;
     for (const n of this.numbers) n.age += dt;
     this.numbers = this.numbers.filter((n) => n.age < numberSeconds(n));
     for (const b of this.blows) b.age += dt;
@@ -331,6 +341,13 @@ export class Hud {
     // To one side of what was hit: above it stands its name.
     const side = Math.random() < 0.5 ? -1 : 1;
     this.numbers.push({ x: x + side * (30 + Math.random() * 12), y: y + 26, text, kind, age: 0, drift: side * 22 });
+  }
+
+  /** What has just cost health, when it was not a germ's plain attack: that one can be seen coming. */
+  private blame = { what: "", dmg: 0, left: 0 };
+  felt(dmg: number, what: string): void {
+    const same = this.blame.left > 0 && this.blame.what === what;
+    this.blame = { what, dmg: Math.round(dmg) + (same ? this.blame.dmg : 0), left: 1.8 };
   }
 
   /** Names what was picked up, where it was. */
@@ -403,7 +420,7 @@ export class Hud {
     if (!card) return;
     setText(this.cardBox.children[0] as HTMLElement, card.title);
     setText(this.cardBox.children[1] as HTMLElement, card.text);
-    this.cardLeft = clamp(3 + card.text.length * 0.06, 6, 12);
+    this.cardLeft = clamp(2.5 + card.text.length * 0.06, 4.5, 10);
   }
   private nextCard(): void {
     this.cards.shift();

@@ -9,6 +9,7 @@ export function sceneOf(m: Match, f: Fighter, over: Partial<Scene> = {}): Scene 
   return {
     space: m.space, p: f.body, where: f.where, yaw: f.yaw, pitch: f.pitch, way: f.way,
     taken: new Set(m.fighters.filter((o) => o.team !== f.team && o.life === "alive" && o.where >= 0 && !o.cloaked).map((o) => o.where)), refuge: -1,
+    doomed: m.immune.doomed,
     spores: m.fighters.filter((o) => o.team === f.team && o.life === "spore").map((o) => ({ id: o.id, where: o.where, x: o.body.x, y: o.body.y, z: o.body.z })),
     worth: (o) => order.indexOf(o) === order.length - 1 || (at[order.indexOf(o)] - m.tickNo) / TICK_HZ > 45, busy: false, ...over,
   };

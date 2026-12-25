@@ -56,7 +56,8 @@ export class Coach {
     if (s.weak && place.in === "tissue") return "Little health left. A cell that bursts heals you.";
     if (s.struck) return s.turns ? `Hold ${s.touch ? "Attack" : "the left button"}. You turn to whoever hit you.` : "You are hit from out of view. The red arc shows from where.";
     if (place.in === "cell" && !this.knows("infect")) return "The cell bursts in a moment. That makes you stronger.";
-    if (s.trait && !this.knows(`trait-${s.trait}`)) return `${s.touch ? "Tap" : "Press E for"} ${GERM[s.trait].trait.name}. ${GERM_TEXT[s.trait].trait}`;
+    // One thing after the other: first how to grow.
+    if (s.trait && this.knows("infect") && !this.knows(`trait-${s.trait}`)) return `${s.touch ? "Tap" : "Press E for"} ${GERM[s.trait].trait.name}. ${GERM_TEXT[s.trait].trait}`;
     return null;
   }
 }

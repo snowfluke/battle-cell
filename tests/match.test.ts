@@ -158,6 +158,46 @@ test("a journey is over when its player falls, or hands the germ over and comes 
   expect([me.goal, me.way]).toEqual([-1, null]);
 });
 
+test("an attack goes for the germ behind a white cell, and gets there", () => {
+  for (const germ of ["virus", "bacterium"] as const) {
+    const m = new Match("solo", [{ name: "P", germ, tint: 0, team: 0, touch: false }, { name: "Q", germ: "fungus", tint: 0, team: 1, touch: false }], 3, world, nav);
+    const [me, other] = m.fighters;
+    for (const f of m.fighters.slice(2)) {
+      f.setLife("alive");
+      f.setLife("dead");
+    }
+    m.items.clear();
+    m.tickNo = m.emptyTick + 30 * TICK_HZ;
+    const [a, b] = pair(m, 26);
+    put(me, a);
+    put(other, b);
+    const white = m.immune.cells.find((c) => c.kind === "macrophage");
+    if (!white) throw new Error("No macrophage");
+    const between = () => {
+      m.immune.cells.splice(0, Infinity, white);
+      Object.assign(white, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2, vx: 0, vy: 0, vz: 0, where: TISSUE, windup: 0, cooldown: 9 });
+    };
+    // The server aims at where the player saw the enemy a moment ago, so it has to have stood there.
+    run(m, 0.5, () => {
+      between();
+      m.receive(me, still());
+      m.receive(other, still());
+    }, () => false);
+    const [full, whole] = [other.health, white.health];
+    const attack = () => {
+      between();
+      m.receive(me, still({ ...look(a, b), buttons: BTN.attack }));
+      m.receive(other, still());
+    };
+    expect(run(m, 4, attack, () => other.health < full - 40), germ).not.toBeNull();
+    expect(white.health, germ).toBe(whole);
+    // With nobody behind it the white cell itself is what it goes for.
+    put(other, nav.spots[nav.tissue[1][0]]);
+    run(m, 3, attack, () => false);
+    expect(white.health, germ).toBeLessThan(whole);
+  }
+});
+
 test("a bot faces the person who hits it, but not one it cannot see", () => {
   for (const coat of [false, true]) {
     const m = new Match("solo", [{ name: "P", germ: "parasite", tint: 0, team: 0, touch: false }], 3, world, nav);
@@ -536,7 +576,7 @@ test("a teammate's spore wakes when someone stays with it", () => {
   expect(() => b.setLife("alive")).toThrow("Illegal life change");
 });
 
-test("a better weapon replaces a worse one, and a used-up one gives way to the germ's own attack", () => {
+test("a weapon stays when another one lies in the way, and a used-up one gives way to the germ's own attack", () => {
   const m = quiet(["virus", "virus"]);
   const [me, other] = m.fighters;
   const [a, b] = pair(m, 14);
@@ -639,10 +679,13 @@ test("only what is of use is taken, and the signs follow the same rule", () => {
   me.weapon = null;
   expect(lay("clot", 6)).toBe(true);
   expect(weapon()).toEqual({ id: "clot", charges: 6 });
-  // Full already; then a better one; then not back to the lesser one.
+  // Full already, and nobody loses a full one by swimming past something. Nearly used up it is swapped, but not for one with even less in it.
   expect(lay("clot", 6)).toBe(false);
+  expect(lay("nerve", 8)).toBe(false);
+  me.weapon = { id: "clot", charges: 2 };
+  expect(lay("nerve", 1)).toBe(false);
   expect(lay("nerve", 8)).toBe(true);
-  expect(lay("clot", 6)).toBe(false);
+  expect(weapon()).toEqual({ id: "nerve", charges: 8 });
   me.weapon = { id: "nerve", charges: 3 };
   expect(lay("nerve", 2)).toBe(true);
   expect(weapon()).toEqual({ id: "nerve", charges: 5 });

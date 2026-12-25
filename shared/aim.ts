@@ -7,6 +7,8 @@ export interface Target extends V3 {
   r: number;
   /** Nearly invisible: the crosshair gets no help and has to be right on it. */
   faint?: boolean;
+  /** A white cell: marked only where there is no germ to go for. They are so large that they would win over everything beside and behind them. */
+  second?: boolean;
 }
 
 /**
@@ -28,7 +30,7 @@ export function pickTarget<T extends Target>(from: V3 & { where: Where }, yaw: n
     const wide = (t.faint ? 0 : cone) + Math.atan2(t.r + 0.6, Math.max(d, 0.5));
     const off = Math.acos(Math.max(-1, Math.min(1, (dx * f.x + dy * f.y + dz * f.z) / Math.max(d, 1e-3))));
     if (off > wide) continue;
-    const score = off / wide + (d / range) * 0.55;
+    const score = off / wide + (d / range) * 0.55 + (t.second ? 10 : 0);
     if (score >= bestScore || !canSee(from, t, space)) continue;
     best = t;
     bestScore = score;

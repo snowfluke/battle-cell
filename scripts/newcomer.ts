@@ -93,7 +93,7 @@ class Newcomer {
     return this.pilot.going ?? this.pilot.offer;
   }
   private press(m: Match, f: Fighter): void {
-    const danger = m.immune.condemned(f.where);
+    const danger = m.immune.doomed.has(f.where);
     const lit = this.pilot.going || (f.where >= 0 && this.shown?.do === "out" && !danger) ? "" : inviting(this.shown);
     if (lit !== this.lit) {
       this.lit = lit;

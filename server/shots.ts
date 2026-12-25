@@ -88,6 +88,8 @@ export class Shots {
       s.vy *= k;
       s.vz *= k;
     }
+    // One that is after a germ gets past the white cells: they are everywhere, and each of them was a shield for whoever stood behind it.
+    const past = s.kind !== "antibody" && s.target !== null && "germ" in s.target;
     const steps = Math.max(1, Math.ceil((speed * DT) / 1.2));
     for (let i = 0; i < steps; i++) {
       s.x += (s.vx * DT) / steps;
@@ -95,7 +97,7 @@ export class Shots {
       s.z += (s.vz * DT) / steps;
       const size = SIZE[s.kind];
       for (const t of match.foesNear(s.owner, s, size, s.where)) {
-        if (s.hit.has(t)) continue;
+        if (s.hit.has(t) || (past && !("germ" in t) && t.kind !== "twin")) continue;
         s.hit.add(t);
         if (s.kind === "acid" || s.kind === "clot") return this.end(s);
         const cause = s.kind === "antibody" ? "antibody" : s.kind === "phage" ? "phages" : "attack";

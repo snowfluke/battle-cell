@@ -45,6 +45,8 @@ export interface Scene {
   way: Way | null;
   /** Cells with an enemy in them. */
   taken: ReadonlySet<number>;
+  /** Cells a killer T cell is putting down, with whoever is in them. */
+  doomed: ReadonlySet<number>;
   /** The cell the germ one is fighting has gone into, or -1. */
   refuge: number;
   /** Teammates who can be woken. */
@@ -83,6 +85,8 @@ const TO_GET_OUT = 1;
 /** Units a second down the middle of the great vessels, and the seconds it takes to get across to an opening and in. Measured. */
 const RIDE = 181;
 const GET_OFF = 2.1;
+/** Ticks between two looks at what there is to do. */
+const LOOK = 3;
 /** Ticks after a press in which another one is only somebody making sure. */
 const TWICE = 15;
 /** Ticks after the button has changed in which a press still means what it said before. */
@@ -125,14 +129,14 @@ export function straight(space: Space, p: V3, i: number): boolean {
   return space.world.cellDistance(i, p.x + (x - p.x) * k, p.y + (y - p.y) * k, p.z + (z - p.z) * k) < BODY_R + 0.6;
 }
 /** The cell to infect: near, and near to where the player looks. */
-export function cell(s: Pick<Scene, "space" | "p" | "yaw" | "pitch" | "taken" | "refuge">, before: Act | null, organ: number): Act | null {
+export function cell(s: Pick<Scene, "space" | "p" | "yaw" | "pitch" | "taken" | "doomed" | "refuge">, before: Act | null, organ: number): Act | null {
   const { space, p } = s;
   const { cells } = space.world.data;
   const look = lookDir(s.yaw, s.pitch);
   const list: { i: number; score: number }[] = [];
   for (let i = 0; i < cells.length; i++) {
     const c = cells[i];
-    if (c.organ !== organ || !c.enter || space.burst[i]) continue;
+    if (c.organ !== organ || !c.enter || space.burst[i] || s.doomed.has(i)) continue;
     const dx = c.p[0] - p.x;
     const dy = c.p[1] - p.y;
     const dz = c.p[2] - p.z;
@@ -273,7 +277,7 @@ export class Loop {
   /** The point the great vessels run around. */
   readonly middle: V3;
   private readonly pts: readonly number[];
-  private readonly stops: { organ: number; along: number; mouth: V3; into: V3 }[];
+  private readonly stops: { organ: number; along: number; mouth: V3; into: V3; /** The branch that leads into it. */ branch: readonly number[] }[];
   constructor(private readonly world: World) {
     const { tubes, organs } = world.data;
     const trunk = tubes.findIndex((t) => t.kind === "trunk");
@@ -290,7 +294,7 @@ export class Loop {
       const from = (k: number) => len3(pts[k] - x, pts[k + 1] - y, pts[k + 2] - z);
       for (let k = 0; k < pts.length; k += 4) if (from(k) < from(i)) i = k;
       while (i + 4 < pts.length && from(i) < INSIDE) i += 4;
-      return { organ, along: along(this.pts, { x, y, z }).s, mouth: { x, y, z }, into: { x: pts[i], y: pts[i + 1], z: pts[i + 2] } };
+      return { organ, along: along(this.pts, { x, y, z }).s, mouth: { x, y, z }, into: { x: pts[i], y: pts[i + 1], z: pts[i + 2] }, branch: pts };
     });
   }
   /** Units along the stream from a point in the great vessels to an organ's opening. Null anywhere else. */
@@ -313,6 +317,11 @@ export class Loop {
     const { q, r, u } = along(this.pts, p);
     const lane = pass < 0 ? q : at(q, this.besides(p, pass), r * 0.4);
     return toward(p, at(lane, u, 60));
+  }
+  /** Down the middle of the branch into an organ, or null outside of it. */
+  branch(p: V3, organ: number): V3 | null {
+    const { q, u, inside } = along(this.stops[organ].branch, p);
+    return inside ? toward(p, at(q, u, 60)) : null;
   }
   /** Whether a point is in the great vessels, and not in one that joins them. */
   has(p: V3): boolean {
@@ -484,7 +493,7 @@ export class Pilot {
     if (moved && this.going && !(this.going.do === "way" && (s.where !== TUBE || this.going.to !== "blood"))) this.going = null;
     this.wasIn = s.where;
     this.wasAt = organ;
-    if (moved || this.ticks % 3 === 0) this.look(s, moved);
+    if (moved || this.ticks % LOOK === 0) this.look(s, moved);
     if (!this.going && this.offer) {
       if ((this.leavesIn === 0 && this.offer.do === "out" && !s.busy) || (this.goal >= 0 && this.offer.do === "way" && this.offer.to === "blood")) this.begin(this.offer);
     }
@@ -500,20 +509,23 @@ export class Pilot {
     if (s.where !== TUBE) return null;
     // Out of an organ that burns, and on a journey: nobody wants to stay in here.
     if (organ >= 0) return s.space.leaving[organ] || this.goal >= 0 ? { dir: withStream(s.space, b), buttons: 0 } : null;
-    if (!this.loop.has(b)) return { dir: withStream(s.space, b), buttons: 0 };
     const { stop } = this;
+    if (!this.loop.has(b)) return { dir: (stop && this.loop.branch(b, stop.organ)) ?? withStream(s.space, b), buttons: 0 };
     const first = this.loop.next(b, () => true, stop?.organ ?? -1, true);
     const pass = first && first.far < TURN_OFF && first.organ !== stop?.organ ? first.organ : -1;
     if (!stop || stop.far > TURN_OFF || pass >= 0) return { dir: this.loop.ride(b, pass), buttons: 0 };
     return { dir: toward(b, gap(b, stop.mouth) < 70 ? stop.into : stop.mouth), buttons: stop.far < 200 ? BTN.act : 0 };
   }
 
-  /** Ten times a second: what there is to do. */
+  /** Every `LOOK` ticks: what there is to do. */
   private look(s: Scene, moved: boolean): void {
     for (const organ of this.past) if (s.where !== TUBE || this.wasAt >= 0 || (this.loop.to(s.p, organ) ?? 0) > this.loop.length * 0.9) this.past.delete(organ);
     if (s.where === TUBE && this.wasAt < 0) {
-      // Where a vein joins the great vessels a germ is in neither for a moment.
-      if (this.stop && !this.loop.has(s.p)) return;
+      // Where a vein joins the great vessels a germ is in neither for a moment. So it is in the branch it gets off by, where only time still runs.
+      if (this.stop && !this.loop.has(s.p)) {
+        this.stop = { ...this.stop, seconds: Math.max(0, this.stop.seconds - LOOK * DT) };
+        return;
+      }
       const chosen = this.stop?.organ;
       const open = (organ: number) => !this.past.has(organ) && !s.space.shut[organ];
       this.stop = (this.goal >= 0 ? this.loop.next(s.p, (organ) => organ === this.goal && open(organ), chosen) : null)
@@ -535,7 +547,7 @@ export class Pilot {
       if (this.going.do !== next.do) this.since = 0;
       this.going = next;
     }
-    const gone = this.offer === null || (this.offer.do === "enter" && s.space.burst[this.offer.cell] === 1);
+    const gone = this.offer === null || (this.offer.do === "enter" && (s.space.burst[this.offer.cell] === 1 || s.doomed.has(this.offer.cell)));
     if (moved || gone || same(this.offer, next) || ++this.fresh >= STEADY) {
       this.fresh = 0;
       if (moved || gone) this.before = null;
@@ -569,7 +581,7 @@ export class Pilot {
     const dash = (far: boolean) => (far && b.dashCd === 0 && !b.dashHeld ? BTN.dash : 0);
     switch (act.do) {
       case "enter": {
-        if (space.burst[act.cell]) return null;
+        if (space.burst[act.cell] || s.doomed.has(act.cell)) return null;
         const d = space.world.cellDistance(act.cell, b.x, b.y, b.z);
         // Through this wall and no other: on the way there it may brush against a vessel.
         return { dir: toward(b, act.at), buttons: (d < BODY_R + 1.2 ? BTN.act : 0) | dash(d > 7) };

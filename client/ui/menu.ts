@@ -314,6 +314,16 @@ export class SettingsView {
       el("dl", {}, ...(touch ? TOUCH_HELP : KEYS_HELP).flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])),
       el("div", { class: "row" }, button("Done", () => this.root.close(), { class: "primary" }), leave),
     );
+    // Beside the window: that puts it away too. Not when a slider is only let go of out there.
+    let beside = false;
+    this.root.addEventListener("pointerdown", (e) => {
+      const r = this.root.getBoundingClientRect();
+      beside = e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    });
+    this.root.addEventListener("click", () => {
+      if (beside) this.root.close();
+      beside = false;
+    });
   }
   open(inMatch: boolean): void {
     show(byId("set-leave"), inMatch);

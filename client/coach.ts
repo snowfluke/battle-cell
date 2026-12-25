@@ -34,7 +34,7 @@ export class Coach {
   }
 
   /** The one line of help that fits right now, or null. What to do is on the action button; this is for what a button cannot say. */
-  hint(s: { place: Place; /** A killer T cell is putting down the cell the player is in. */ condemned: boolean; foeMarked: boolean; touch: boolean; /** Set while the trait is ready and there is someone to use it on. */ trait: Germ | null }): string | null {
+  hint(s: { place: Place; /** A killer T cell is putting down the cell the player is in. */ condemned: boolean; /** An enemy is in the same cell, so nothing grows. */ contested: boolean; foeMarked: boolean; touch: boolean; /** Set while the trait is ready and there is someone to use it on. */ trait: Germ | null }): string | null {
     const now = performance.now() / 1000;
     const dt = Math.min(0.1, now - this.last);
     this.last = now;
@@ -50,6 +50,7 @@ export class Coach {
     if (place.in === "needle") return "Infect cells to grow stronger. The last germ alive wins.";
     if (s.condemned) return "A killer T cell has found this cell and kills it.";
     if (s.foeMarked && !this.knows("attack")) return s.touch ? "Hold Attack. Your view follows the marked germ." : "Hold the left button. Your view follows the marked germ.";
+    if (s.contested) return "Kill the enemy in here, and the cell is yours.";
     if (place.in === "cell" && !this.knows("infect")) return "The cell bursts in a moment. That makes you stronger.";
     if (s.trait && !this.knows(`trait-${s.trait}`)) return `${s.touch ? "Tap" : "Press E for"} ${GERM[s.trait].trait.name}. ${GERM_TEXT[s.trait].trait}`;
     return null;

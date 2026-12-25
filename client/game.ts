@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { Pilot, type Scene } from "../shared/act.ts";
+import { Pilot, type Keys, type Scene } from "../shared/act.ts";
 import { canSee, pickTarget, type Target } from "../shared/aim.ts";
 import { BTN, type Input } from "../shared/body.ts";
 import { circleAt, closedCount, feverDps, medicineAt, medicineFront, organStatus, shutOrgans } from "../shared/fever.ts";
@@ -115,6 +115,10 @@ export class Game {
   private scent: number | null = null;
   /** Where the view should go while Attack is held: the marked target, or whoever is to be found. */
   private prey: V3 | null = null;
+  /** The germ to go after, if there is one in sight or one that has just slipped into a cell. */
+  private quarry: (V3 & { where: Where }) | null = null;
+  /** How far the player's attack reaches. */
+  private range = 0;
 
   /** `help` is read all the time, so a change in the settings counts at once. */
   constructor(private readonly s: Stage, private readonly net: Net, private readonly m: MatchMsg, private readonly help: Readonly<Pick<Settings, "auto" | "turns">>) {
@@ -485,6 +489,11 @@ export class Game {
   private get inDanger(): boolean {
     return this.condemned || this.held().has(this.where);
   }
+  /** So little health that the cell is the better choice: it heals. */
+  private get weak(): boolean {
+    const own = this.line.latest?.fighters.find((f) => f.id === this.m.you);
+    return own !== undefined && own.health < own.maxHealth * 0.4;
+  }
   /** Cells with an enemy in them. Nobody can go on infecting one until only one side is left in it. */
   private held(): Set<Where> {
     const cloaked = (f: FighterSnap) => (f.flags & FLAG.trait) !== 0 && this.info[f.id].germ === "parasite";
@@ -571,6 +580,7 @@ export class Game {
       if (alive && this.help.auto && controls.touch && (this.target.germ !== null || this.target.immune !== null)) buttons |= BTN.attack;
       let keys = { mx, mz, yaw: controls.yaw, pitch: controls.pitch, buttons };
       if (alive) {
+        keys = this.goAfter(keys);
         const { led, ...driven } = this.pilot.drive(this.scene(), this.me.body, keys);
         keys = led || mz < 0.6 || Math.abs(mx) > 0.4 || (buttons & (BTN.attack | BTN.trait)) !== 0 ? driven : { ...driven, ...this.course() };
       }
@@ -580,6 +590,18 @@ export class Game {
       this.net.sendInput(wire);
       if (alive) this.me.step(quantize(input));
     }
+  }
+
+  /**
+   * Attack alone is enough to fight: the germ goes after its target until that is well within reach, into a cell as well. A key or a thumb of
+   * the player's own ends that. Without it, whoever fights with a short arm and holds nothing but Attack hits the water.
+   */
+  private goAfter(keys: Keys): Keys {
+    const q = this.quarry;
+    if (!q || this.swims || !this.s.controls.attacking || (keys.buttons & (BTN.up | BTN.down)) !== 0) return keys;
+    const b = this.me.body;
+    if (q.where === this.where && gap(q, b) < this.range * 0.7) return keys;
+    return { ...keys, mz: 1, yaw: yawOf(q.x - b.x, q.z - b.z), pitch: pitchOf(q.x - b.x, q.y - b.y, q.z - b.z) };
   }
 
   /** Turns the view towards a direction, quickly at first and gently in the end. */
@@ -715,6 +737,7 @@ export class Game {
   private aim(germs: GermState[], immune: ImmuneState[], alive: boolean): void {
     this.target = { germ: null, immune: null };
     this.scent = null;
+    this.quarry = null;
     const self = this.line.latest?.self;
     if (!alive || !self || this.m.you === null) {
       this.prey = null;
@@ -722,6 +745,7 @@ export class Game {
       return;
     }
     const range = self.weapon ? WEAPONS[self.weapon.id].range : GERM[this.info[this.m.you].germ].attack.range;
+    this.range = range;
     type T = Target & { germ: number | null; immune: number | null };
     const list: T[] = [];
     for (const g of germs) if (g.side === "foe" && (g.life === "alive" || g.life === "spore") && !(g.flags & FLAG.safe)) list.push({ x: g.x, y: g.y, z: g.z, where: g.where, r: 1, faint: (g.flags & FLAG.trait) !== 0 && g.germ === "parasite", germ: g.id, immune: null });
@@ -748,18 +772,25 @@ export class Game {
     const key = (x: T) => (x.germ !== null ? x.germ : 1000 + (x.immune ?? 0));
     const seen = (x: T) => gap(x, from) - x.r < Math.max(range * 1.4, 45) && canSee(from, x, space);
     const held = this.preyId === null ? undefined : list.find((x) => key(x) === this.preyId);
-    if (held && seen(held)) this.preySeen = this.line.clock;
+    if (held && seen(held)) {
+      this.preySeen = this.line.clock;
+      this.sure = true;
+    }
     const patience = held && held.where >= 0 && held.where !== this.where ? FOLLOW.hidden : FOLLOW.lost;
     const keep = held && this.line.clock - this.preySeen < patience * TICK_HZ && performance.now() >= this.letGoUntil ? held : null;
     // Nothing marked: whoever has just hurt the player, or else the nearest enemy.
-    let next = keep ?? t;
+    let next: T | null = keep ?? t;
+    if (!keep) this.sure = t !== null;
     // Looking through all of them takes a while, so not in every frame.
     if (!next && performance.now() > this.lookAgainAt) {
       this.lookAgainAt = performance.now() + 100;
       const hunter = this.hurtBy && this.hurtBy.until > this.line.clock ? list.find((x) => x.germ === this.hurtBy?.id && seen(x)) : undefined;
-      // Nobody in sight: towards the one it smells, the same one the arrow points at.
-      next = hunter ?? near.slice(0, 5).find(seen) ?? near[0] ?? null;
+      next = hunter ?? near.slice(0, 5).find(seen) ?? null;
+      this.sure = next !== null;
+      // Nobody in sight: the view turns towards the one it smells, the same one the arrow points at.
+      next ??= near[0] ?? null;
     }
+    if (next && next.germ !== null && this.sure) this.quarry = { x: next.x, y: next.y, z: next.z, where: next.where };
     if (next && !keep) {
       this.preySeen = this.line.clock;
       this.caught = false;
@@ -769,6 +800,8 @@ export class Game {
   }
   private preyId: number | null = null;
   private preySeen = 0;
+  /** It has been in sight, so there is a way to it. */
+  private sure = false;
   private lookAgainAt = 0;
 
   // ---------- The flat part ----------
@@ -824,13 +857,15 @@ export class Game {
     });
     const inCell = this.where >= 0;
     const { condemned } = this;
+    // Nothing grows then, and the ring would only cover the enemy.
+    const contested = inCell && !condemned && this.held().has(this.where);
     // Some walls take a while. Without a sign of progress people stop pushing too early.
     const wall = here >= 0 && !inCell ? world.data.organs[here].wall : 0;
     const squeeze = wall >= 0.5 && this.me.body.push > 0.12 ? clamp(this.me.body.push / wall, 0, 1) : 0;
     return {
       self: self && own && own.life !== "spore" ? {
         germ: this.info[own.id].germ, health: own.health, maxHealth: own.maxHealth, membrane: own.membrane, strain: Math.max(own.level, strain(this.cells)), alert: self.alert, hunted: l.immune.some((c) => c.target === this.m.you && (c.mood === "hunting" || c.mood === "striking")),
-        traitIn: self.traitIn, dashIn: this.me.body.dashCd, weapon: self.weapon, progress: self.progress > 0 ? self.progress : squeeze, progressText: condemned ? "Get out!" : inCell ? (this.held().has(this.where) ? "Kill the enemy first" : "Infecting") : self.progress > 0 ? "Waking" : squeeze > 0 ? "Squeezing through" : "", safe: (own.flags & FLAG.safe) !== 0,
+        traitIn: self.traitIn, dashIn: this.me.body.dashCd, weapon: self.weapon, progress: contested ? 0 : self.progress > 0 ? self.progress : squeeze, progressText: condemned ? "Get out!" : inCell ? "Infecting" : self.progress > 0 ? "Waking" : squeeze > 0 ? "Squeezing through" : "", safe: (own.flags & FLAG.safe) !== 0,
       } : null,
       place, locked: marked || this.target.immune !== null, alive: l.alive, teams: l.teams, kills: this.kills, mode: this.m.mode, temperature: this.temperature, next, burning, organs,
       map: {
@@ -844,7 +879,7 @@ export class Game {
       body: (own?.life === "alive" || own?.life === "spore") && !this.s.chase.inside ? this.s.chase.spot(this.at, 1.7) : null,
       act: this.button(riding, alive),
       hint: this.s.world.missing ? `Loading the ${ORGAN_TEXT[this.s.world.missing].name.toLowerCase()}`
-        : alive || riding ? this.doing(place) ?? coach.hint({ place, condemned, foeMarked: marked, touch: controls.touch, trait: self && self.traitIn === 0 && own && this.traitFits(this.info[own.id].germ, germs) ? this.info[own.id].germ : null }) : null,
+        : alive || riding ? this.doing(place) ?? coach.hint({ place, condemned, contested, foeMarked: marked, touch: controls.touch, trait: self && self.traitIn === 0 && own && this.traitFits(this.info[own.id].germ, germs) ? this.info[own.id].germ : null }) : null,
       out: self && own?.life !== "spore" ? null : own?.life === "spore"
         ? { title: "You are a spore", text: `A teammate next to you wakes you.${this.sporeUntil > tick ? ` ${Math.ceil((this.sporeUntil - tick) / TICK_HZ)} s left` : ""}`, again: false }
         : { title: "You are out", text: watching === null ? "" : `Watching ${watching}`, again: !this.m.private },
@@ -878,8 +913,8 @@ export class Game {
     switch (a.do) {
       case "enter": {
         const foe = this.held().has(a.cell);
-        // With an enemy in reach a cell is a way to break off the fight. It is there, but nobody should be talked into it.
-        return { label: foe ? "Go in and fight" : "Infect this cell", short: foe ? "Fight" : "Infect", icon: "enter", tone: !foe && this.target.germ !== null ? "quiet" : "main", busy };
+        // With an enemy in reach a cell is a way to break off the fight. It is there, but nobody should be talked into it before it is needed.
+        return { label: foe ? "Go in and fight" : "Infect this cell", short: foe ? "Fight" : "Infect", icon: "enter", tone: !foe && this.target.germ !== null && !this.weak ? "quiet" : "main", busy };
       }
       case "out":
         if (this.where === TUBE) return { label: "Leave the blood", short: "Get out", icon: "leave", tone: "main", busy };

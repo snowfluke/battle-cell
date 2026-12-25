@@ -13,10 +13,12 @@ export const DASH_COOLDOWN = 2;
 const DASH_SPEED = 44;
 /** Seconds it takes to squeeze through a wall once it gives way. */
 export const CROSS_SECONDS = 0.34;
+/** How much faster the great vessels carry a germ that rushes along. */
+export const RUSHING = 1.8;
 /** After getting into a vessel its walls hold this long. It is only a few germs wide, and most people keep pressing ahead. */
 const VESSEL_HOLDS = 1.1;
 
-export const BTN = { up: 1, down: 2, dash: 4, attack: 8, trait: 16, leave: 32, /** On purpose: through the wall it touches, without pushing for long, and out of the great vessels at the next opening. */ act: 64 } as const;
+export const BTN = { up: 1, down: 2, dash: 4, attack: 8, trait: 16, leave: 32, /** On purpose: through the wall it touches, without pushing for long, and out of the great vessels at the next opening. */ act: 64, /** With the great vessels' stream, as fast as it goes. */ rush: 128, /** After the marked enemy: the server looks for a way. */ chase: 256 } as const;
 /** How much faster a wall gives way to a dash, and to the action button. */
 const HARD = { dash: 3, act: 8 } as const;
 
@@ -30,6 +32,8 @@ export interface Input {
   buttons: number;
   /** Server tick the player was looking at, so a hit counts where it was seen. */
   seenTick: number;
+  /** What is marked on the player's screen: see `NO_MARK` and `cellMark` in shared/aim.ts. What is marked is what gets hit. */
+  target: number;
 }
 
 export interface Body extends V3 {
@@ -126,6 +130,11 @@ export function stepBody(b: Body, input: Input, space: Space, lim: Limits): void
     space.world.tube(b.x, b.y, b.z);
     const t = space.world.nearTube;
     trunk = t >= 0 && space.world.data.tubes[t].kind === "trunk";
+    if ((input.buttons & BTN.rush) !== 0) {
+      stream.x *= RUSHING;
+      stream.y *= RUSHING;
+      stream.z *= RUSHING;
+    }
   } else stream.x = stream.y = stream.z = 0;
 
   // What holds a germ also stops one that is already on its way.
@@ -161,7 +170,7 @@ export function stepBody(b: Body, input: Input, space: Space, lim: Limits): void
 
   // Short steps, so nothing fast can skip through a wall.
   const far = len3(mx, my, mz) * DT;
-  const steps = clamp(Math.ceil(far / 0.6), 1, 12);
+  const steps = clamp(Math.ceil(far / 0.6), 1, 20);
   let wall: number | null = null;
   let nx = 0;
   let ny = 0;

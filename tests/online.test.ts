@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
+import { NO_MARK } from "../shared/aim.ts";
 import { join } from "node:path";
 import { BTN, stepBody, type Body, type Input } from "../shared/body.ts";
 import { ROOM_CODE, decodeInput, decodeSnapshot, encodeInput, type JoinMsg, type MatchMsg, type RoomMsg, type ServerMsg, type Snapshot } from "../shared/protocol.ts";
@@ -134,7 +135,7 @@ test("the opening ends early when everyone has seen enough, and the client's pre
   const space = new Space(world);
   let seq = 0;
   const send = (i: Partial<Input>): Input => {
-    const wire = encodeInput({ seq: ++seq, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0, seenTick: 0, ...i });
+    const wire = encodeInput({ seq: ++seq, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0, seenTick: 0, target: NO_MARK, ...i });
     p.ws.send(wire);
     const input = decodeInput(wire);
     if (!input) throw new Error("bad input");

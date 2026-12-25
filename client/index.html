@@ -26,13 +26,14 @@
     <section id="results" class="stage" aria-label="Results" hidden></section>
 
     <div id="hud" hidden>
-      <div id="edge" data-edge="none" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+      <div id="edge" data-edge="none" aria-hidden="true"></div>
+      <div id="faint" aria-hidden="true"></div>
       <div id="flash" aria-hidden="true"></div>
       <canvas id="marks" aria-hidden="true"></canvas>
 
       <button id="body" type="button" aria-label="Body map"><canvas></canvas><kbd>M</kbd></button>
       <p id="left" aria-label="Germs left"></p>
-      <p id="timer" role="timer" hidden></p>
+      <p id="banner" role="timer" hidden><i></i><b></b><b></b><span></span></p>
       <p id="voice" role="status" hidden><b></b><span></span></p>
       <p id="look-hint" hidden>Click to aim</p>
 
@@ -50,6 +51,7 @@
 
       <div id="bodymap" role="dialog" aria-label="Body map" hidden>
         <canvas></canvas>
+        <h2>Where to?</h2>
         <button id="btn-menu" class="cell corner" type="button" aria-label="Settings"></button>
       </div>
     </div>

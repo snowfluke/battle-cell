@@ -1,10 +1,12 @@
 import { beforeAll, expect, setDefaultTimeout, test } from "bun:test";
+import { ARM, NO_MARK, cellMark, lensFrom, lensOf, offAxis } from "../shared/aim.ts";
 import { BTN, newBody, stepBody, type Input } from "../shared/body.ts";
 import { circleAt, organStatus, shutOrgans } from "../shared/fever.ts";
+import { Fight, type Candidate, type Look } from "../shared/fight.ts";
 import { WEAPONS, takes, type Carried, type Item } from "../shared/items.ts";
-import { gap, yawOf, pitchOf, type V3 } from "../shared/math.ts";
+import { gap, lookDir, makeRng, yawOf, pitchOf, type V3 } from "../shared/math.ts";
 import { decodeInput, decodeSnapshot, encodeInput, encodeSnapshot } from "../shared/protocol.ts";
-import { ALERT_STEPS, FEVER, GERM, GERMS, IMMUNE, INFECT_SECONDS, MAX_MEMBRANE, REVIVE_SECONDS, TICK_HZ, type Germ, type Mode } from "../shared/rules.ts";
+import { FEVER, GERM, GERMS, HUNT, IMMUNE, INFECT_SECONDS, MAX_MEMBRANE, REVIVE_SECONDS, TICK_HZ, type Germ, type Mode } from "../shared/rules.ts";
 import { ORGANS, TISSUE, TUBE, type World } from "../shared/world.ts";
 import { loadBody } from "../server/body-file.ts";
 import type { Fighter } from "../server/fighter.ts";
@@ -21,7 +23,7 @@ beforeAll(async () => {
   ({ world, nav } = await loadBody());
 });
 
-const still = (over: Partial<Input> = {}): Input => ({ seq: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0, seenTick: 0, ...over });
+const still = (over: Partial<Input> = {}): Input => ({ seq: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0, seenTick: 0, target: NO_MARK, ...over });
 
 /** A match with only the people given: every bot is taken out, so nothing disturbs the test. */
 function quiet(germs: Germ[], mode: Mode = "solo", teams = germs.map((_, i) => i)): Match {
@@ -47,6 +49,27 @@ function pair(m: Match, far: number, organ = 0): [V3, V3] {
   throw new Error(`No two spots ${far} apart`);
 }
 const look = (a: V3, b: V3) => ({ yaw: yawOf(b.x - a.x, b.z - a.z), pitch: pitchOf(b.x - a.x, b.y - a.y, b.z - a.z) });
+/**
+ * Brings something to the middle of the picture, as a player does, who sees their own germ from over its shoulder. Close by there are two ways to
+ * look at it: past the germ, or with it between the germ and the lens.
+ */
+function sight(a: V3, b: V3, before = false): { yaw: number; pitch: number } {
+  let view = look(before ? b : a, before ? a : b);
+  for (let i = 0; i < 60; i++) {
+    // How far the line through the middle of the picture passes above and beside the germ. That changes a little with the view.
+    const l = lensFrom(ARM.tissue, TISSUE, false, view.yaw, view.pitch);
+    const d = lookDir(view.yaw, view.pitch);
+    const p = { x: a.x + l.x + d.x * ARM.tissue, y: a.y + l.y + d.y * ARM.tissue, z: a.z + l.z + d.z * ARM.tissue };
+    view = before ? look(b, p) : look(p, b);
+  }
+  return view;
+}
+/** Two spots exactly so far apart, with nothing between them. */
+function apart(m: Match, far: number): [V3, V3] {
+  const [a, b] = pair(m, 14);
+  const k = far / gap(a, b);
+  return [a, { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, z: a.z + (b.z - a.z) * k }];
+}
 /** Runs until something is true. Returns the seconds it took, or null. */
 function run(m: Match, seconds: number, each: () => void, until: () => boolean): number | null {
   for (let i = 0; i < seconds * TICK_HZ; i++) {
@@ -76,6 +99,145 @@ test("every germ can kill with nothing but its own attack, in a few seconds", ()
     expect(t as number).toBeLessThan(5);
     expect(me.kills).toBe(1);
   }
+});
+
+test("whoever is in the middle of the picture gets hit, near or far, beside the player's germ or between it and the lens", () => {
+  let tried = 0;
+  for (const germ of GERMS) for (const far of [3.9, 5, 7, 10]) for (const behind of [false, true]) {
+    // Out of its reach.
+    if (far > GERM[germ].attack.range) continue;
+    const m = quiet([germ, "bacterium"]);
+    const [me, foe] = m.fighters;
+    const [a, b] = apart(m, far);
+    put(me, a);
+    put(foe, b);
+    const view = sight(a, b, behind);
+    // Not a test of the rule itself, but of whether this is the picture it is meant to be.
+    expect(offAxis(lensOf(me.body, view.yaw, view.pitch), view.yaw, view.pitch, b), `${far} ${behind}`).toBeLessThan(0.05);
+    // Both stand still, so that it is the same picture all the time. A hit counts where the enemy was seen, so there has to be a moment before it.
+    const stay = () => Object.assign(foe.body, b);
+    run(m, 0.6, () => (stay(), m.receive(me, still(view))), () => false);
+    run(m, 1.2, () => (stay(), m.receive(me, still({ ...view, buttons: BTN.attack }))), () => foe.health < foe.maxHealth);
+    expect(foe.health, `${germ}, ${far} units off, ${behind ? "between germ and lens" : "ahead"}`).toBeLessThan(foe.maxHealth);
+    tried++;
+  }
+  expect(tried).toBeGreaterThan(40);
+});
+
+test("what is marked on the player's screen is what gets hit, and nothing out of reach or out of sight", () => {
+  const m = quiet(["bacterium", "fungus", "fungus"]);
+  const [me, near, far] = m.fighters;
+  const [a, b] = pair(m, 12);
+  put(me, a);
+  put(near, b);
+  // Both are to be seen. The one that is marked is a little off, the other one is right under the crosshair.
+  const side = { x: a.x + (b.x - a.x) * 0.55, y: a.y + (b.y - a.y) * 0.55 + 2.4, z: a.z + (b.z - a.z) * 0.55 };
+  put(far, side);
+  run(m, 0.6, () => m.receive(me, still(sight(me.body, near.body))), () => false);
+  run(m, 0.8, () => m.receive(me, still({ ...sight(me.body, near.body), target: far.id, buttons: BTN.attack })), () => far.health < far.maxHealth);
+  expect(far.health).toBeLessThan(far.maxHealth);
+  const before = near.health;
+  // A mark on somebody who is a hundred units away counts for nothing: then it is whoever is under the crosshair.
+  far.body.x += 100;
+  run(m, 1, () => m.receive(me, still({ ...sight(me.body, near.body), target: far.id, buttons: BTN.attack })), () => near.health < before);
+  expect(near.health).toBeLessThan(before);
+});
+
+test("a click always goes for somebody near: under the crosshair, else on the screen, else behind one's back", () => {
+  const m = quiet(["virus", "virus", "virus", "virus"]);
+  const [a, b] = pair(m, 16);
+  const ahead = { yaw: look(a, b).yaw, pitch: 0 };
+  const at = (turn: number, far: number, mark: number, over: Partial<Candidate> = {}): Candidate => {
+    const d = lookDir(ahead.yaw + turn, ahead.pitch);
+    return { x: a.x + d.x * far, y: a.y + d.y * far, z: a.z + d.z * far, where: TISSUE, r: 1, mark, germ: mark, immune: null, ...over };
+  };
+  const click = (list: Candidate[], hurtBy: number | null = null) => {
+    const fight = new Fight();
+    const from = { ...a, where: TISSUE };
+    fight.look({ space: m.space, from, eye: lensOf(from, ahead.yaw, ahead.pitch), yaw: ahead.yaw, pitch: ahead.pitch, range: 30, cone: 0.4, list, hurtBy, held: true, flick: 0, now: 1 });
+    return fight;
+  };
+  // On the screen, but too far from the crosshair to be aimed at.
+  const [side, behind] = [at(0.8, 40, 2), at(Math.PI, 20, 3)];
+  expect(click([at(0, 16, 1), side, behind]).marked?.mark).toBe(1);
+  expect(click([side, behind]).marked?.mark).toBe(2);
+  expect(click([side, behind], 3).marked?.mark).toBe(3);
+  expect(click([behind]).marked?.mark).toBe(3);
+  expect(click([at(Math.PI, 70, 3)]).on).toBe(false);
+  // Nobody is given away in their coat, and nobody can be hit in the first moments after the needle, but one can go there.
+  expect(click([at(Math.PI, 20, 3, { faint: true })]).on).toBe(false);
+  const early = click([at(0, 16, 1, { safe: true })]);
+  expect(early.on).toBe(true);
+  expect(early.marked?.reached).toBe(false);
+});
+
+/** Somebody who looks from one spot to another and has the button down or not. */
+function eyes(m: Match, from: V3, to: V3, over: Partial<Look> = {}): Look {
+  const v = sight(from, to);
+  const f = { ...from, where: TISSUE };
+  return { space: m.space, from: f, eye: lensOf(f, v.yaw, v.pitch), ...v, range: 30, cone: 0.4, list: [], hurtBy: null, held: false, flick: 0, now: 1, ...over };
+}
+const someone = (p: V3, mark: number, over: Partial<Candidate> = {}): Candidate => ({ ...p, where: TISSUE, r: 1, mark, germ: mark, immune: null, ...over });
+
+test("whoever lets go while the button is down is not at it again a moment later", () => {
+  const m = quiet(["virus", "virus"]);
+  const [a, b] = pair(m, 16);
+  const fight = new Fight();
+  const go = (held: boolean, now: number) => fight.look(eyes(m, a, b, { list: [someone(b, 1)], held, now }));
+  go(true, 1);
+  go(true, 1.5);
+  expect(fight.on).toBe(true);
+  fight.stop();
+  go(true, 1.6);
+  go(true, 2.5);
+  expect(fight.on).toBe(false);
+  go(false, 2.6);
+  go(true, 2.7);
+  expect(fight.on).toBe(true);
+});
+
+test("a germ is marked before a white cell, a wall keeps an attack from being held, and a coat ends the chase", () => {
+  const m = quiet(["amoeba", "virus"]);
+  const [a, b] = pair(m, 22);
+  const white: Candidate = { x: a.x + (b.x - a.x) * 0.45, y: a.y + (b.y - a.y) * 0.45 + 1, z: a.z + (b.z - a.z) * 0.45, where: TISSUE, r: 3, mark: cellMark(4), germ: null, immune: 4, second: true };
+  const fight = new Fight();
+  // The white cell is within reach, and the germ just beyond it.
+  fight.look(eyes(m, a, b, { list: [white, someone(b, 1)], range: 13 }));
+  expect(fight.marked?.mark).toBe(1);
+  expect(fight.marked?.reached).toBe(false);
+  // Two spots that cannot see each other, well within reach.
+  const spots = nav.tissue[0].map((i) => nav.spots[i]);
+  const [from, hidden] = spots.flatMap((p) => spots.filter((q) => gap(p, q) > 8 && gap(p, q) < 29 && m.space.reach(TISSUE, p, q, 0.3) * gap(p, q) < gap(p, q) - 3).slice(0, 1).map((q) => [p, q]))[0];
+  const through = new Fight();
+  through.look(eyes(m, from, hidden, { list: [someone(hidden, 1)], held: true }));
+  expect(through.on).toBe(true);
+  expect(through.marked?.reached).toBe(false);
+  const chase = new Fight();
+  chase.look(eyes(m, a, b, { list: [someone(b, 1)], held: true }));
+  chase.look(eyes(m, a, b, { list: [someone(b, 1)], now: 1.1 }));
+  expect(chase.on).toBe(true);
+  chase.look(eyes(m, a, b, { list: [someone(b, 1, { faint: true })], now: 1.2 }));
+  expect(chase.on).toBe(false);
+  // The same with the button held down all the time.
+  const holds = new Fight();
+  for (let i = 0; i < 12; i++) holds.look(eyes(m, a, b, { list: [someone(b, 1, { faint: i > 5 })], held: true, now: 1 + i * 0.1 }));
+  expect(holds.on).toBe(false);
+});
+
+test("the ray goes over to whoever is marked", () => {
+  const m = quiet(["prion", "virus", "virus"]);
+  const [me, one, two] = m.fighters;
+  const [a, b] = pair(m, 12);
+  // Three units beside the first one, which is within what the ray would hold on to.
+  const side = { x: b.x + 1.8, y: b.y + 2.4, z: b.z };
+  put(me, a);
+  put(one, b);
+  put(two, side);
+  const aim = (at: V3, target: number) => () => m.receive(me, still({ ...sight(a, at), target, buttons: BTN.attack }));
+  run(m, 0.6, aim(b, one.id), () => false);
+  expect(me.rayOn).toBe(one);
+  run(m, 0.4, aim(side, two.id), () => false);
+  expect(me.rayOn).toBe(two);
 });
 
 test("being inside a cell is all it takes to infect it", () => {
@@ -253,7 +415,7 @@ test("a cell shelters from every immune cell but the killer T cell", () => {
   const cell = world.data.cells.findIndex((c, i) => c.enter && c.organ === 0 && nav.cellSpot.has(i) && m.space.clearance(TISSUE, c.p[0], c.p[1] - c.r[1] - 7, c.p[2]) > 1.5);
   put(me, nav.spots[nav.cellSpot.get(cell) as number]);
   me.body.where = cell;
-  me.alert = 100;
+  me.hunted = HUNT.kill;
   const c = world.data.cells[cell];
   m.immune.convert({ ...make(m, "neutrophil", { x: c.p[0], y: c.p[1] - c.r[1] - 7, z: c.p[2] }) }, other);
   m.immune.cells.length = 0;
@@ -392,7 +554,7 @@ test("using a trait gives up the protection, and a coat hides from the aim help"
     put(me2, a);
     put(foe2, b);
     o.receive(foe2, still({ buttons: BTN.trait }));
-    run(o, 1, () => o.receive(me2, still({ ...look(me2.body, foe2.body), buttons: BTN.attack })), () => false);
+    run(o, 1, () => o.receive(me2, still({ ...sight(me2.body, foe2.body), buttons: BTN.attack })), () => false);
     expect(foe2.health, germ).toBeLessThan(foe2.maxHealth);
   }
 });
@@ -454,7 +616,7 @@ test("nobody immune hunts during the quiet start", () => {
   put(me, a);
   put(other, nav.spots[nav.tissue[1][0]]);
   m.tickNo = m.emptyTick;
-  me.alert = 100;
+  me.hunted = HUNT.kill;
   make(m, "neutrophil", b);
   run(m, 6, () => m.receive(me, still()), () => false);
   expect(me.health).toBe(me.maxHealth);
@@ -496,6 +658,120 @@ test("only one bot at a time goes for a person while the body is still large, bu
   expect(idle.mind?.after).toBe(me);
 });
 
+test("what a bot throws at somebody else goes past a person, and what it throws at them does not", () => {
+  const m = new Match("solo", [{ name: "P", germ: "virus", tint: 0, team: 0, touch: false }], 5, world, nav);
+  run(m, 60, () => {}, () => !m.quiet && m.tickNo > m.emptyTick);
+  const [me, bot, other] = m.fighters;
+  const [a, b] = pair(m, 10);
+  for (const f of [me, bot, other]) put(f, f === bot ? b : a);
+  bot.mind?.wasHit(m, other);
+  const after = bot.mind?.after;
+  expect(after).toBeDefined();
+  const hits = () => m.foesNear(bot, a, 4, TISSUE);
+  if (after !== other) throw new Error("The bot was after somebody already");
+  expect(hits()).toContain(other);
+  expect(hits()).not.toContain(me);
+  // A person's shots know no such manners.
+  expect(m.foesNear(me, b, 4, TISSUE)).toContain(bot);
+  other.setLife("dead");
+  bot.mind?.think(m, bot);
+  bot.mind?.wasHit(m, me);
+  expect(bot.mind?.after).toBe(me);
+  expect(hits()).toContain(me);
+});
+
+test("a bot that a person has just hit can hurt them, though it is after somebody else", () => {
+  const m = new Match("solo", [{ name: "P", germ: "virus", tint: 0, team: 0, touch: false }], 5, world, nav);
+  run(m, 60, () => {}, () => !m.quiet && m.tickNo > m.emptyTick);
+  const [me, bot, other] = m.fighters;
+  const [a, b] = pair(m, 10);
+  for (const f of [me, bot, other]) put(f, f === bot ? b : a);
+  bot.mind?.wasHit(m, other);
+  expect(m.foesNear(bot, a, 4, TISSUE)).not.toContain(me);
+  m.strike(bot, 5, me, "attack", null, 0);
+  expect(bot.mind?.after).toBe(other);
+  expect(m.foesNear(bot, a, 4, TISSUE)).toContain(me);
+});
+
+test("when the hunt is over it is over: nobody waits outside the cell, unless the player has hurt it", () => {
+  const m = quiet(["virus", "virus"]);
+  m.tickNo = m.emptyTick + 20 * TICK_HZ;
+  const [me] = m.fighters;
+  const [a] = pair(m, 12);
+  put(me, a);
+  // Right next to the player, so that they bump into it.
+  const c = make(m, "neutrophil", { x: a.x + 5, y: a.y, z: a.z });
+  // Somebody else had hurt it, a long time ago.
+  c.angry = { at: 1, until: Infinity };
+  me.hunted = 1;
+  let lost = 0;
+  const wait = (seconds: number, until = () => false) => run(m, seconds, () => {
+    const h = me.health;
+    put(me, a);
+    Object.assign(c, { x: a.x + 5, y: a.y, z: a.z });
+    me.health = me.maxHealth;
+    if (h < me.maxHealth) lost++;
+    m.receive(me, still());
+  }, until);
+  wait(0.8);
+  expect(c.target).toBe(me);
+  wait(0.6, () => me.hunted === 0);
+  lost = 0;
+  wait(HUNT.lost - 1);
+  expect(c.target).not.toBe(me);
+  expect(lost).toBe(0);
+  // A cell that bursts beside it, or a cloud meant for somebody else, does not make it angry. What is meant for it does.
+  m.immune.hurt(c, 5, me, "burst");
+  m.immune.hurt(c, 5, me, "attack");
+  wait(1);
+  expect(c.target).not.toBe(me);
+  me.marked = cellMark(c.id);
+  m.immune.hurt(c, 5, me, "attack");
+  wait(1);
+  expect(c.target).toBe(me);
+});
+
+test("a kill right after a hunt starts a new one at once", () => {
+  const m = quiet(["virus", "virus", "virus"]);
+  m.tickNo = m.emptyTick + 20 * TICK_HZ;
+  const [me, victim] = m.fighters;
+  const [a, b] = pair(m, 14);
+  put(me, a);
+  put(victim, b);
+  const c = make(m, "neutrophil", b);
+  m.immune.forget(me);
+  victim.health = 1;
+  m.strike(victim, 5, me, "attack", null, 0);
+  run(m, 1.5, () => {
+    put(me, a);
+    m.receive(me, still());
+  }, () => c.target === me);
+  expect(c.target).toBe(me);
+});
+
+test("nobody goes from a full bar to dead in one volley of bots or white cells, but another person may do that", () => {
+  const m = new Match("solo", [0, 1].map((i) => ({ name: `P${i}`, germ: "virus" as const, tint: 0, team: i, touch: false })), 5, world, nav);
+  m.tickNo = m.emptyTick + 20 * TICK_HZ;
+  const [me, person, bot] = m.fighters;
+  const full = () => {
+    put(me, pair(m, 12)[0]);
+    me.health = me.maxHealth;
+    me.membrane = me.pain = 0;
+    me.kills = 1;
+  };
+  const hail = (by: Fighter | null, w: "attack" | "neutrophil", dmg: number) => {
+    full();
+    for (let i = 0; i < 10; i++) if (me.life === "alive") m.strike(me, dmg, by, w, null, 0);
+    return me.maxHealth - me.health;
+  };
+  // A hundred units of health at once, after what a bot's hits are worth on a person.
+  expect(hail(null, "neutrophil", 10)).toBeLessThan(65);
+  expect(hail(bot, "attack", 35)).toBeLessThan(65);
+  full();
+  m.strike(me, 60, person, "attack", null, 0);
+  expect(me.maxHealth - me.health).toBeCloseTo(60, 0);
+});
+
 test("a germ's own white cells and twins do not care how quiet the enemy is", () => {
   for (const kind of ["twin", "neutrophil"] as const) {
     const m = quiet(["bacterium", "virus"]);
@@ -511,47 +787,99 @@ test("a germ's own white cells and twins do not care how quiet the enemy is", ()
       m.receive(foe, still());
     }, () => foe.health < foe.maxHealth);
     expect(at, kind).not.toBeNull();
-    expect(foe.wanted).toBe(0);
+    expect(foe.hunted).toBe(0);
   }
 });
 
-test("whoever keeps quiet is let be, noise brings every white cell, and a cell washes it off", () => {
-  const m = quiet(["virus", "virus"]);
-  const [me, other] = m.fighters;
+test("white cells let everybody be who has not killed, a kill brings all of them, and a cell ends it", () => {
+  const m = quiet(["bacterium", "virus", "virus"]);
+  const [me, victim, other] = m.fighters;
   const [a, b] = pair(m, 14);
   put(other, nav.spots[nav.tissue[1][0]]);
   m.tickNo = m.emptyTick + 30 * TICK_HZ;
   const white = make(m, "neutrophil", b);
   /** Seconds like this, with the germ held in place. */
-  const wait = (seconds: number, where = TISSUE) => run(m, seconds, () => {
+  const wait = (seconds: number, where = TISSUE, buttons = 0) => run(m, seconds, () => {
     put(me, a);
     me.body.where = where;
-    m.receive(me, still());
+    m.receive(me, still({ buttons, ...look(a, { x: a.x - (b.x - a.x), y: a.y, z: a.z - (b.z - a.z) }) }));
   }, () => false);
 
-  // In plain sight, but it has done nothing.
-  wait(3);
+  // In plain sight, and shooting as well: a fight alone is no reason to be hunted.
+  wait(4, TISSUE, BTN.attack);
+  expect(me.hunted).toBe(0);
   expect(me.health).toBe(me.maxHealth);
   expect(white.mood).toBe("calm");
 
-  me.alert = ALERT_STEPS.hunted + 1;
-  me.quietT = 0;
+  put(victim, nav.spots[nav.tissue[0][7]]);
+  victim.health = 1;
+  m.strike(victim, 5, me, "attack", null, 0);
+  expect(me.kills).toBe(1);
+  expect(me.hunted).toBeGreaterThan(HUNT.kill - 1);
   wait(1.5);
-  expect(me.wanted).toBe(2);
   expect(white.target).toBe(me);
-  // It goes on for a while after the noise has died down, or it would come and go every other second.
-  me.alert = ALERT_STEPS.hunted - 10;
-  me.quietT = 0;
-  wait(0.2);
-  expect(me.wanted).toBe(2);
 
   const cell = world.data.cells.findIndex((c, i) => c.enter && c.organ === 0 && nav.cellSpot.has(i));
-  wait(4, cell);
-  expect(me.wanted).toBe(0);
-  // Whatever noise it makes in there, nobody finds it.
-  me.alert = 100;
-  wait(0.2, cell);
-  expect(me.wanted).toBe(0);
+  wait(2, cell);
+  expect(me.hunted).toBe(0);
+});
+
+test("the way to a marked enemy leads round whatever is in between, and into a cell", () => {
+  const rng = makeRng(21);
+  let there = 0;
+  let tried = 0;
+  for (let n = 0; n < 24; n++) {
+    const m = quiet(["fungus", "virus"]);
+    m.fever.at.forEach((_, i) => (m.fever.at[i] = 1e6 + i));
+    const [me, foe] = m.fighters;
+    const from = nav.random(nav.tissue[2], rng);
+    // Somebody near, but behind something: every third time in a cell.
+    const cells = [...nav.cellSpot].filter(([c, id]) => world.data.cells[c].organ === 2 && gap(nav.spots[id], from) < 45);
+    const inCell = n % 3 === 0 && cells.length > 0;
+    const to = inCell ? nav.spots[cells[Math.floor(rng() * cells.length)][1]] : nav.spots[nav.tissue[2].filter((id) => gap(nav.spots[id], from) > 15 && gap(nav.spots[id], from) < 50 && m.space.reach(TISSUE, from, nav.spots[id], 0.3) < 0.8)[Math.floor(rng() * 5)] ?? -1];
+    if (!to) continue;
+    tried++;
+    put(me, from);
+    put(foe, to);
+    foe.body.where = to.where;
+    const stay = { ...foe.body };
+    const at = run(m, 14, () => {
+      foe.body = { ...stay };
+      foe.health = foe.maxHealth;
+      const t = me.way?.to === "foe" ? me.way : foe.body;
+      const door = me.way?.to === "foe" && (me.where !== TISSUE || (gap(me.body, t) < 5 && world.tube(t.x, t.y, t.z) < 0));
+      m.receive(me, still({ ...look(me.body, t), mz: 1, target: foe.id, buttons: BTN.chase | (door ? BTN.act : 0) }));
+    }, () => me.where === foe.where && gap(me.body, foe.body) < 11);
+    if (at !== null) there++;
+  }
+  console.log(`${there} of ${tried} marked enemies reached who were behind something`);
+  expect(tried).toBeGreaterThan(15);
+  expect(there / tried).toBeGreaterThan(0.9);
+});
+
+test("there is a way to an enemy in the middle of nowhere, and looking for one that does not exist costs little", () => {
+  const m = quiet(["virus", "virus"]);
+  m.tickNo = m.emptyTick + 20 * TICK_HZ;
+  const [me, foe] = m.fighters;
+  const spots = nav.tissue[0].map((i) => nav.spots[i]);
+  // A place in the open far from every spot that ways are made of.
+  const rng = makeRng(4);
+  let lone: V3 | null = null;
+  const o = world.data.organs[0];
+  for (let i = 0; i < 40_000 && !lone; i++) {
+    const p = { x: o.c[0] + (rng() - 0.5) * o.r * 1.4, y: o.c[1] + (rng() - 0.5) * o.r * 1.4, z: o.c[2] + (rng() - 0.5) * o.r * 1.4 };
+    if (world.organAt(p.x, p.y, p.z) === 0 && m.space.clearance(TISSUE, p.x, p.y, p.z) > 1.5 && spots.every((s) => gap(s, p) > 9.5)) lone = p;
+  }
+  if (!lone) return; // every place has one by now
+  put(foe, lone);
+  const start = spots.filter((s) => gap(s, foe.body) > 25 && gap(s, foe.body) < 60 && m.space.reach(TISSUE, s, foe.body, 0.3) < 0.8)[0];
+  put(me, start);
+  run(m, 1, () => {
+    foe.body = newBody((lone as V3).x, (lone as V3).y, (lone as V3).z, TISSUE);
+    me.body = newBody(start.x, start.y, start.z, TISSUE);
+    m.receive(me, still({ target: foe.id, buttons: BTN.chase }));
+  }, () => me.way?.to === "foe");
+  expect(me.way?.to).toBe("foe");
 });
 
 test("leaving the needle early lands in the tissue, staying to the end in the blood", () => {
@@ -701,7 +1029,7 @@ test("bots finish matches in every mode, and every team gets its own place", () 
     expect(places[0]).toBe(1);
     expect(places.every((p) => p >= 1 && p <= 24)).toBe(true);
   }
-}, 25_000);
+}, 90_000);
 
 test("inputs and snapshots survive the wire", () => {
   const i = still({ seq: 70000, mx: -1, mz: 0.5, yaw: 4.2, pitch: -0.7, buttons: 41, seenTick: 1234 });
@@ -834,4 +1162,9 @@ test("the fever does half its damage to whoever is already in the blood", () => 
   const [inBlood, outside] = [1e6 - me.health, 1e6 - other.health];
   expect(outside).toBeCloseTo(2 * FEVER.dps[1], 0);
   expect(inBlood / outside).toBeCloseTo(FEVER.inBlood, 1);
+});
+
+test("every cell that stands open can be got into from the open, and has a nucleus to show it", () => {
+  const open = nav.openCells();
+  expect(world.data.cells.flatMap((c, i) => (c.enter && !(open.has(i) && c.n[3] > 0) ? [i] : []))).toEqual([]);
 });

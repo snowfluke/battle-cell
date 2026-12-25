@@ -7,6 +7,7 @@ import type { GermState, ImmuneState, Side } from "../state.ts";
 import { TINTS } from "../tints.ts";
 import type { Models } from "./models.ts";
 import { ball } from "./ball.ts";
+import { BODY_HEX } from "./shots-view.ts";
 import { env, lin, makeNoise, shader } from "./shaders.ts";
 
 /*
@@ -216,7 +217,7 @@ void main() {
   nearness -= 2.4;
 #endif
   if (nearness < 4.4 && dither() >= smoothstep(1.4, 4.4, nearness)) discard;
-#ifndef GHOST
+#if !defined(GHOST) && !defined(VEIL)
   // The player's own germ, told by its weaker rim, lets the one they fight show through.
   if (vB.w < 0.99 && dither() < uMyVeil) discard;
 #endif
@@ -237,7 +238,12 @@ void main() {
   float rim = smoothstep(0.3 + late, 0.8 + late * 0.8, 1.0 - ndv);
   float seed = vA.w;
 
-#ifdef GHOST
+#ifdef VEIL
+  // Behind something: only its shape, glowing in the colour of its side.
+  float edge = smoothstep(0.1, 0.85, 1.0 - ndv);
+  float a = vB.w * (0.2 + 0.62 * edge);
+  frag = vec4(tone(vSide * (0.75 + 0.6 * edge)) * a, a);
+#elif defined(GHOST)
   // The new coat: a shimmer for enemies, a clear ghost for its own side. Here vB.w is opacity, not rim strength.
   float edge = smoothstep(0.3, 0.85, 1.0 - ndv);
   float a = clamp(vB.w * (0.6 + 1.3 * edge), 0.0, 0.85);
@@ -337,7 +343,7 @@ void main() {
 #elif GERM == 3 || GERM == 5
   if (kind == 5) strength = 0.65;
 #elif GERM == 7
-  strength = 0.3; // threads are not part of the germ: they stay pale
+  strength = 0.5; // threads are not part of the germ: they come in the colour of whoever threw them
 #elif GERM == 6
   // Its sharp edges glow.
   if (kind == 0) col = mix(col, vSide * 1.05, smoothstep(0.62, 0.95, accent));
@@ -422,7 +428,8 @@ const RAY_FRAG = /* glsl */ `
 in vec2 vAt; flat in vec3 vSide; flat in float vStrand; out vec4 frag;
 void main() {
   float core = 1.0 - abs(vAt.y);
-  vec3 col = mix(vSide * 1.1, vec3(1.6), vStrand < 0.5 ? smoothstep(0.35, 0.9, core) : 0.15);
+  // Only a thin hot core, or the whole ray reads as white, which is the body's colour.
+  vec3 col = mix(vSide * 1.1, vec3(1.6), vStrand < 0.5 ? smoothstep(0.72, 1.0, core) * 0.7 : 0.1);
   float a = smoothstep(0.0, 0.45, core);
   frag = vec4(tone(col) * a, a);
 }`;
@@ -546,8 +553,8 @@ const turnBy = new THREE.Quaternion();
 const at = new THREE.Vector3();
 const size = new THREE.Vector3();
 const matrix = new THREE.Matrix4();
-const WHITE = new THREE.Color(1, 1, 1);
 const IVORY = lin("#d9d2bc");
+const BODY = lin(BODY_HEX);
 
 export class GermsView {
   readonly group = new THREE.Group();
@@ -558,6 +565,9 @@ export class GermsView {
   private readonly spores: Layer;
   private readonly threads: Layer;
   private readonly halos: Layer;
+  /** The shapes and the halos of those behind something. They are drawn over everything. */
+  private readonly veils: Map<Germ, Layer>;
+  private readonly veilHalos: Layer;
   private readonly shells: Layer;
   private readonly rays: { mesh: THREE.Mesh; geometry: THREE.InstancedBufferGeometry; from: THREE.InstancedBufferAttribute; to: THREE.InstancedBufferAttribute; side: THREE.InstancedBufferAttribute };
   private readonly memos = new Map<number, Memo>();
@@ -606,6 +616,9 @@ export class GermsView {
     ]);
     this.threads = new Layer(this.group, [{ geometry: models.geometry("threads"), material: material(7) }]);
     this.halos = new Layer(this.group, [{ geometry: new THREE.PlaneGeometry(2, 2), material: shader(HALO_VERT, HALO_FRAG, {}, CLEAR), order: 3 }]);
+    const through = { ...CLEAR, depthTest: false };
+    this.veils = new Map(GERMS.map((g) => [g, new Layer(this.group, [{ geometry: models.geometry(g === "virus" ? "virus_skin_far" : `${g}_far`), material: material(CODE[g], { VEIL: 1 }, through), order: 6 }])]));
+    this.veilHalos = new Layer(this.group, [{ geometry: new THREE.PlaneGeometry(2, 2), material: shader(HALO_VERT, HALO_FRAG, {}, through), order: 5 }]);
     this.shells = new Layer(this.group, [{ geometry: ball(5), material: shader(SHELL_VERT, SHELL_FRAG, {}, CLEAR), order: 4 }], SHELLS);
     this.rays = this.makeRays();
   }
@@ -712,6 +725,13 @@ export class GermsView {
       matrix.compose(at.set(s.x + forward.x * push, s.y + forward.y * push, s.z + forward.z * push), turnBy, size.set(across, across, along));
 
       const cloaked = s.germ === "parasite" && (s.flags & FLAG.trait) !== 0;
+      if (s.veil && !cloaked) {
+        const o: Instance = { matrix, level: s.level, phase: m.phase, seed, attack, flash, trait: m.trait, opacity: s.veil, side, base: colours.base, accent: colours.accent };
+        this.veils.get(s.germ)?.add(o);
+        const wide = new THREE.Matrix4().makeScale(3.4 * grown, 3.4 * grown, 3.4 * grown).setPosition(s.x, s.y, s.z);
+        this.veilHalos.add({ ...o, matrix: wide, opacity: s.veil * 0.5 });
+      }
+      if (s.hidden) continue;
       const o: Instance = {
         matrix, level: s.level, phase: m.phase, seed, attack, flash, trait: m.trait,
         opacity: cloaked ? (s.side === "foe" ? 0.1 : 0.45) : s.rim ?? (s.side === "me" ? this.mineRim : 1), side, base: colours.base, accent: colours.accent,
@@ -730,7 +750,8 @@ export class GermsView {
       }
       if (s.flags & FLAG.rooted) {
         matrix.makeScale(grown, grown, grown).setPosition(s.x, s.y, s.z);
-        this.threads.add({ ...o, level: 0, flash: 0, opacity: 1, base: IVORY, accent: WHITE });
+        const by = !s.held ? IVORY : s.held === "body" ? BODY : SIDE_COLOR[s.held];
+        this.threads.add({ ...o, level: 0, flash: 0, opacity: 1, side: by, base: by, accent: by });
       }
       const hull = HULL[s.germ];
       const around = (kind: number, strength: number, margin: number) => {
@@ -756,7 +777,7 @@ export class GermsView {
   }
 
   private layers(): Layer[] {
-    return [...[...this.bodies.values()].flatMap((l) => [l.near, l.far]), this.ghosts, this.spores, this.threads, this.halos, this.shells];
+    return [...[...this.bodies.values()].flatMap((l) => [l.near, l.far]), this.ghosts, this.spores, this.threads, this.halos, this.shells, ...this.veils.values(), this.veilHalos];
   }
 
   /** The bacterium's twins arrive with the immune cells: smaller, paler rods in their side's rim. */
@@ -776,7 +797,7 @@ export class GermsView {
       const scale = 0.62 * (1 + FAR_GROWTH * smoothstep(22, 75, distance));
       matrix.compose(at.set(s.x, s.y, s.z), turnBy.setFromEuler(euler.set(0, s.yaw, 0)), size.setScalar(scale));
       (distance < this.detail ? this.twins.near : this.twins.far).add({
-        matrix, level: 0, phase: m.phase, seed: (s.id * 0.6180339) % 1, attack: 0, flash, trait: 0, opacity: 1, side: SIDE_COLOR[s.side], base: pale.base, accent: pale.accent,
+        matrix, level: 0, phase: m.phase, seed: (s.id * 0.6180339) % 1, attack: 0, flash, trait: 0, opacity: 1, side: SIDE_COLOR[s.side === "body" ? "foe" : s.side], base: pale.base, accent: pale.accent,
       });
     }
     this.twins.near.end();

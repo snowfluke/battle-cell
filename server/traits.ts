@@ -1,6 +1,6 @@
 import { newBody } from "../shared/body.ts";
 import { gap } from "../shared/math.ts";
-import { ASSIST, NOISE, TICK_HZ, TRAIT, count } from "../shared/rules.ts";
+import { ASSIST, TICK_HZ, TRAIT, count } from "../shared/rules.ts";
 import { mark, startLunge } from "./combat.ts";
 import type { Fighter } from "./fighter.ts";
 import type { Match } from "./match.ts";
@@ -12,13 +12,11 @@ export function useTrait(match: Match, f: Fighter): boolean {
     case "virus": {
       const t = mark(match, f, TRAIT.inject.reach, ASSIST.touch);
       startLunge(match, f, t?.prey ?? null, TRAIT.inject.seconds, TRAIT.inject.dmg * f.power, "trait", true);
-      match.notice(f, NOISE.trait);
       break;
     }
     case "bacterium": {
       const p = { x: f.body.x, y: f.body.y, z: f.body.z };
       match.immune.addTwin(f, p);
-      match.notice(f, NOISE.trait);
       break;
     }
     case "fungus":
@@ -26,16 +24,15 @@ export function useTrait(match: Match, f: Fighter): boolean {
         match.strike(t, TRAIT.sprout.dmg * f.power, f, "trait", null, 0);
         match.hold(t, TRAIT.sprout.hold);
       }
-      match.notice(f, NOISE.trait);
       break;
     case "amoeba":
       f.traitT = TRAIT.engulf.seconds;
       f.absorbed = 0;
-      match.notice(f, NOISE.trait);
       break;
     case "parasite":
       f.traitT = TRAIT.coat.seconds;
-      f.alert = 0;
+      f.hunted = 0;
+      match.immune.forget(f);
       break;
     case "prion": {
       const c = match.immune.cells
@@ -68,7 +65,7 @@ export function reset(f: Fighter, tick: number): void {
   f.body = newBody(x, y, z, where);
   f.traitT = 0;
   f.lunge = null;
-  f.alert = 0;
+  f.hunted = f.pain = 0;
   f.rootedUntil = f.slowedUntil = 0;
   f.safeUntil = tick + 1.5 * TICK_HZ;
 }

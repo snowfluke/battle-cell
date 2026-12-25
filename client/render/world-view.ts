@@ -7,20 +7,24 @@ import { CellsView } from "./cells-view.ts";
 import { LOOKS } from "./looks/index.ts";
 import { BLOOD, LINING, type Air, type OrganLook } from "./looks/look.ts";
 import { readMeshFile, type MeshPart } from "./mesh-file.ts";
-import { DOME_FRAG, DOME_VERT, LINING_FRAG, LINING_VERT, RING_FRAG, RING_VERT, SHEET_FRAG, THREAD_FRAG, THREAD_VERT, env, lin, makeLining, makeNoise, shader } from "./shaders.ts";
+import { DOME_FRAG, DOME_VERT, LINING_FRAG, LINING_VERT, RING_FRAG, RING_VERT, SHEET_FRAG, SPARK_FRAG, SPARK_VERT, THREAD_FRAG, THREAD_VERT, env, lin, makeLining, makeNoise, shader } from "./shaders.ts";
 
 export interface Quality {
   /** How far scenery is drawn, in units. */
   range: number;
   redCells: number;
   redDetail: [number, number];
+  /** Sparks of the fever around the lens. */
+  sparks: number;
 }
 export const QUALITY: Record<"high" | "low", Quality> = {
-  high: { range: 200, redCells: 1300, redDetail: [16, 5] },
-  low: { range: 130, redCells: 560, redDetail: [12, 4] },
+  high: { range: 200, redCells: 1300, redDetail: [16, 5], sparks: 640 },
+  low: { range: 130, redCells: 560, redDetail: [12, 4], sparks: 260 },
 };
-/** What infected tissue glows like. */
-export const GLOW = "#a6ff3d";
+/** Lime, the player's colour: the cell the button means, and tissue infected by the player's side. */
+export const GLOW = "#c4f22a";
+/** For colours already multiplied by their alpha, so that one shader can add light or cover what is behind. */
+const PREMULTIPLIED = { transparent: true, depthWrite: false, premultipliedAlpha: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor } as const;
 
 interface OrganView {
   tissue: THREE.Group;
@@ -36,9 +40,10 @@ export class WorldView {
   private readonly loading = new Map<string, Promise<void>>();
   private trunk: { group: THREE.Group; torrent: TorrentView } | null = null;
   private readonly room = new CellRoom(GLOW);
-  private readonly dome = new THREE.Mesh(ball(10), shader(DOME_VERT, DOME_FRAG, {}, { transparent: true, depthWrite: false, premultipliedAlpha: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, side: THREE.DoubleSide }));
+  private readonly dome = new THREE.Mesh(ball(10), shader(DOME_VERT, DOME_FRAG, {}, { ...PREMULTIPLIED, side: THREE.DoubleSide }));
   private domeOn = false;
-  private readonly rings: { group: THREE.Group; on: { value: number }; color: { value: THREE.Color } }[] = [];
+  private readonly sparks: THREE.Points;
+  private readonly rings: { group: THREE.Group; fire: { value: number }; flames: THREE.ShaderMaterial }[] = [];
   private readonly tile = makeLining();
   private readonly frustum = new THREE.Frustum();
   private readonly projection = new THREE.Matrix4();
@@ -60,7 +65,14 @@ export class WorldView {
     sky.frustumCulled = false;
     this.dome.visible = false;
     this.dome.renderOrder = 7;
-    this.scene.add(sky, this.room.group, this.dome);
+    const seeds = new THREE.BufferGeometry();
+    let seed = 3;
+    seeds.setAttribute("position", new THREE.Float32BufferAttribute(Float32Array.from({ length: quality.sparks * 3 }, () => (seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) / 0x7fffffff), 3));
+    this.sparks = new THREE.Points(seeds, shader(SPARK_VERT, SPARK_FRAG, {}, PREMULTIPLIED));
+    this.sparks.frustumCulled = false;
+    this.sparks.visible = false;
+    this.sparks.renderOrder = 8;
+    this.scene.add(sky, this.room.group, this.dome, this.sparks);
     for (const [organ, o] of space.world.data.organs.entries()) this.rings.push(this.ring(organ, o.mouth));
   }
 
@@ -73,16 +85,17 @@ export class WorldView {
     for (let i = 0; i < p.length; i += 4) if (Math.hypot(p[i] - mouth[0], p[i + 1] - mouth[1], p[i + 2] - mouth[2]) < Math.hypot(p[near] - mouth[0], p[near + 1] - mouth[1], p[near + 2] - mouth[2])) near = i;
     const next = Math.min(p.length - 4, near + 4);
     const r = p[near + 3] * 0.86;
-    const on = { value: 1 };
+    const fire = { value: 0 };
     const color = { value: lin("#c4f22a") };
-    const glow = (disc: number) => shader(RING_VERT, RING_FRAG, { uColor: color, uOn: on, uDisc: { value: disc } }, { transparent: true, depthWrite: false, depthTest: disc === 1, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
+    const glow = (disc: number) => shader(RING_VERT, RING_FRAG, { uColor: color, uFire: fire, uDisc: { value: disc } }, { ...PREMULTIPLIED, depthTest: disc === 1, side: THREE.DoubleSide });
     const group = new THREE.Group();
-    group.add(new THREE.Mesh(new THREE.TorusGeometry(r, 0.7, 8, 56), glow(0)), new THREE.Mesh(new THREE.PlaneGeometry(r * 2, r * 2), glow(1)));
+    const flames = glow(1);
+    group.add(new THREE.Mesh(new THREE.TorusGeometry(r, 0.7, 8, 56), glow(0)), new THREE.Mesh(new THREE.PlaneGeometry(r * 3, r * 3), flames));
     group.position.set(p[near], p[near + 1], p[near + 2]);
     group.lookAt(p[next], p[next + 1], p[next + 2]);
     group.renderOrder = 6;
     this.scene.add(group);
-    return { group, on, color };
+    return { group, fire, flames };
   }
   /** The last circle, once the fever closes in on it. */
   setDome(c: { x: number; y: number; z: number; r: number } | null): void {
@@ -91,12 +104,13 @@ export class WorldView {
     this.dome.position.set(c.x, c.y, c.z);
     this.dome.scale.setScalar(c.r);
   }
-  /** `state` per organ: open, closing or closed. */
+  /** `state` per organ: open, closing or closed. Lime leads in; fire burns there, or soon will. */
   setRings(state: (organ: number) => "open" | "closing" | "closed"): void {
     this.rings.forEach((r, organ) => {
       const s = state(organ);
-      r.on.value = s === "closed" ? 0 : 1;
-      r.color.value.set(s === "closing" ? "#ff9a4a" : "#c4f22a");
+      r.fire.value = s === "closed" ? 1 : s === "closing" ? 0.75 : 0;
+      // A warning has to be seen through blood and wall, as the rim is. An open way has its light in the opening only.
+      r.flames.depthTest = s === "open";
     });
   }
 
@@ -176,7 +190,8 @@ export class WorldView {
 
   /**
    * Call once per frame after the camera has moved. `where` is where the player is, `travel` how far the blood in the
-   * large vessels has come, and `glow` how infected a cell looks, 0..1, plus 4 for the one that is picked.
+   * large vessels has come, and `glow` a cell's state: -1..1 how infected it is, below zero by an enemy, plus 4 for the one that is
+   * picked, plus 8 for one that a killer T cell is putting down.
    */
   update(camera: THREE.PerspectiveCamera, where: Where, travel: number, glow: (cell: number) => number, dt: number): void {
     const { world } = this.space;
@@ -223,7 +238,10 @@ export class WorldView {
     this.lensOut = where >= 0 && world.cellDistance(where, cam.x, cam.y, cam.z) > 0;
     const { range } = this.quality;
     this.dome.visible = this.domeOn && (where === TISSUE || this.lensOut);
-    for (const r of this.rings) r.group.visible = where === TUBE && r.on.value > 0 && r.group.position.distanceTo(cam) < 420;
+    const safe = this.dome.position;
+    env.uSafe.value.set(safe.x, safe.y, safe.z, this.dome.visible ? this.dome.scale.x : 0);
+    this.sparks.visible = this.dome.visible || env.uHeat.value > 0.01;
+    for (const r of this.rings) r.group.visible = where === TUBE && r.group.position.distanceTo(cam) < 420;
     if (this.trunk) {
       this.trunk.group.visible = where === TUBE;
       this.trunk.torrent.mesh.visible = where === TUBE;

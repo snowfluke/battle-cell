@@ -11,11 +11,11 @@ const ONE_SHOTS = [
   // Things found.
   "take", "take_weapon", "heal", "membrane", "empty",
   // Germ attacks and weapons.
-  "virion", "toxin", "spores", "lash", "drill", "antibody", "antibody_back", "acid", "acid_burst", "phages", "clot", "nerve",
+  "virion", "toxin", "spores", "lash", "drill", "sickle", "sickle_back", "acid", "acid_burst", "phages", "clot", "nerve",
   // Traits.
   "trait_virus", "trait_bacterium", "trait_fungus", "trait_amoeba", "trait_parasite", "trait_prion", "trait_ready",
   // The immune system.
-  "noticed", "hunted", "neutrophil_strike", "macrophage_windup", "macrophage_strike", "tcell_strike", "immune_die",
+  "hunted", "neutrophil_strike", "macrophage_windup", "macrophage_strike", "tcell_strike", "immune_die",
   // The fever and the dead.
   "organ_warning", "organ_closed", "spore", "revive",
   // The bite. The intro_ ones follow client/intro/cues.ts.
@@ -26,7 +26,7 @@ const ONE_SHOTS = [
 export type Sound = (typeof ONE_SHOTS)[number];
 const LOOPS = [
   "amb_blood", "amb_trunk", "amb_tissue", "amb_cell", "amb_brain", "amb_lungs", "amb_spleen", "needle_down",
-  "infect", "beam", "burn", "medicine", "music_lobby", "music_match", "music_last",
+  "infect", "beam", "burn", "music_lobby", "music_match", "music_last",
 ] as const;
 export type Loop = (typeof LOOPS)[number];
 
@@ -66,11 +66,11 @@ const SAME_SOUND_GAP = 0.04;
 const UNDO_MAKEUP = 0.66;
 /** These carry a tune or a timing, so their pitch is not varied. */
 const STEADY: ReadonlySet<Sound> = new Set<Sound>([
-  "ui", "ui_back", "tick", "start", "win", "lose", "heart", "level_up", "trait_ready", "noticed", "hunted", "organ_warning",
+  "ui", "ui_back", "tick", "start", "win", "lose", "heart", "level_up", "trait_ready", "hunted", "organ_warning",
   "macrophage_windup", "mosquito_fly", "intro_garden", "intro_dive", "intro_chatter",
 ]);
 /** Moments big enough that the music and ambience step back for them. */
-const DUCKS: Partial<Record<Sound, number>> = { lysis: 0.4, death: 0.5, organ_warning: 0.5, organ_closed: 0.45, noticed: 0.4, hunted: 0.08, win: 0.35, lose: 0.35 };
+const DUCKS: Partial<Record<Sound, number>> = { lysis: 0.4, death: 0.5, organ_warning: 0.5, organ_closed: 0.45, hunted: 0.08, win: 0.35, lose: 0.35 };
 
 /**
  * The opening film's cue sheet (client/intro/cues.ts), found by how each line starts.

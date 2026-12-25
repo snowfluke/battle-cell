@@ -24,23 +24,27 @@ def add_tube(m, path, radius, colour, sides=5, cap=True):
     m.add(v, f, tuple(hexc(colour)))
 
 
-def antibody():
-    """A Y of two heavy chains, with a light chain along the outside of each arm."""
+def sickle():
+    """A red blood cell bent into a crescent: dished in the middle, drawn out to two points."""
     m = Mesh()
-    hinge = Vector((0, -0.02, 0))
-    for s in (-1, 1):
-        # Stem domains.
-        for y in (-0.92, -0.5, -0.12):
-            add_orb(m, (s * 0.17, y, 0), (0.2, 0.26, 0.19), "#fff4e0")
-        out = Vector((s * 0.66, 0.75, 0)).normalized()
-        side = Vector((out.y, -out.x, 0)) * s
-        for k in (0.34, 0.72, 1.1):
-            add_orb(m, hinge + out * k, (0.2, 0.2, 0.18), "#fff4e0")
-        for k in (0.68, 1.08):
-            add_orb(m, hinge + out * k + side * 0.31, (0.19, 0.19, 0.17), "#ff9d5c")
-        # The two binding tips.
-        for off in (0.0, 0.3):
-            add_ball(m, hinge + out * 1.33 + side * off, 0.11, "#e8341c", 1)
+    along, around, reach = 26, 16, 1.95
+    radius, lean = 0.86, math.radians(38)
+    points, faces = [], []
+    for i in range(along + 1):
+        a = (i / along * 2 - 1) * reach
+        fat = max(0.0, math.cos(a / reach * math.pi / 2)) ** 0.62
+        for k in range(around):
+            b = k / around * TAU
+            r = radius + math.cos(b) * 0.46 * fat
+            x, y = math.sin(a) * r, math.cos(a) * r - radius * 0.42
+            z = math.sin(b) * 0.36 * fat * (0.4 + 0.95 * math.cos(b) ** 2)
+            points.append(Vector((x * math.cos(lean) - y * math.sin(lean), x * math.sin(lean) + y * math.cos(lean), z)))
+    for i in range(along):
+        for k in range(around):
+            p, q = i * around + k, i * around + (k + 1) % around
+            faces.append((p, q, q + around, p + around))
+    # The hollow is darker: that is what makes it a red cell and not a banana.
+    m.add(points, faces, lambda i, p: tuple(hexc("#8c0d22" if abs(math.cos((i % around) / around * TAU)) < 0.5 else "#e02c3c")))
     return m
 
 
@@ -196,4 +200,4 @@ def membrane():
 
 
 def build():
-    return {"antibody": antibody(), "acid": acid(), "phages": phages(), "clot": clot(), "nerve": nerve(), "sugar": sugar(), "membrane": membrane()}
+    return {"sickle": sickle(), "acid": acid(), "phages": phages(), "clot": clot(), "nerve": nerve(), "sugar": sugar(), "membrane": membrane()}

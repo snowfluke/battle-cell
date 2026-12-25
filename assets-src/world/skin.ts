@@ -67,7 +67,7 @@ export const skin: Recipe = {
           if (y - flat > HALF[1] - 1) continue;
           const p: P = [x, y, z];
           if (!clearOfNeedle(p, 11)) continue;
-          b.cell({ type: layer === 2 ? "flatcell" : "skincell", p, r: [10.4, flat, 9.6], q: quatTo([b.range(-0.12, 0.12), b.range(-0.1, 0.1), 1], b.range(-0.1, 0.1)), box: true, enter: y - flat < MEMBRANE - 2.5 });
+          b.cell({ type: layer === 2 ? "flatcell" : "skincell", p, r: [10.4, flat, 9.6], q: quatTo([b.range(-0.12, 0.12), b.range(-0.1, 0.1), 1], b.range(-0.1, 0.1)), box: true });
         }
       }
     }
@@ -94,7 +94,7 @@ export const skin: Recipe = {
       b.cell({ type: "fibroblast", p, r: [8.4, 7.8, long], q: quatTo(dir, b.range(0, 3)), n: [0, 0, b.range(-0.2, 0.2), 0.4] });
     }
     b.scatter({ type: "fatcell", tries: 500, most: 9, r: [15, 19], gap: 3, at: () => { const p = dermis(19)(); return [p[0], b.range(-HALF[1] + 20, -30), p[2]]; }, shape: () => ({ n: [0.62, -0.5, 0.3, 0.2] }) });
-    b.scatter({ type: "mastcell", tries: 5000, most: 46, r: [7.8, 9], gap: 2.7, at: dermis(9) });
+    b.scatter({ type: "mastcell", tries: 5000, most: 46, r: [7.8, 9], gap: 2.7, at: dermis(9), shape: () => ({ enter: true }) });
 
     // Collagen: wavy ropes, mostly level. Elastin: thin threads in every direction.
     for (let i = 0; i < 210; i++) {

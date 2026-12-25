@@ -16,8 +16,6 @@ export interface CellLook {
   fibre?: number;
   /** How strongly the grains or filaments stand out, 1 by default. */
   spots?: number;
-  /** The dark spot in the nucleus. Off for cells where it would look like the pupil of an eye. */
-  nucleolus?: boolean;
   /** Strength of the wet highlight, 1 by default. Tightly packed cells look like beads with much of it. */
   gloss?: number;
 }
@@ -28,6 +26,8 @@ const LEVELS = [
   { detail: 5, to: 100 },
   { detail: 2, to: 1e9 },
 ];
+
+const NONE: [number, number, number, number] = [0, 0, 0, 0];
 
 interface Entry {
   id: number;
@@ -48,8 +48,8 @@ class CellKindView {
   constructor(private readonly entries: Entry[], look: CellLook, glow: string, private readonly wobble: number) {
     const material = shader(CELL_VERT, CELL_FRAG, {
       uCyto: { value: lin(look.cyto) }, uDeep: { value: lin(look.deep) }, uNuc: { value: lin(look.nuc) }, uOrg: { value: lin(look.org) },
-      uLobes: { value: 1 }, uRim: { value: look.rim ?? 0.5 }, uGrain: { value: look.grain ?? 0.62 }, uGloss: { value: look.gloss ?? 1 }, uNucleolus: { value: look.nucleolus === false ? 0 : 1 }, uFibre: { value: look.fibre ?? 0 }, uSpots: { value: look.spots ?? 1 }, uGlowColor: { value: lin(glow) },
-    });
+      uLobes: { value: 1 }, uRim: { value: look.rim ?? 0.5 }, uGrain: { value: look.grain ?? 0.62 }, uGloss: { value: look.gloss ?? 1 }, uFibre: { value: look.fibre ?? 0 }, uSpots: { value: look.spots ?? 1 }, uGlowColor: { value: lin(glow) },
+    }, { defines: { TISSUE: 1 } });
     this.levels = LEVELS.map(({ detail }) => {
       const g = ball(detail);
       const n = entries.length;
@@ -103,7 +103,8 @@ export class CellsView {
     const byType = new Map<string, Entry[]>();
     for (const { id, data } of cells) {
       const matrix = new THREE.Matrix4().compose(new THREE.Vector3(...data.p), new THREE.Quaternion(...data.q), new THREE.Vector3(...data.r));
-      const entry = { id, matrix, centre: new THREE.Vector3(...data.p), radius: Math.max(...data.r) * (data.box ? 1.25 : 1.08), seed: ((id * 0.6180339) % 1) + 0.01, box: data.box ? 1 : 0, fine: data.enter, nuc: data.n };
+      // Only a cell that one can go into shows a nucleus.
+      const entry = { id, matrix, centre: new THREE.Vector3(...data.p), radius: Math.max(...data.r) * (data.box ? 1.25 : 1.08), seed: ((id * 0.6180339) % 1) + 0.01, box: data.box ? 1 : 0, fine: data.enter, nuc: data.enter ? data.n : NONE };
       const list = byType.get(data.type);
       if (list) list.push(entry);
       else byType.set(data.type, [entry]);

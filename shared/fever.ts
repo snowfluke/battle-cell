@@ -1,6 +1,6 @@
 import { clamp, len3, lerp, type V3 } from "./math.ts";
 import type { FeverState } from "./protocol.ts";
-import { FEVER, MEDICINE, TICK_HZ } from "./rules.ts";
+import { FEVER, TICK_HZ } from "./rules.ts";
 import type { Space, World } from "./world.ts";
 
 /** Seconds the last circle takes to vanish once it has reached its smallest size. */
@@ -41,15 +41,17 @@ export function feverDps(f: FeverState, world: World, p: V3, tick: number): numb
   return tick >= f.at[i] && len3(p.x - c.x, p.y - c.y, p.z - c.z) > c.r ? FEVER.last.dps : 0;
 }
 
-/** How far the front of a wave of medicine has come along the great vessels, or null when it is not running. */
-export function medicineFront(leaves: number, tick: number, loop: number): number | null {
-  const s = ((tick - leaves) / TICK_HZ) * MEDICINE.speed;
-  return s >= 0 && s - MEDICINE.length < loop ? s : null;
-}
-/** Which wave of medicine something at `along` in the great vessels is in, or -1. */
-export function medicineAt(waves: readonly number[], tick: number, along: number, loop: number): number {
-  return waves.findIndex((leaves) => {
-    const front = medicineFront(leaves, tick, loop);
-    return front !== null && along <= front && along > front - MEDICINE.length;
-  });
+/**
+ * How hot the picture is at a place, 0..1. 1 where it burns. Where it will within the warning, 0.15 that rises to 0.45, so that one sees
+ * it coming and still sees that it has not come. 0 everywhere else.
+ */
+export function feverHeat(f: FeverState, world: World, p: V3, tick: number): number {
+  if (feverDps(f, world, p, tick) > 0) return 1;
+  const organ = world.organAt(p.x, p.y, p.z);
+  const last = f.order.length - 1;
+  const i = organ < 0 ? last : f.order.indexOf(organ);
+  // Inside the first circle of the last organ nothing is about to burn.
+  if (organ >= 0 && i === last && len3(p.x - f.x, p.y - f.y, p.z - f.z) <= f.r0) return 0;
+  const left = (f.at[i] - tick) / TICK_HZ + (organ < 0 ? FEVER.last.grace : 0);
+  return left < 0 || left > FEVER.warn ? 0 : 0.15 + 0.3 * (1 - left / FEVER.warn);
 }

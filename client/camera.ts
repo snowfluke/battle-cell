@@ -1,9 +1,8 @@
 import * as THREE from "three";
+import { ARM, lensFrom } from "../shared/aim.ts";
 import { lookDir, type V3 } from "../shared/math.ts";
 import { TISSUE, TUBE, type Space, type Where } from "../shared/world.ts";
 
-/** Units between lens and player. */
-export const ARM = { trunk: 13, tube: 8.5, tissue: 11, cell: 8 };
 /**
  * How far the lens may be outside a vessel or a cell. Their walls are only drawn from inside, so from there one looks into them as into a
  * cutaway. That beats squeezing the camera into the player's back.
@@ -47,14 +46,8 @@ export class ChaseCamera {
       want = trunk ? ARM.trunk : ARM.tube;
     }
     if (far === undefined) want *= this.back;
-    const right = { x: Math.cos(yaw), z: -Math.sin(yaw) };
-    // Straight behind, above, and off to one side, so that the player's own germ does not cover the target. Out in the tissue, where most
-    // fights are, that takes more: up close an enemy would be right behind one's own back.
-    const lift = far === undefined ? want * (where === TISSUE ? 0.27 : 0.2) : 0;
-    const side = where === TISSUE ? want * 0.2 : trunk ? want * 0.1 : 0;
-    const dx = -f.x * want + right.x * side;
-    const dy = -f.y * want + lift;
-    const dz = -f.z * want + right.z * side;
+    // In the needle it looks from straight behind.
+    const { x: dx, y: dy, z: dz } = far === undefined ? lensFrom(want, where, trunk, yaw, pitch) : { x: -f.x * want, y: -f.y * want, z: -f.z * want };
     const free = (k: number): boolean => {
       const x = at.x + dx * k;
       const y = at.y + dy * k;

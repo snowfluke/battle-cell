@@ -3,13 +3,19 @@ import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
 import { clamp, lookDir, smoothstep, type V3 } from "../../shared/math.ts";
 import { IMMUNE, type ImmuneKind } from "../../shared/rules.ts";
 import { TISSUE, TUBE, WALL, type Space, type Where } from "../../shared/world.ts";
-import type { ImmuneState } from "../state.ts";
+import type { Doer, ImmuneState } from "../state.ts";
+import { ball } from "./ball.ts";
 import { PACK_SHAPE, env, lin, shader } from "./shaders.ts";
+import { SIDE_HEX } from "./shots-view.ts";
 
 /**
  * The body's own white cells. The game moves only a small core through gaps, so the drawn cell, several times wider,
  * has to flow around whatever is in its way. Each vertex lies on a ray from the core and is stopped by the first
  * obstacle on that ray; what is lost there is pushed out where there is room.
+ *
+ * What it is up to has to be seen at a glance, by shape and light alone. Calm, it is scenery: dim, soft, half see-through.
+ * Looking or coming, it is bone to ice with a hard edge and a glow, and reaches ahead. Winding up, it swells, flares white
+ * and a ball shows how far the blow goes. One that fights for a germ has its edge, glow and ball in that side's colour.
  */
 
 export type Looked = Exclude<ImmuneKind, "twin">;
@@ -38,9 +44,9 @@ interface Shape {
   grainAmount: number;
 }
 const SHAPES: Record<Looked, Shape> = {
-  neutrophil: { extent: 1.85, gape: 0.85, detail: { high: 20, low: 10 }, body: "#e6e2f2", shade: "#857aac", grain: "#b98ad6", grainScale: 0.19, grainAmount: 0.75 },
-  macrophage: { extent: 2.2, gape: 0.62, detail: { high: 22, low: 8 }, body: "#ded9ea", shade: "#776c9c", grain: "#a794c4", grainScale: 0.09, grainAmount: 0.45 },
-  tcell: { extent: 1.9, gape: 0.9, detail: { high: 12, low: 8 }, body: "#eceaf8", shade: "#8a82b8", grain: "#c3b4e8", grainScale: 0.2, grainAmount: 0.3 },
+  neutrophil: { extent: 2.05, gape: 0.62, detail: { high: 20, low: 10 }, body: "#e4eaee", shade: "#66707f", grain: "#b4c0cc", grainScale: 0.19, grainAmount: 0.75 },
+  macrophage: { extent: 2.4, gape: 0.46, detail: { high: 22, low: 8 }, body: "#dbe2e6", shade: "#5b6573", grain: "#a3aebb", grainScale: 0.09, grainAmount: 0.45 },
+  tcell: { extent: 1.9, gape: 0.66, detail: { high: 12, low: 8 }, body: "#eef4f7", shade: "#707b8c", grain: "#c6d2de", grainScale: 0.2, grainAmount: 0.3 },
 };
 
 // ---------- Geometry ----------
@@ -126,9 +132,15 @@ function geometryFor(kind: Looked, quality: "high" | "low"): THREE.BufferGeometr
 
 // ---------- Shaders ----------
 
+/** Round the player's germ, as it stands on the screen, all light of a white cell is held down: the germ stays the brightest thing. */
+const COLLAR = /* glsl */ `float collar(vec3 world) {
+  vec3 me = uMe - uCam, v = world - uCam; float along = dot(v, me) / max(dot(me, me), 0.01);
+  return along <= 0.0 ? 1.0 : mix(0.34, 1.0, smoothstep(1.6, 4.6, length(v - me * along) / max(along, 1.0)));
+}`;
+
 const VERT = /* glsl */ `
 uniform highp sampler3D uNoise;
-uniform float uTime, uR, uCore, uPol, uPhase, uCup, uSnap, uRagged, uBulge, uStretch, uSeed, uMost, uGape, uTight;
+uniform float uTime, uR, uCore, uPol, uPhase, uCup, uSnap, uRagged, uBulge, uStretch, uSeed, uMost, uGape, uTight, uAlert, uReach;
 uniform vec3 uCentre, uAxis; uniform mat3 uFrame;
 uniform vec4 uEll[${ELLS * 3}]; uniform int uNEll, uBoxFrom;
 uniform vec4 uCapA[${CAPS}], uCapB[${CAPS}]; uniform int uNCap, uInside;
@@ -136,7 +148,7 @@ uniform vec4 uPlane[${PLANES}]; uniform int uNPlane;
 uniform vec3 uArmA[${ARMS}], uArmB[${ARMS}], uArmC[${ARMS}];
 uniform float uArmR;
 in vec4 part;
-out vec3 vWorld; out vec3 vN; out vec3 vDir; out float vCup; out float vContact; out float vThin; out float vPart;
+out vec3 vWorld; out vec3 vN; out float vCup; out float vContact; out float vThin; out float vPart;
 
 float smin(float a, float b, float k) { float h = max(k - abs(a - b), 0.0) / k; return min(a, b) - h * h * k * 0.25; }
 ${PACK_SHAPE}
@@ -227,6 +239,8 @@ vec3 form(vec3 d, float calmed, out float cup, out float thin) {
   float wave = textureLod(uNoise, d * 0.33 + uSeed + vec3(t * 0.021, -t * 0.017, t * 0.013), 0.0).g - 0.5;
   vec3 p = d;
   thin = 0.0;
+  // Asleep it is smooth and round. The ruffles come out as it wakes.
+  calmed *= 0.4 + 0.6 * uAlert;
 #ifdef NEUTROPHIL
   float z = d.z, pol = uPol;
   float front = smoothstep(-0.3, 0.9, z), back = smoothstep(0.1, 0.92, -z);
@@ -268,6 +282,15 @@ vec3 form(vec3 d, float calmed, out float cup, out float thin) {
   p.z -= uPol * 0.85 * back * back * back;
   p.xy *= 1.0 + uPol * 0.75 * smoothstep(0.9, 1.0, -d.z);
 #endif
+#ifndef TCELL
+  // It reaches out ahead of itself, toward whoever it has found: three thick fingers that feel forward in turn.
+  float stab = pow(max(dot(d, vec3(0.0, 0.1, 0.995)), 0.0), 34.0) + pow(max(dot(d, vec3(0.62, -0.16, 0.768)), 0.0), 46.0) * (0.75 + 0.25 * sin(t * 2.6)) + pow(max(dot(d, vec3(-0.56, 0.34, 0.756)), 0.0), 46.0) * (0.75 + 0.25 * sin(t * 2.6 + 2.4));
+  p *= 1.0 + uReach * (1.0 - uCup) * stab * 0.62;
+#else
+  p.z += uReach * (1.0 - uCup) * 0.45 * pow(max(d.z, 0.0), 10.0);
+#endif
+  // Winding up it swells.
+  p *= 1.0 + 0.2 * uCup;
   float th = acos(clamp(d.z, -1.0, 1.0));
   float rim = exp(-pow((th - 0.82) / 0.27, 2.0));
   float pit = 1.0 - smoothstep(0.1, 0.8, th);
@@ -328,10 +351,10 @@ void main() {
     n = normalize(cross(p1 - p, p2 - p) + (p - uCentre) * 1e-5);
     // Where the squeeze folds it sharply the slope says little, so lean on the way out from the core.
     n = normalize(n + normalize(p - uCentre) * (uTight * 0.9 + contact * 0.4));
-    vDir = d;
     if (part.x > 1.5) {
       float grow = 0.75 + 0.45 * sin(uPhase * 1.6 + part.w * 40.0);
-      float len = uR * 0.165 * (0.6 + part.w * 0.7) * grow * (1.0 - contact * 0.8) * (1.0 - smoothstep(0.0, 0.3, uCup) * smoothstep(0.0, 0.2, cup));
+      // Short while it sleeps. Awake it bristles, longest toward its prey.
+      float len = uR * 0.165 * (0.55 + 0.45 * uAlert + 1.25 * uReach * smoothstep(0.1, 0.95, d.z)) * (0.6 + part.w * 0.7) * grow * (1.0 - contact * 0.8) * (1.0 - smoothstep(0.0, 0.3, uCup) * smoothstep(0.0, 0.2, cup));
       vec3 s1 = normalize(cross(n, vec3(0.31, 0.89, 0.33))), s2 = cross(n, s1);
       vec3 lean = vec3(sin(part.w * 71.0 + uPhase), cos(part.w * 53.0 + uPhase * 0.8), sin(part.w * 29.0)) * 0.35;
       vec3 axis = normalize(n + lean - uFrame[2] * uPol * 0.45);
@@ -367,20 +390,20 @@ void main() {
     n = ring;
     cup = 0.0;
     thin = t;
-    vDir = normalize(v);
   }
   vWorld = p; vN = n; vCup = cup * step(part.x, 0.5); vContact = contact; vThin = thin;
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
 }`;
 
 const FRAG = /* glsl */ `
-uniform vec3 uBody, uShade, uNuc, uGrainColor, uDanger, uSide, uCentre; uniform mat3 uFrame;
-uniform float uR, uCup, uSnap, uDull, uSideK, uFlash, uRagged, uSeed, uGrainScale, uGrain;
+uniform vec3 uBody, uShade, uNuc, uGrainColor, uEdge, uCentre; uniform mat3 uFrame;
+uniform float uR, uCup, uSnap, uAlert, uTurned, uCharge, uFlash, uRagged, uSeed, uGrainScale, uGrain;
 uniform vec4 uLobe[${LOBES}]; uniform int uNLobe;
 uniform vec4 uBubble[${BUBBLES}]; uniform int uNBubble; uniform float uVeil, uHides;
-in vec3 vWorld; in vec3 vN; in vec3 vDir; in float vCup; in float vContact; in float vThin; in float vPart;
+in vec3 vWorld; in vec3 vN; in float vCup; in float vContact; in float vThin; in float vPart;
 out vec4 frag;
 
+${COLLAR}
 float sphereHit(vec3 ro, vec3 rd, vec4 s) { vec3 o = ro - s.xyz; float b = dot(o, rd); float h = b * b - dot(o, o) + s.w * s.w; return h < 0.0 ? 1e5 : max(-b - sqrt(h), 0.0) + step(-b + sqrt(h), 0.0) * 1e5; }
 
 void main() {
@@ -452,25 +475,88 @@ void main() {
   col += vec3(1.0, 0.98, 0.96) * (pow(max(dot(N, H), 0.0), 60.0) * 0.34 + pow(max(dot(N, H), 0.0), 12.0) * 0.06);
   col *= 1.0 - uRagged * 0.42 * smoothstep(0.5, 0.72, textureLod(uNoise, local * (0.9 / uR) + 0.7, 0.0).r);
 
-  // Calm ones are duller.
-  float grey = dot(col, vec3(0.3, 0.55, 0.15));
-  col = mix(col, vec3(grey) * vec3(0.54, 0.53, 0.6), uDull * 0.62);
+  // Everything above is only the cell's own light and dark. What it is up to decides what that looks like.
+  float shape = dot(col, vec3(0.3, 0.55, 0.15));
+  // The edge goes by the surface itself, not its bumps: a clean line.
+  float turnedAway = 1.0 - abs(dot(normalize(vN), V));
 
-  // The open mouth burns red before it bites: bright lips, a dark throat, rings of light running into it.
-  // Red from the first moment of the wind-up: the warning is the colour, the size only follows.
-  float hot = smoothstep(0.0, 0.4, max(uCup, uSnap)) * smoothstep(0.02, 0.13, vCup);
-  if (hot > 0.0) {
+  // Asleep: a dim grey ghost of the same shape.
+  vec3 asleep = mix(vec3(0.07, 0.077, 0.095), vec3(0.28, 0.295, 0.32), shape);
+
+  // Awake: lit from within, bone in the middle to ice at a hard cold edge. The middle is calm and stays well below the edge, so the edge reads.
+  vec3 awake = max(mix(vec3(0.38, 0.43, 0.5), col * 0.85, 0.58), vec3(0.13, 0.16, 0.22));
+  awake = mix(awake, uEdge * (0.25 + 0.5 * shape), uTurned * 0.3);
+
+  // Close to the lens it takes up much of the picture: then only its lines are white, or the germ would be lost in it.
+  float away = smoothstep(uR * 2.3, uR * 4.8, distance(uCam, uCentre));
+  // The open mouth before the blow: white lips, a dark throat, rings of light running into it.
+  float mouth = smoothstep(0.0, 0.4, max(uCup, uSnap)) * smoothstep(0.02, 0.13, vCup);
+  if (mouth > 0.0) {
     float rings = smoothstep(0.55, 1.0, sin(vCup * 24.0 - uTime * 20.0));
-    float ribs = 0.8 + 0.35 * textureLod(uNoise, vec3(atan(vDir.y, vDir.x) * 1.4, vCup * 0.5, uSeed), 0.0).a;
-    vec3 red = mix(uDanger * 1.35, uDanger * 0.2, smoothstep(0.22, 0.85, vCup)) * ribs * (0.75 + 0.4 * key);
-    red += vec3(1.0, 0.25, 0.12) * rings * 0.55 * uCup;
-    col = mix(col, red, clamp(hot * 1.3, 0.0, 1.0));
+    vec3 lips = mix(vec3(0.45, 0.51, 0.6), vec3(1.1, 1.2, 1.3), away);
+    vec3 gullet = mix(lips, vec3(0.025, 0.045, 0.09), smoothstep(0.16, 0.62, vCup)) + uEdge * rings * 0.4 * uCup;
+    awake = mix(awake, gullet, clamp(mouth * 1.3, 0.0, 1.0));
   }
-  col += uDanger * uCup * pow(1.0 - ndv, 1.6) * 0.9 * (1.0 - hot);
+  // The flare: the whole of it goes white as the blow comes, all but the throat.
+  vec3 flare = mix(vec3(0.16, 0.19, 0.25), vec3(0.93, 1.02, 1.12), away) * (0.7 + 0.45 * shape);
+  awake = mix(awake, flare, uCharge * 0.8 * (1.0 - smoothstep(0.2, 0.5, vCup)));
+  awake *= mix(0.74, 1.0, away);
+  float soft = fwidth(turnedAway) + 0.015;
+  float edge = smoothstep(-soft, soft, turnedAway - (0.57 - 0.05 * uTurned - 0.1 * uCharge * away + 0.1 * uCharge * (1.0 - away)));
+  awake = mix(awake, uEdge, edge);
 
-  col = mix(col, uSide * 1.5, smoothstep(0.32, 0.78, 1.0 - ndv) * uSideK);
-  col = mix(col, vec3(1.5), smoothstep(0.35, 0.8, 1.0 - ndv) * uFlash);
-  frag = vec4(tone(mix(col, foggy(col, vWorld), 0.72)), 1.0);
+  col = mix(asleep, awake, uAlert);
+  col = mix(col, vec3(1.4), smoothstep(0.35, 0.8, 1.0 - ndv) * uFlash);
+  col *= mix(1.0, collar(vWorld), uAlert);
+  // Asleep it can be seen through, most of all round its edge.
+  float glass = 0.74 * (1.0 - 0.7 * smoothstep(0.3, 1.0, turnedAway));
+  // Awake, the haze barely touches it.
+  frag = vec4(tone(mix(col, foggy(col, vWorld), mix(0.8, 0.2, uAlert))), mix(glass, 1.0, smoothstep(0.1, 0.5, uAlert)));
+}`;
+
+/** The glow round one that is awake. Only what stands out past the body is seen of it, as the rest is behind the body. */
+const HALO_SIZE = 2.3;
+const HALO_VERT = /* glsl */ `
+uniform vec3 uCentre; uniform float uR;
+out vec3 vWorld; out vec2 vUv;
+void main() {
+  vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]), up = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+  vUv = position.xy * ${HALO_SIZE};
+  vWorld = uCentre + (right * position.x + up * position.y) * uR * ${HALO_SIZE};
+  gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
+}`;
+const HALO_FRAG = /* glsl */ `
+uniform vec3 uEdge; uniform float uGlow, uR, uThrough;
+in vec3 vWorld; in vec2 vUv; out vec4 frag;
+${COLLAR}
+void main() {
+  float r = length(vUv);
+  float lens = distance(uCam, vWorld);
+  // A far one is small in the picture, so its glow spreads wider.
+  float wide = smoothstep(22.0, 55.0, lens);
+  float a = exp(-max(r - 0.95, 0.0) * mix(3.0, 1.5, wide)) * (1.0 - smoothstep(1.6, ${HALO_SIZE}, r)) * uGlow * (1.0 + 0.3 * wide) * smoothstep(uR * 0.6, uR * 2.0, lens);
+  // Seen through the blood cells it is only a ring, or it would lie over the cell itself.
+  a = min(a * collar(vWorld), 0.9) * mix(1.0, 1.3 * smoothstep(0.6, 1.0, r), uThrough);
+  if (a < 0.004) discard;
+  // It covers more than it adds: light added to the red of the body would come out pink.
+  frag = vec4(tone(uEdge) * a, a * 0.8);
+}`;
+
+/** How far the blow goes: a ball round the cell with a bright outline and a ring about its middle, which can be seen from inside too. */
+const REACH_VERT = /* glsl */ `
+uniform vec3 uCentre; uniform float uRad;
+out vec3 vWorld; out vec3 vN;
+void main() { vN = position; vWorld = uCentre + position * uRad; gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0); }`;
+const REACH_FRAG = /* glsl */ `
+uniform vec3 uEdge; uniform float uShow, uCharge;
+in vec3 vWorld; in vec3 vN; out vec4 frag;
+${COLLAR}
+void main() {
+  vec3 n = normalize(vN);
+  float turnedAway = 1.0 - abs(dot(n, normalize(uCam - vWorld)));
+  float line = max(smoothstep(0.72, 0.92, turnedAway), 1.0 - smoothstep(1.0, 2.5, abs(n.y) / max(fwidth(n.y), 1e-4)));
+  float a = (line * 0.8 + 0.05 + 0.09 * uCharge) * uShow * (gl_FrontFacing ? 1.0 : 0.55) * smoothstep(1.5, 5.0, distance(uCam, vWorld)) * collar(vWorld);
+  frag = vec4(tone(uEdge) * a, a * 0.75);
 }`;
 
 // ---------- Obstacles ----------
@@ -707,7 +793,17 @@ const ARM_DIRS = [
   [0.75, 0.05, 0.65], [-0.8, -0.1, 0.6], [0.3, 0.65, 0.7], [-0.35, -0.6, 0.72], [0.15, -0.1, 1], [-0.95, 0.35, -0.15], [0.7, -0.35, -0.62],
 ].map(([x, y, z]) => new THREE.Vector3(x, y, z).normalize());
 
-const SIDE_COLORS = { me: lin("#c4f22a"), mate: lin("#39b6ff"), foe: lin("#000000") };
+/** The body's cells are ice. A turned one, and its glow, are the colour of whom it fights for. */
+const EDGE: Record<Doer, THREE.Color> = { body: lin("#f4fbff").multiplyScalar(1.15), me: lin(SIDE_HEX.me).multiplyScalar(1.25), mate: lin(SIDE_HEX.mate).multiplyScalar(1.4), foe: lin(SIDE_HEX.foe).multiplyScalar(1.4) };
+/** Glow and ball of the body's own are a shade cooler than the edge: over the red of the body, pure white turns pink. */
+const GLOW: Record<Doer, THREE.Color> = { ...EDGE, body: lin("#bcdcff") };
+/** How awake it looks and how far it reaches ahead, by mood. */
+const AWAKE: Record<ImmuneState["mood"], number> = { calm: 0, searching: 0.9, hunting: 1, striking: 1 };
+const REACH: Record<ImmuneState["mood"], number> = { calm: 0, searching: 0.35, hunting: 1, striking: 1 };
+const PACE: Record<ImmuneState["mood"], number> = { calm: 0.3, searching: 1, hunting: 1.9, striking: 1.9 };
+/** The germ may be this much beyond a cell's reach and still be hit, as server/immune.ts has it. */
+const GRACE = 1.4;
+const quad = new THREE.PlaneGeometry(2, 2);
 const tmp = new THREE.Vector3();
 const tmp2 = new THREE.Vector3();
 const forward = new THREE.Vector3();
@@ -718,7 +814,12 @@ const turn = new THREE.Quaternion();
 const UP = new THREE.Vector3(0, 1, 0);
 
 class Cell {
-  readonly mesh: THREE.Mesh;
+  /** The body, its glow and the ball of its reach: shown and hidden as one. */
+  readonly node = new THREE.Group();
+  private readonly mesh: THREE.Mesh;
+  private readonly body: THREE.ShaderMaterial;
+  private readonly halo: THREE.Mesh;
+  private readonly ball: THREE.Mesh;
   private readonly u;
   private readonly around = new Around();
   private readonly last = new THREE.Vector3();
@@ -731,12 +832,13 @@ class Cell {
   private volume = PROBES.length;
   private phase = 0;
   private pol = 0;
-  private dull = 1;
+  private alert = 0;
   private bulge = 1;
   private most = 99;
   private stretch = 0;
   private reach = 0;
   private flash = 0;
+  private time = 0;
   private health = 1;
   /** Seconds since the wind-up began, -1 when not striking. */
   private strike = -1;
@@ -746,10 +848,18 @@ class Cell {
   private hides = 0;
   private fresh = true;
 
-  constructor(readonly kind: Looked, geometry: THREE.BufferGeometry, material: THREE.ShaderMaterial, private seed: number) {
+  constructor(readonly kind: Looked, geometry: THREE.BufferGeometry, material: THREE.ShaderMaterial, sphere: THREE.BufferGeometry, private seed: number) {
+    this.body = material;
     this.mesh = new THREE.Mesh(geometry, material);
-    this.mesh.frustumCulled = false;
     this.u = material.uniforms;
+    const { uCentre, uR, uCharge } = this.u;
+    const over = { transparent: true, depthWrite: false, premultipliedAlpha: true };
+    const light = { value: new THREE.Color() };
+    this.halo = new THREE.Mesh(quad, shader(HALO_VERT, HALO_FRAG, { uCentre, uR, uEdge: light, uGlow: { value: 0 }, uThrough: { value: 0 } }, over));
+    this.ball = new THREE.Mesh(sphere, shader(REACH_VERT, REACH_FRAG, { uCentre, uEdge: light, uCharge, uRad: { value: 1 }, uShow: { value: 0 } }, { ...over, side: THREE.DoubleSide }));
+    this.halo.renderOrder = this.ball.renderOrder = 5;
+    for (const m of [this.mesh, this.halo, this.ball]) m.frustumCulled = false;
+    this.node.add(this.mesh, this.halo, this.ball);
     // The obstacle arrays are the cell's own: it fills them and the shader reads them.
     this.u.uEll.value = this.around.ell;
     this.u.uCapA.value = this.around.capA;
@@ -812,8 +922,14 @@ class Cell {
     const going = clamp(Math.max(s.speed, this.velocity.length()) / rule.speed, 0, 1);
     const pol = mood === "calm" ? 0.15 + 0.35 * going : mood === "searching" ? 0.4 + 0.4 * going : 0.75 + 0.25 * going;
     this.pol += (pol - this.pol) * smooth(2.5);
-    this.dull += ((mood === "calm" ? 1 : mood === "searching" ? 0.35 : 0) - this.dull) * smooth(4);
-    this.phase += dt * (mood === "calm" ? 0.45 : mood === "searching" ? 1 : 1.9);
+    // One that fights for a germ never passes for scenery: whose it is has to be seen.
+    const turned = s.side !== "body";
+    const awake = Math.max(AWAKE[mood], turned ? 0.7 : 0);
+    // It wakes at once and goes back to sleep slowly.
+    this.alert += (awake - this.alert) * smooth(awake > this.alert ? 12 : 3);
+    this.reach += (REACH[mood] - this.reach) * smooth(3.5);
+    this.phase += dt * PACE[mood];
+    this.time += dt;
 
     // Which way the front points: at its prey, else where it is going.
     const prey = angry && s.onMe ? tmp.copy(env.uMe.value).sub(at) : null;
@@ -885,13 +1001,43 @@ class Cell {
     u.uBulge.value = this.bulge;
     u.uStretch.value = this.stretch;
     u.uSeed.value = this.seed;
-    u.uDull.value = this.dull;
+    u.uAlert.value = this.alert;
+    u.uReach.value = this.reach;
+    u.uTurned.value = turned ? 1 : 0;
     u.uFlash.value = this.flash;
-    (u.uSide.value as THREE.Color).copy(SIDE_COLORS[s.side]);
-    u.uSideK.value = s.side === "foe" ? 0 : 1;
+    (u.uEdge.value as THREE.Color).copy(EDGE[s.side]);
+    const halo = this.halo.material as THREE.ShaderMaterial;
+    const ball = this.ball.material as THREE.ShaderMaterial;
+    (halo.uniforms.uEdge.value as THREE.Color).copy(GLOW[s.side]);
+    // White from the first moment of the wind-up and until the blow is over.
+    const charge = this.strike >= 0 ? 0.35 + 0.65 * smoothstep(0, rule.windup * 0.85, this.strike) : clamp(1 - this.bite / 0.3, 0, 1);
+    u.uCharge.value = charge;
+    // Asleep it is see-through, and then it must not hide what is drawn after it.
+    const glass = this.alert < 0.5;
+    this.body.transparent = glass;
+    this.body.depthWrite = !glass;
+    this.mesh.renderOrder = glass ? -1 : 0;
+
+    // Hunting, the glow beats. Looking, it only breathes. It is what catches the corner of the eye.
+    const beat = angry ? 0.72 + 0.22 * Math.sin(this.time * 8) : 0.3 + 0.08 * Math.sin(this.time * 2.5);
+    const glow = this.alert * (beat + 0.35 * charge) * (1 - u.uVeil.value) * (1 - u.uHides.value);
+    this.halo.visible = glow > 0.02;
+    halo.uniforms.uGlow.value = glow;
+
+    // The ball grows out to where the blow ends as the arm goes up, and is gone soon after it falls. A killer at a sick cell takes longer than its windup says, and is then only white.
+    const showing = this.strike >= 0 && !this.bitten ? 1 : clamp(1 - this.bite / 0.25, 0, 1);
+    this.ball.visible = showing > 0;
+    ball.uniforms.uShow.value = showing;
+    const full = R + rule.reach + GRACE;
+    ball.uniforms.uRad.value = this.strike >= 0 && !this.bitten ? R * 0.8 + (full - R * 0.8) * smoothstep(0, rule.windup * 0.9, this.strike) : full;
+
+    // In a vessel the blood cells are in the way of nearly everything. The warning is drawn over them.
+    const through = s.where === TUBE;
+    halo.uniforms.uThrough.value = through ? 1 : 0;
+    halo.depthTest = ball.depthTest = !through;
 
     this.nucleus(at, R, frame);
-    if (this.kind === "macrophage") this.arms(at, R, frame, angry, dt);
+    if (this.kind === "macrophage") this.arms(at, R, frame);
     this.fresh = false;
   }
 
@@ -966,11 +1112,10 @@ class Cell {
     this.u.uNBubble.value = b;
   }
 
-  private arms(at: THREE.Vector3, R: number, frame: THREE.Matrix3, angry: boolean, dt: number): void {
+  private arms(at: THREE.Vector3, R: number, frame: THREE.Matrix3): void {
     const A = this.u.uArmA.value as THREE.Vector3[];
     const B = this.u.uArmB.value as THREE.Vector3[];
     const C = this.u.uArmC.value as THREE.Vector3[];
-    this.reach += ((angry ? 1 : 0) - this.reach) * (this.fresh ? 1 : 1 - Math.exp(-dt * 2.5));
     const t = this.phase;
     const cup = this.cup;
     const bite = this.u.uSnap.value as number;
@@ -978,7 +1123,7 @@ class Cell {
       const d = ARM_DIRS[i];
       const front = i < 5 ? this.reach : 0;
       // Each arm feels about on its own clock.
-      const out = 1.5 + 0.45 * Math.sin(t * 0.7 + i * 2.3 + this.seed * 8);
+      const out = 1.1 + 0.4 * this.reach + 0.4 * Math.sin(t * 0.7 + i * 2.3 + this.seed * 8);
       const wx = Math.sin(t * 0.9 + i * 1.7) * 0.22;
       const wy = Math.cos(t * 0.75 + i * 2.9) * 0.22;
       // Hunting, the front arms swing round toward the prey; winding up they spread wide of the mouth, then close.
@@ -1003,12 +1148,14 @@ export class ImmuneView {
   readonly group = new THREE.Group();
   private readonly obstacles: Obstacles;
   private readonly geometry = new Map<Looked, THREE.BufferGeometry>();
+  private readonly sphere: THREE.BufferGeometry;
   private readonly live = new Map<number, Cell>();
   private readonly spare: Record<Looked, Cell[]> = { neutrophil: [], macrophage: [], tcell: [] };
   private readonly seen = new Set<number>();
 
   constructor(space: Space, private readonly quality: "high" | "low") {
     this.obstacles = new Obstacles(space);
+    this.sphere = ball(quality === "high" ? 8 : 5);
   }
 
   private material(kind: Looked): THREE.ShaderMaterial {
@@ -1017,12 +1164,12 @@ export class ImmuneView {
     const fours = (n: number) => Array.from({ length: n }, () => new THREE.Vector4());
     const value = <T>(v: T) => ({ value: v });
     return shader(VERT, FRAG, {
-      uR: value(1), uCore: value(1), uPol: value(0), uPhase: value(0), uCup: value(0), uSnap: value(0), uRagged: value(0), uBulge: value(1), uStretch: value(0), uSeed: value(0), uMost: value(99), uGape: value(shape.gape), uTight: value(0), uVeil: value(0), uHides: value(0),
+      uR: value(1), uCore: value(1), uPol: value(0), uPhase: value(0), uCup: value(0), uSnap: value(0), uRagged: value(0), uBulge: value(1), uStretch: value(0), uSeed: value(0), uMost: value(99), uGape: value(shape.gape), uTight: value(0), uAlert: value(0), uReach: value(0), uTurned: value(0), uCharge: value(0), uVeil: value(0), uHides: value(0),
       uCentre: value(new THREE.Vector3()), uAxis: value(new THREE.Vector3(0, 0, 1)), uFrame: value(new THREE.Matrix3()),
       uEll: value([]), uNEll: value(0), uBoxFrom: value(0), uCapA: value([]), uCapB: value([]), uNCap: value(0), uInside: value(0), uPlane: value([]), uNPlane: value(0),
       uArmA: value(vectors(ARMS)), uArmB: value(vectors(ARMS)), uArmC: value(vectors(ARMS)), uArmR: value(1),
-      uBody: value(lin(shape.body)), uShade: value(lin(shape.shade)), uNuc: value(lin("#6b3cff")), uGrainColor: value(lin(shape.grain)), uDanger: value(lin("#ff2146")),
-      uSide: value(new THREE.Color()), uDull: value(0), uSideK: value(0), uFlash: value(0), uGrainScale: value(shape.grainScale * 2.2), uGrain: value(shape.grainAmount),
+      uBody: value(lin(shape.body)), uShade: value(lin(shape.shade)), uNuc: value(lin("#46567a")), uGrainColor: value(lin(shape.grain)),
+      uEdge: value(new THREE.Color()), uFlash: value(0), uGrainScale: value(shape.grainScale * 2.2), uGrain: value(shape.grainAmount),
       uLobe: value(fours(LOBES)), uNLobe: value(0), uBubble: value(fours(BUBBLES)), uNBubble: value(0),
     }, { defines: { [kind.toUpperCase()]: 1 }, side: THREE.DoubleSide });
   }
@@ -1038,8 +1185,8 @@ export class ImmuneView {
       geometry = geometryFor(kind, this.quality);
       this.geometry.set(kind, geometry);
     }
-    const cell = new Cell(kind, geometry, this.material(kind), (id * 0.6180339) % 1);
-    this.group.add(cell.mesh);
+    const cell = new Cell(kind, geometry, this.material(kind), this.sphere, (id * 0.6180339) % 1);
+    this.group.add(cell.node);
     return cell;
   }
 
@@ -1054,14 +1201,14 @@ export class ImmuneView {
         cell = this.take(s.kind, s.id);
         this.live.set(s.id, cell);
       }
-      cell.mesh.visible = Math.hypot(s.x - env.uCam.value.x, s.y - env.uCam.value.y, s.z - env.uCam.value.z) < SEEN;
-      if (cell.mesh.visible) cell.update(s, dt, this.obstacles, see);
+      cell.node.visible = Math.hypot(s.x - env.uCam.value.x, s.y - env.uCam.value.y, s.z - env.uCam.value.z) < SEEN;
+      if (cell.node.visible) cell.update(s, dt, this.obstacles, see);
     }
     for (const [id, cell] of this.live) if (!this.seen.has(id)) this.drop(id, cell);
   }
 
   private drop(id: number, cell: Cell): void {
-    cell.mesh.visible = false;
+    cell.node.visible = false;
     this.live.delete(id);
     this.spare[cell.kind].push(cell);
   }

@@ -610,7 +610,8 @@ export class Space {
     if (c.what === "edge" || c.what === "nucleus") return null;
     if (c.what === "cell") {
       if (!this.world.data.cells[c.id].enter || (where === c.id && !act && !dash)) return null;
-      return 0.22;
+      // Whoever only brushed against a cell in a fight used to be inside before they knew it. The button and a dash mean it.
+      return where === c.id || act || dash ? 0.22 : 0.9;
     }
     const t = this.world.data.tubes[c.id];
     if (!t || t.kind === "trunk") return null;

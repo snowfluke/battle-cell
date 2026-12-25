@@ -55,6 +55,7 @@ export class Nav {
     this.linkTissue(space);
     this.addCells(space);
     this.linkWalls(space);
+    this.addDoorsteps(space);
     this.g = new Float32Array(this.spots.length);
     this.came = new Int32Array(this.spots.length);
     this.seen = new Uint32Array(this.spots.length);
@@ -270,6 +271,59 @@ export class Nav {
         this.link(b, a, d / SWIM + 0.8);
       });
     }
+  }
+
+  /**
+   * The spots in the tissue are far apart, and some cells have none before them that one gets to from the open: bots, and whoever
+   * follows a sign, could only get there through another cell. Such a cell gets a spot of its own at its membrane, where there is room.
+   */
+  private addDoorsteps(space: Space): void {
+    const out = this.outside();
+    const doored = new Set([...out].flatMap((a) => this.to[a]));
+    for (const [i, a] of this.cellSpot) {
+      if (doored.has(a)) continue;
+      const c = this.world.data.cells[i];
+      for (let k = 0; k < 120; k++) {
+        // Directions spread evenly over a ball.
+        const up = 1 - (2 * k + 1) / 120;
+        const flat = Math.sqrt(1 - up * up);
+        const p = { x: c.p[0], y: c.p[1], z: c.p[2] };
+        for (let d = 0; d < 40 && this.world.cellDistance(i, p.x, p.y, p.z) < BODY_R + 0.3; d += 0.5) {
+          p.x += flat * Math.cos(k * 2.399) * 0.5;
+          p.y += up * 0.5;
+          p.z += flat * Math.sin(k * 2.399) * 0.5;
+        }
+        if (space.clearance(TISSUE, p.x, p.y, p.z) < BODY_R + 0.05 || !this.touches(space, p, this.spots[a])) continue;
+        const near: { id: number; d: number }[] = [];
+        this.near(p, LINK, (id, d) => {
+          if (out.has(id) && this.spots[id].where === TISSUE && space.reach(TISSUE, this.spots[id], p, FIT) >= 1) near.push({ id, d });
+        });
+        if (near.length === 0) continue;
+        // Not one of the organ's places to go to: it is only the way in.
+        const step = this.add(p, TISSUE, c.organ);
+        for (const { id, d } of near.sort((x, y) => x.d - y.d).slice(0, 4)) {
+          this.link(step, id, d / SWIM);
+          this.link(id, step, d / SWIM);
+        }
+        const s = gap(p, this.spots[a]) / SWIM + 0.7;
+        this.link(step, a, s);
+        this.link(a, step, s);
+        break;
+      }
+    }
+  }
+
+  /** The spots one gets to from the needle's end without ever going through a cell. */
+  private outside(): Set<number> {
+    const [x, y, z] = this.world.data.needle.to;
+    const seen = new Set([this.nearest({ x, y, z }, TUBE)]);
+    // A set can be walked while it grows.
+    for (const a of seen) for (const b of this.to[a]) if (this.spots[b].where < 0) seen.add(b);
+    return seen;
+  }
+  /** The cells one can get into from the open. The bake shuts all others. */
+  openCells(): Set<number> {
+    return new Set([...this.outside()].flatMap((a) => this.to[a].flatMap((b) => (this.spots[b].where >= 0 ? [this.spots[b].where] : []))));
   }
 
   /** The spot nearest to a point that is in the same kind of place, and the same cell. */

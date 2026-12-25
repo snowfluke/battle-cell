@@ -5,6 +5,7 @@ import { gap, type V3 } from "../shared/math.ts";
 import type { World } from "../shared/world.ts";
 import type { Fighter } from "./fighter.ts";
 import { Match } from "./match.ts";
+import { PlayLog } from "./playlog.ts";
 import type { Nav } from "./nav.ts";
 
 export interface Socket {
@@ -65,6 +66,7 @@ export class Room {
   /** Clock at which the lobby opened. */
   private gatheringSince = 0;
   /** Someone came, went or changed, and the others do not know yet. */
+  private log: PlayLog | null = null;
   private changed = false;
 
   constructor(
@@ -275,7 +277,11 @@ export class Room {
     if (this.phase.name === "closed") return;
     if (this.size === 0) {
       // With nobody there the match stands still. It costs nothing, and whoever only lost the signal missed nothing.
-      if (this.clock - this.emptySince > EMPTY_SECONDS * TICK_HZ) this.phase = { name: "closed" };
+      if (this.clock - this.emptySince > EMPTY_SECONDS * TICK_HZ) {
+        // Whoever gives up in the middle is just who the flight recorder is for.
+        this.record();
+        this.phase = { name: "closed" };
+      }
       return;
     }
     if (this.changed && this.clock % ROOM_EVERY === 0) this.sendRoom();
@@ -315,6 +321,7 @@ export class Room {
       c.skip = false;
     });
     this.phase = { name: "match", match, nobodySince: null, skipping: false };
+    this.log = process.env.PLAYLOG ? new PlayLog() : null;
     this.sendRoom();
     for (const c of people) this.sendMatch(c, match, false);
   }
@@ -345,7 +352,12 @@ export class Room {
     this.sendState(match);
     this.finish(match);
   }
+  private record(): void {
+    if (process.env.PLAYLOG) this.log?.write(process.env.PLAYLOG);
+    this.log = null;
+  }
   private finish(match: Match): void {
+    this.record();
     const standings = match.standings();
     for (const c of this.clients.values()) c.skip = false;
     this.phase = { name: "results", endTick: this.clock + RESULT_SECONDS * TICK_HZ, standings };
@@ -389,11 +401,12 @@ export class Room {
   private sendMatch(c: Client, match: Match, tookOver: boolean): void {
     this.send(c, {
       t: "match", mode: match.mode, private: this.isPrivate, you: c.fighter?.id ?? null, fighters: match.fighters.map((f) => f.info()), items: [...match.items.values()],
-      downTick: match.downTick, emptyTick: match.emptyTick, fever: match.fever, medicine: match.medicine, burst: [...match.space.burst.keys()].filter((i) => match.space.burst[i]), tookOver,
+      downTick: match.downTick, emptyTick: match.emptyTick, fever: match.fever, burst: [...match.space.burst.keys()].filter((i) => match.space.burst[i]), tookOver,
     });
   }
   private sendState(match: Match): void {
     const events = match.drain();
+    this.log?.see(match, events);
     for (const c of this.people) {
       const eyes = this.eyes(c, match);
       const own = events.filter((e) => concerns(e, c.fighter, eyes.body));

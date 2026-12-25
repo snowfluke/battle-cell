@@ -1,30 +1,29 @@
 import { DASH_COOLDOWN } from "../../shared/body.ts";
 import { WEAPONS } from "../../shared/items.ts";
 import { clamp } from "../../shared/math.ts";
-import { GERM } from "../../shared/rules.ts";
+import { GERM, LOW } from "../../shared/rules.ts";
 import type { OrganId } from "../../shared/world.ts";
 import type { Controls } from "../input.ts";
-import type { HudState } from "../state.ts";
+import type { Cause, HudState } from "../state.ts";
 import { byId, el, setText, show } from "./dom.ts";
 import { TRAIT_ICON, ICON, icon, ITEM_ICON, setIcon } from "./icons.ts";
 import { BodyMap } from "./map.ts";
-import { BLOW_SECONDS, MarkerLayer, type Blow } from "./markers.ts";
+import { HURT_SECONDS, MarkerLayer, type Own } from "./markers.ts";
 
 /**
- * There is one voice: one line in the upper middle, never two. The higher kind wins, the lower one is dropped and not kept for later: whatever is said
- * late is only noise.
+ * What happens is said by one voice, in the upper middle, one line at a time. The higher kind wins, the lower one is dropped and not kept for later:
+ * whatever is said late is only noise. What lasts for a while is not said but stands above it, with the time that is left: the banner.
  */
-export type Call = "out" | "danger" | "hunted" | "noticed" | "kill" | "level" | "lesson" | "news" | "place";
+export type Call = "out" | "danger" | "kill" | "level" | "lesson" | "news" | "place";
 const CALLS: Record<Call, { rank: number; seconds: number }> = {
-  out: { rank: 9, seconds: Infinity }, danger: { rank: 8, seconds: 1.8 }, kill: { rank: 7, seconds: 1.3 }, hunted: { rank: 6, seconds: 1.8 }, noticed: { rank: 5, seconds: 1.4 },
-  level: { rank: 4, seconds: 1.2 }, lesson: { rank: 3, seconds: 2.8 }, news: { rank: 2, seconds: 2.4 }, place: { rank: 1, seconds: 1.3 },
+  out: { rank: 9, seconds: Infinity }, danger: { rank: 8, seconds: 1.8 }, kill: { rank: 7, seconds: 1.6 }, level: { rank: 4, seconds: 1.2 }, lesson: { rank: 3, seconds: 2.8 },
+  news: { rank: 2, seconds: 2.4 }, place: { rank: 1, seconds: 1.3 },
 };
 /** Seconds after which a large word gets out of the way of what it is about. */
-const LARGE: Partial<Record<Call, number>> = { out: 4, hunted: 0.8, danger: 1 };
+const LARGE: Partial<Record<Call, number>> = { out: 4, danger: 1 };
 /** With a second line there is more to read. */
 const WITH_LINE = 1.2;
-/** Glows and shades at the border of the picture. Only the first that applies is there. */
-type Edge = "burning" | "medicine" | "hunted" | "noticed" | "none";
+const BANNER_ICON: Record<NonNullable<HudState["banner"]>["kind"], string> = { closing: ICON.fire, burning: ICON.fire, hunted: ICON.white, ride: ICON.leave };
 
 interface Cell {
   root: HTMLButtonElement;
@@ -60,19 +59,24 @@ export class Hud {
   private readonly voice = byId("voice");
   private readonly said = this.voice.children[0] as HTMLElement;
   private readonly line = this.voice.children[1] as HTMLElement;
-  private readonly timer = byId("timer");
+  private readonly banner = byId("banner");
+  private readonly bannerIcon = icon(ICON.fire);
+  private readonly bannerText = this.banner.children[1] as HTMLElement;
+  private readonly bannerLeft = this.banner.children[2] as HTMLElement;
+  private readonly bannerLine = this.banner.children[3] as HTMLElement;
   private readonly outBox = byId("out");
+  /** Seconds since it is over for the player. */
+  private outFor = 0;
+  private readonly faint = byId("faint");
   private readonly act: Cell;
   private readonly attack: Cell;
   private readonly trait: Cell;
   private readonly dash: Cell;
 
   private call: { kind: Call; left: number; age: number } | null = null;
-  private blows: Blow[] = [];
+  private hurting: Own["hurt"] = null;
   private shock = 0;
   private alive = 0;
-  private weapon: string | null = null;
-  private hurrying = 0;
 
   constructor(private readonly controls: Controls) {
     const body = byId<HTMLButtonElement>("body");
@@ -82,6 +86,7 @@ export class Hud {
     this.map.onPick = (organ) => this.onTravel(organ);
     this.leftCount = el("b", {});
     this.left.append(icon(ICON.germ), this.leftCount);
+    (this.banner.children[0] as HTMLElement).append(this.bannerIcon);
 
     this.act = cell("btn-act", "F", ICON.enter);
     this.attack = cell("btn-attack", "Click", ICON.attack);
@@ -135,12 +140,11 @@ export class Hud {
     this.map.setOpen(false);
     this.root.className = "";
     this.marks.reset();
-    this.blows = [];
-    this.call = null;
-    this.weapon = null;
-    this.shock = this.alive = this.hurrying = 0;
+    this.call = this.hurting = null;
+    this.shock = this.alive = 0;
     this.flash.style.opacity = "0";
-    this.voice.hidden = this.timer.hidden = this.outBox.hidden = true;
+    this.edge.dataset.edge = "none";
+    this.voice.hidden = this.banner.hidden = this.outBox.hidden = true;
     this.act.root.classList.add("off");
   }
 
@@ -186,18 +190,17 @@ export class Hud {
     const c = this.root.classList;
     c.toggle("watching", me === null);
     c.toggle("needle", needle && me !== null);
-    c.toggle("locked", s.locked && me !== null && !needle);
-    // What burns is the more urgent of the two, and two at once is one too many.
-    const edge: Edge = me === null ? "none" : s.burning === "fever" ? "burning" : s.burning === "medicine" ? "medicine" : s.hurry ? "none" : me.wanted === 2 ? "hunted" : me.wanted === 1 ? "noticed" : "none";
-    if (this.edge.dataset.edge !== edge) this.edge.dataset.edge = edge;
+    c.toggle("locked", s.aim === "near");
 
     if (s.alive !== this.alive) {
       setText(this.leftCount, String(s.alive));
       if (this.alive > 0) this.left.animate([{ transform: "scale(1.35)" }, { transform: "scale(1)" }], { duration: 260, easing: "ease-out" });
       this.alive = s.alive;
     }
-    this.hurry(s, dt);
-    if (me) this.cells(me);
+    this.lasting(me ? s.banner : null);
+    // Nearly dead, it gets dark from the border inwards. The bar alone went empty in a picture as calm as ever.
+    this.faint.style.setProperty("--low", (me && !needle ? clamp(1.15 - me.health / me.maxHealth / LOW, 0, 1) : 0).toFixed(2));
+    if (me) this.cells(me, s.chasing);
 
     const act = me ? s.act : null;
     this.act.root.classList.toggle("off", act === null);
@@ -211,7 +214,11 @@ export class Hud {
     const over = me === null && s.out?.over === true;
     if (over && !this.controls.watching && document.pointerLockElement) document.exitPointerLock();
     this.controls.watching = over;
+    if (over && this.outBox.hidden) this.outFor = 0;
     show(this.outBox, over);
+    // A thumb that is still hammering on "Attack" pressed "Leave", and its owner never saw who had got them.
+    this.outFor += dt;
+    this.outBox.inert = this.outFor < 1.6;
     show(byId("again"), s.out?.again === true);
     if (s.out && (this.call?.kind !== "out" || this.said.textContent !== s.out.title || this.line.textContent !== s.out.text)) this.say("out", s.out.title, s.out.text);
     if (!s.out) this.hush("out");
@@ -225,50 +232,52 @@ export class Hud {
         show(this.voice, false);
       }
     }
-    for (const b of this.blows) b.age += dt;
-    this.blows = this.blows.filter((b) => b.age < BLOW_SECONDS);
+    if (this.hurting && (this.hurting.left -= dt) <= 0) this.hurting = null;
     if (this.shock > 0) {
       this.shock = Math.max(0, this.shock - dt * 2.6);
       this.flash.style.opacity = this.shock.toFixed(2);
     }
     const at = s.body ?? { x: innerWidth / 2, y: innerHeight * 0.86, r: 0 };
-    const own = me && !needle ? { ...at, health: me.health / me.maxHealth, armour: me.membrane / me.maxHealth, strain: me.strain, busy: me.progress } : null;
-    this.marks.draw(s.markers, own, this.blows, dt);
+    const own = me && !needle ? { ...at, health: me.health / me.maxHealth, armour: me.membrane / me.maxHealth, strain: me.strain, busy: me.progress, hurt: this.hurting } : null;
+    this.marks.draw(s.markers, own, s.aim, dt);
     this.map.update(s, dt);
   }
 
-  /** The countdown for whoever is in the wrong place. It is large at first and then only a number. */
-  private hurry(s: HudState, dt: number): void {
-    const h = s.self ? s.hurry : null;
-    show(this.timer, h !== null);
-    if (!h) {
-      this.hurrying = 0;
+  /** What lasts for a while: that it burns, that one is hunted, where the blood is going. The border of the picture goes with it. */
+  private lasting(b: HudState["banner"]): void {
+    const edge = b && b.kind !== "ride" ? b.kind : "none";
+    if (this.edge.dataset.edge !== edge) this.edge.dataset.edge = edge;
+    show(this.banner, b !== null);
+    if (!b) {
+      delete this.banner.dataset.kind;
       return;
     }
-    this.hurrying += dt;
-    const left = Math.max(0, Math.ceil(h.seconds));
-    if (this.timer.textContent !== String(left)) {
-      setText(this.timer, String(left));
-      if (left <= 5) this.timer.animate([{ transform: "scale(1.5)" }, { transform: "scale(1)" }], { duration: 300, easing: "ease-out" });
+    if (this.banner.dataset.kind !== b.kind) {
+      this.banner.dataset.kind = b.kind;
+      setIcon(this.bannerIcon, BANNER_ICON[b.kind]);
+      // It comes in larger, so that one looks up once, but not so large that it covers who has just been killed.
+      this.banner.animate([{ transform: "scale(1.5)", opacity: 0 }, { transform: "scale(1.14)", opacity: 1, offset: 0.12 }, { transform: "scale(1.14)", offset: 0.7 }, { transform: "scale(1)" }], { duration: b.kind === "ride" ? 500 : 1300, easing: "ease-out" });
     }
-    this.timer.classList.toggle("large", this.hurrying < 3 || left <= 5);
+    setText(this.bannerText, b.text);
+    setText(this.bannerLine, b.line ?? "");
+    // Without the "s" nobody knew whether these were seconds or hunters.
+    const seconds = Math.max(0, Math.ceil(b.seconds ?? 0));
+    const left = b.seconds === null ? "" : `${seconds} s`;
+    if (this.bannerLeft.textContent === left) return;
+    setText(this.bannerLeft, left);
+    if (b.kind === "closing" && seconds <= 5) this.bannerLeft.animate([{ transform: "scale(1.35)" }, { transform: "scale(1)" }], { duration: 300, easing: "ease-out" });
   }
 
-  private cells(me: NonNullable<HudState["self"]>): void {
+  private cells(me: NonNullable<HudState["self"]>, chasing: boolean): void {
     const { weapon } = me;
     const germ = GERM[me.germ];
     this.attack.root.classList.toggle("loaded", weapon !== null);
     setIcon(this.attack.svg, weapon ? ITEM_ICON[weapon.id] : ICON.attack);
-    setText(this.attack.name, weapon ? WEAPONS[weapon.id].name : "Attack");
+    // Whoever clicks on somebody far away sees that something happens, although nothing is hit yet.
+    setText(this.attack.name, chasing ? "Chasing" : weapon ? WEAPONS[weapon.id].name : "Attack");
+    this.attack.root.classList.toggle("chasing", chasing);
     this.attack.root.style.setProperty("--p", weapon ? String(weapon.charges / WEAPONS[weapon.id].charges) : "0");
     this.attack.root.setAttribute("aria-label", weapon ? `Attack with ${WEAPONS[weapon.id].name}, ${weapon.charges} left` : `Attack with ${germ.attack.name}`);
-    if ((weapon?.id ?? null) !== this.weapon) {
-      this.weapon = weapon?.id ?? null;
-      // Its name shows once, on the thing itself.
-      this.attack.root.classList.remove("fresh");
-      void this.attack.root.offsetWidth;
-      if (weapon) this.attack.root.classList.add("fresh");
-    }
     setIcon(this.trait.svg, TRAIT_ICON[me.germ]);
     setText(this.trait.name, germ.trait.name);
     this.trait.root.setAttribute("aria-label", germ.trait.name);
@@ -299,17 +308,15 @@ export class Hud {
     this.dash.root.classList.toggle("later", !what.showDash);
   }
 
-  /** A hit: where it came from, radians clockwise from straight ahead; null when it came from nowhere in particular. */
-  hurt(from: number | null, strength: number): void {
-    const k = clamp(strength, 0, 1);
-    this.shock = Math.max(this.shock, 0.3 + 0.6 * k);
+  /** The player has been hurt, 0..1, and by what: that decides the colour and the shape of the flash, and of the health that falls off. */
+  hurt(by: Cause, strength: number): void {
+    this.shock = Math.max(this.shock, 0.35 + 0.65 * clamp(strength, 0, 1));
+    this.flash.dataset.by = by;
     this.flash.style.opacity = this.shock.toFixed(2);
-    if (from === null) return;
-    const near = this.blows.find((b) => Math.abs(Math.atan2(Math.sin(b.from - from), Math.cos(b.from - from))) < 0.5);
-    if (near) Object.assign(near, { age: 0, from, strength: Math.max(near.strength, k) });
-    else {
-      if (this.blows.length >= 3) this.blows.shift();
-      this.blows.push({ from, strength: k, age: 0 });
-    }
+    this.hurting = { by, left: HURT_SECONDS };
+  }
+  /** The crosshair's answer: that hit, or that killed. */
+  hit(kind: "hit" | "kill"): void {
+    this.marks.hit(kind);
   }
 }

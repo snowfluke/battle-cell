@@ -6,15 +6,13 @@ import { clock, el, setText, show } from "./dom.ts";
 import { COLOR, FONT } from "./markers.ts";
 import { ARTERIES, FIGURE, HEART, LOOP, LUNG_LEFT, ORGAN_AT, VEINS } from "./vessels.ts";
 
-/** Length of a wave of medicine as a share of the loop (MEDICINE.length over the trunk's 3900 units). */
-const WAVE = 0.067;
 /** How far u and v of a spot reach from the middle of its organ, in metres of the figure. */
 const REACH: Record<OrganId, number> = { skin: 0.02, brain: 0.045, liver: 0.045, spleen: 0.03, lungs: 0.045 };
 
 /** Head to hips, as they sit on the figure. */
 const LISTED = ["brain", "lungs", "spleen", "liver", "skin"] as const;
 
-/** MapSpot.loop (and a wave of medicine) as a place on the figure's vessels. */
+/** MapSpot.loop as a place on the figure's vessels. */
 export function loopPoint(at: number): [number, number] {
   const t = ((at % 1) + 1) % 1;
   let from = 0;
@@ -148,18 +146,18 @@ function organSign(g: CanvasRenderingContext2D, x: number, y: number, r: number,
     // The time left, as a ring that empties round a flame.
     g.beginPath();
     g.arc(x, y, r, -Math.PI / 2, -Math.PI / 2 + TAU * clamp(share, 0.04, 1));
-    g.strokeStyle = COLOR.warm;
+    g.strokeStyle = COLOR.fever;
     g.stroke();
     g.save();
     g.translate(x, y);
     g.scale(r / 8, r / 8);
-    g.fillStyle = COLOR.warm;
+    g.fillStyle = COLOR.fever;
     g.fill(FLAME);
     g.restore();
   } else if (state === "closed") {
     g.fillStyle = "#6e0f26";
     g.fill();
-    g.strokeStyle = COLOR.danger;
+    g.strokeStyle = COLOR.fever;
     g.stroke();
     const d = r * 0.45;
     g.strokeStyle = COLOR.white;
@@ -258,21 +256,6 @@ export class BodyMap {
     const g = sheet.begin(this.figure, large ? 2 : 1);
     if (!g) return;
     const unit = large ? clamp(sheet.h / 560, 0.8, 1.3) : clamp(sheet.h / 190, 0.6, 1.1);
-
-    // Medicine: a bright stretch of vessel that moves round.
-    for (const head of s.map.medicine) {
-      for (const [color, width] of [[COLOR.ink, large ? 10 : 6], ["#8ff6ff", large ? 6 : 3.5]] as const) {
-        g.strokeStyle = color;
-        g.lineWidth = width * unit;
-        g.beginPath();
-        for (let i = 0; i <= 10; i++) {
-          const p = sheet.at(...loopPoint(head - WAVE * (1 - i / 10)));
-          if (i === 0) g.moveTo(...p);
-          else g.lineTo(...p);
-        }
-        g.stroke();
-      }
-    }
 
     const share = s.next ? s.next.seconds / FEVER.warn : 1;
     const r = (large ? 9 : 4.6) * unit;

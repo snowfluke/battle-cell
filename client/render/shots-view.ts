@@ -2,15 +2,18 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { ShotKind } from "../../shared/protocol.ts";
 import { SHOT_KINDS } from "../../shared/protocol.ts";
+import { smoothstep } from "../../shared/math.ts";
 import type { ShotState, Side } from "../state.ts";
 import { env, lin, shader } from "./shaders.ts";
 
 /**
- * Everything that flies. Each kind has its own body, and every one carries its owner's colour on it, round it and
- * behind it, so whose it is can be told at a glance. One draw per kind in the air plus one for all trails.
+ * Everything that flies. Each kind has its own shape, and all of it is in its owner's colour: body, glow and trail.
+ * The shape says what it is, the colour whose it is, and the side wins. One draw per kind in the air plus one for all trails.
  */
 
 export const SIDE_HEX: Record<Side, string> = { me: "#c4f22a", mate: "#39b6ff", foe: "#ff2e93" };
+/** The immune system and all it does. No germ's doing is ever this colour. */
+export const BODY_HEX = "#f4fbff";
 const SIDE_COLOR: Record<Side, THREE.Color> = { me: lin(SIDE_HEX.me), mate: lin(SIDE_HEX.mate), foe: lin(SIDE_HEX.foe) };
 
 /** Most of one kind in the air that are drawn. */
@@ -21,7 +24,7 @@ const TAIL = 5;
 const TRAIL: Record<ShotKind, { width: number; step: number; halo: number; alpha: number }> = {
   virion: { width: 0.34, step: 1.0, halo: 1.5, alpha: 0.85 },
   toxin: { width: 0.42, step: 1.5, halo: 1.25, alpha: 1 },
-  antibody: { width: 0.3, step: 1.1, halo: 1.9, alpha: 0.6 },
+  sickle: { width: 0.5, step: 1.1, halo: 1.7, alpha: 0.55 },
   acid: { width: 0.62, step: 0.7, halo: 1.7, alpha: 0.6 },
   phage: { width: 0.24, step: 0.8, halo: 1.5, alpha: 0.75 },
   clot: { width: 0.2, step: 0.8, halo: 1.6, alpha: 0.45 },
@@ -29,7 +32,7 @@ const TRAIL: Record<ShotKind, { width: number; step: number; halo: number; alpha
 
 // ---------- Bodies ----------
 
-/** Adds to a primitive its own colour, how much of the owner's colour it takes, and how much it wobbles. */
+/** Adds to a primitive its own shade (only black or white, so the hue stays the owner's), how much of the owner's colour it takes, and how much it wobbles. */
 function paint(g: THREE.BufferGeometry, hex: string, accent: number, wobble = 0): THREE.BufferGeometry {
   const out = g.index ? g.toNonIndexed() : g;
   const n = out.attributes.position.count;
@@ -53,14 +56,14 @@ function rod(a: THREE.Vector3, b: THREE.Vector3, ra: number, rb: number, sides: 
 const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 
 function virion(fine: boolean): THREE.BufferGeometry {
-  const parts = [paint(new THREE.IcosahedronGeometry(0.5, fine ? 3 : 1), "#3a2744", 0.3)];
+  const parts = [paint(new THREE.IcosahedronGeometry(0.5, fine ? 3 : 1), "#000000", 0.55)];
   const n = fine ? 26 : 16;
   for (let i = 0; i < n; i++) {
     const y = 1 - (2 * (i + 0.5)) / n;
     const r = Math.sqrt(1 - y * y);
     const d = v(Math.cos(i * 2.39996) * r, y, Math.sin(i * 2.39996) * r);
-    parts.push(paint(rod(d.clone().multiplyScalar(0.45), d.clone().multiplyScalar(0.78), 0.05, 0.05, 4), "#8a7a92", 0.55));
-    parts.push(paint(new THREE.IcosahedronGeometry(0.125, 0).translate(d.x * 0.82, d.y * 0.82, d.z * 0.82), "#ffffff", 0.88));
+    parts.push(paint(rod(d.clone().multiplyScalar(0.45), d.clone().multiplyScalar(0.78), 0.05, 0.05, 4), "#000000", 0.85));
+    parts.push(paint(new THREE.IcosahedronGeometry(0.125, 0).translate(d.x * 0.82, d.y * 0.82, d.z * 0.82), "#ffffff", 0.86));
   }
   return mergeGeometries(parts) as THREE.BufferGeometry;
 }
@@ -76,35 +79,50 @@ function toxin(fine: boolean): THREE.BufferGeometry {
     p.setXYZ(i, p.getX(i) * (1 - 0.55 * k * k), p.getY(i) * (1 - 0.55 * k * k), z * (1 + 2.6 * k * k));
   }
   g.computeVertexNormals();
-  return paint(g, "#ffffff", 0.82, 0.05);
+  return paint(g, "#ffffff", 0.88, 0.05);
 }
 
-/** An antibody lies in the x, y plane: a stem, two arms, and the lighter chains along the arms. */
-function antibody(fine: boolean): THREE.BufferGeometry {
-  const sides = fine ? 8 : 5;
-  const knot = v(0, -0.08, 0);
-  const parts = [
-    paint(rod(v(0, -1.22, 0), knot, 0.2, 0.22, sides), "#f4f0d8", 0.62),
-    paint(new THREE.IcosahedronGeometry(0.25, fine ? 2 : 1).translate(0, -0.08, 0), "#f4f0d8", 0.62),
-    paint(new THREE.IcosahedronGeometry(0.2, fine ? 2 : 0).translate(0, -1.22, 0), "#f4f0d8", 0.62),
-  ];
-  for (const s of [-1, 1]) {
-    const hand = v(s * 1.05, 0.85, 0);
-    const along = hand.clone().sub(knot).normalize();
-    const out = v(along.y * s, -along.x * s, 0);
-    parts.push(paint(rod(knot, hand, 0.2, 0.18, sides), "#f4f0d8", 0.62));
-    parts.push(paint(new THREE.IcosahedronGeometry(0.19, fine ? 2 : 0).translate(hand.x, hand.y, 0), "#ffffff", 0.95));
-    const a = knot.clone().addScaledVector(along, 0.45).addScaledVector(out, 0.3);
-    const b = hand.clone().addScaledVector(out, 0.3);
-    parts.push(paint(rod(a, b, 0.13, 0.13, sides), "#ffffff", 0.92));
-    parts.push(paint(new THREE.IcosahedronGeometry(0.14, 0).translate(b.x, b.y, 0), "#ffffff", 0.95));
+/** A red blood cell bent into a crescent, lying in the x, y plane: dished in the middle, drawn out to two points. */
+function sickle(fine: boolean): THREE.BufferGeometry {
+  const along = fine ? 24 : 14;
+  const around = fine ? 14 : 8;
+  const R = 1.15;
+  const HALF = 1.75;
+  const middle = R * 0.55;
+  const position: number[] = [];
+  const index: number[] = [];
+  const hollow: boolean[] = [];
+  for (let i = 0; i <= along; i++) {
+    const a = ((i / along) * 2 - 1) * HALF;
+    const fat = Math.max(0, Math.cos((a / HALF) * (Math.PI / 2))) ** 0.7;
+    for (let k = 0; k < around; k++) {
+      const b = (k / around) * Math.PI * 2;
+      const r = R + Math.cos(b) * 0.52 * fat;
+      position.push(Math.sin(a) * r, Math.cos(a) * r - middle, Math.sin(b) * 0.34 * fat * (0.45 + 0.9 * Math.cos(b) ** 2));
+      hollow.push(Math.abs(Math.cos(b)) < 0.5);
+    }
   }
-  return mergeGeometries(parts) as THREE.BufferGeometry;
+  for (let i = 0; i < along; i++) {
+    for (let k = 0; k < around; k++) {
+      const p = i * around + k;
+      const q = i * around + ((k + 1) % around);
+      index.push(p, q, p + around, q, q + around, p + around);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(position, 3));
+  g.setIndex(index);
+  g.computeVertexNormals();
+  const out = paint(g, "#000000", 0.95);
+  const shade = out.attributes.paint as THREE.BufferAttribute;
+  // The hollow of the cell is darker, which is what makes it a red cell and not a banana.
+  index.forEach((from, n) => hollow[from] && shade.setW(n, 0.55));
+  return out;
 }
 
 function acid(fine: boolean): THREE.BufferGeometry {
-  const parts = [paint(new THREE.IcosahedronGeometry(0.82, fine ? 6 : 3), "#c9e52e", 0.06, 0.24)];
-  for (const [x, y, z, r] of [[0.55, 0.45, -0.7, 0.24], [-0.6, -0.2, -0.95, 0.19], [0.15, -0.5, -1.25, 0.13]]) parts.push(paint(new THREE.IcosahedronGeometry(r, fine ? 2 : 1).translate(x, y, z), "#e6f75a", 0.15, 0.18));
+  const parts = [paint(new THREE.IcosahedronGeometry(0.82, fine ? 6 : 3), "#000000", 0.82, 0.24)];
+  for (const [x, y, z, r] of [[0.55, 0.45, -0.7, 0.24], [-0.6, -0.2, -0.95, 0.19], [0.15, -0.5, -1.25, 0.13]]) parts.push(paint(new THREE.IcosahedronGeometry(r, fine ? 2 : 1).translate(x, y, z), "#ffffff", 0.72, 0.18));
   for (const g of parts) g.computeVertexNormals();
   return mergeGeometries(parts) as THREE.BufferGeometry;
 }
@@ -118,18 +136,18 @@ function phage(fine: boolean): THREE.BufferGeometry {
   const crown = [head, capA, capB].map((g) => {
     const flat = g.toNonIndexed();
     flat.computeVertexNormals();
-    return paint(flat, "#b9cbe0", 0.3);
+    return paint(flat, "#ffffff", 0.8);
   });
-  const parts = [...crown, paint(rod(v(0, 0, -0.14), v(0, 0, 0.5), 0.15, 0.15, sides + 2), "#52617a", 0.25)];
-  for (let i = 0; i < (fine ? 4 : 2); i++) parts.push(paint(new THREE.TorusGeometry(0.165, 0.035, 4, 8).translate(0, 0, -0.04 + i * (fine ? 0.14 : 0.3)), "#c9d6e8", 0.55));
-  parts.push(paint(new THREE.CylinderGeometry(0.26, 0.26, 0.1, 6).rotateX(Math.PI / 2).translate(0, 0, 0.55), "#dfe8f4", 0.7));
+  const parts = [...crown, paint(rod(v(0, 0, -0.14), v(0, 0, 0.5), 0.15, 0.15, sides + 2), "#000000", 0.5)];
+  for (let i = 0; i < (fine ? 4 : 2); i++) parts.push(paint(new THREE.TorusGeometry(0.165, 0.035, 4, 8).translate(0, 0, -0.04 + i * (fine ? 0.14 : 0.3)), "#ffffff", 0.75));
+  parts.push(paint(new THREE.CylinderGeometry(0.26, 0.26, 0.1, 6).rotateX(Math.PI / 2).translate(0, 0, 0.55), "#ffffff", 0.8));
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2;
     const c = Math.cos(a);
     const s = Math.sin(a);
     const knee = v(c * 0.78, s * 0.78, 0.22);
-    parts.push(paint(rod(v(c * 0.22, s * 0.22, 0.52), knee, 0.075, 0.062, sides), "#e8eef8", 0.7));
-    parts.push(paint(rod(knee, v(c * 0.68, s * 0.68, 1.02), 0.062, 0.04, sides), "#e8eef8", 0.85));
+    parts.push(paint(rod(v(c * 0.22, s * 0.22, 0.52), knee, 0.075, 0.062, sides), "#ffffff", 0.78));
+    parts.push(paint(rod(knee, v(c * 0.68, s * 0.68, 1.02), 0.062, 0.04, sides), "#000000", 0.9));
   }
   return mergeGeometries(parts) as THREE.BufferGeometry;
 }
@@ -144,10 +162,10 @@ function clot(fine: boolean): THREE.BufferGeometry {
     p.setXYZ(i, q.x * lump, q.y * lump, q.z * lump * 0.75);
   }
   body.computeVertexNormals();
-  const parts = [paint(body, "#e8b06a", 0.18)];
+  const parts = [paint(body, "#000000", 0.78)];
   for (let i = 0; i < 6; i++) {
     const a = i * 1.047 + 0.3;
-    parts.push(paint(rod(v(Math.cos(a) * 0.6, Math.sin(a) * 0.6, 0), v(Math.cos(a) * 1.15, Math.sin(a) * 1.15, -0.2 - (i % 2) * 0.3), 0.11, 0.015, 4), "#f0c488", 0.3));
+    parts.push(paint(rod(v(Math.cos(a) * 0.6, Math.sin(a) * 0.6, 0), v(Math.cos(a) * 1.15, Math.sin(a) * 1.15, -0.2 - (i % 2) * 0.3), 0.11, 0.015, 4), "#000000", 0.95));
   }
   for (let i = 0; i < (fine ? 4 : 3); i++) {
     const a = i * 1.9;
@@ -155,14 +173,14 @@ function clot(fine: boolean): THREE.BufferGeometry {
     for (let k = 1; k <= 5; k++) {
       const wave = a + Math.sin(k * 2.1 + i) * 0.8;
       const to = v(Math.cos(wave) * (0.3 + k * 0.05), Math.sin(wave) * (0.3 + k * 0.05), -0.2 - k * (0.34 + (i % 2) * 0.07));
-      parts.push(paint(rod(from, to, 0.075 - k * 0.01, 0.065 - k * 0.01, 3), "#fff0b8", 0.2, k * 0.045));
+      parts.push(paint(rod(from, to, 0.075 - k * 0.01, 0.065 - k * 0.01, 3), "#ffffff", 0.74, k * 0.045));
       from = to;
     }
   }
   return mergeGeometries(parts) as THREE.BufferGeometry;
 }
 
-const BUILD: Record<ShotKind, (fine: boolean) => THREE.BufferGeometry> = { virion, toxin, antibody, acid, phage, clot };
+const BUILD: Record<ShotKind, (fine: boolean) => THREE.BufferGeometry> = { virion, toxin, sickle, acid, phage, clot };
 
 const VERT = /* glsl */ `
 uniform float uTime;
@@ -210,7 +228,8 @@ void main() {
     float k = position.y * 0.5 + 0.5;
     p = mix(from, to, k);
     vec3 side = normalize(cross(to - from, uCam - p) + 1e-5);
-    p += side * position.x * mix(shape.x, shape.y, k);
+    // Thin where it passes the lens.
+    p += side * position.x * mix(shape.x, shape.y, k) * smoothstep(1.5, 8.0, distance(uCam, p));
   }
   vWorld = p;
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
@@ -343,19 +362,20 @@ export class ShotsView {
 
       dir.set(s.dir.x, s.dir.y, s.dir.z).normalize();
       const t = this.clock + f.seed * 9;
-      if (s.kind === "antibody") {
-        // Turned to the lens and spinning, so the Y can always be read.
+      if (s.kind === "sickle") {
+        // Turned to the lens and spinning, so the crescent can always be read.
         dir.copy(cam).sub(at).normalize();
       }
       right.crossVectors(Math.abs(dir.y) > 0.95 ? up.set(1, 0, 0) : up.set(0, 1, 0), dir).normalize();
       up.crossVectors(dir, right);
       basis.makeBasis(right, up, dir);
-      if (s.kind === "antibody") basis.multiply(spin.makeRotationZ(t * 11));
+      if (s.kind === "sickle") basis.multiply(spin.makeRotationZ(t * 11));
       else if (s.kind === "virion") basis.multiply(spin.makeRotationX(t * 3.1)).multiply(spin.makeRotationY(t * 2.3));
       else if (s.kind === "phage") basis.multiply(spin.makeRotationZ(Math.sin(t * 3) * 0.5));
       else if (s.kind === "clot") basis.multiply(spin.makeRotationZ(t * 1.6));
-      // Far shots are drawn a little larger, or they would be lost.
-      const size = Math.min(1.8, Math.max(1, cam.distanceTo(at) / 30));
+      // Far shots are drawn a little larger, or they would be lost. One that passes the lens shrinks, or it would hide the fight.
+      const away = cam.distanceTo(at);
+      const size = Math.min(1.8, Math.max(1, away / 30)) * smoothstep(1.5, 8, away);
       scale.setScalar(size);
       if (s.kind === "toxin") scale.set(size, size, size * 1.15);
       basis.scale(scale).setPosition(at);

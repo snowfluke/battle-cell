@@ -1,3 +1,4 @@
+import { NO_MARK } from "../../shared/aim.ts";
 import * as THREE from "three";
 import { BTN, newBody, stepBody, type Input } from "../../shared/body.ts";
 import { makeRng } from "../../shared/math.ts";
@@ -105,7 +106,7 @@ function frame(now: number): void {
     travel += DT * 150;
     const down = (k: string) => (keys.has(k) ? 1 : 0);
     const input: Input = {
-      seq: 0, mx: down("KeyD") - down("KeyA"), mz: clock < go ? 1 : down("KeyW") - down("KeyS"), yaw, pitch, seenTick: 0,
+      seq: 0, mx: down("KeyD") - down("KeyA"), mz: clock < go ? 1 : down("KeyW") - down("KeyS"), yaw, pitch, seenTick: 0, target: NO_MARK,
       buttons: (down("Space") && BTN.up) | (down("KeyC") && BTN.down) | (down("ShiftLeft") && BTN.dash),
     };
     // A still picture should stay still.

@@ -1,8 +1,8 @@
-import { canSee, pickTarget, type Target } from "../shared/aim.ts";
+import { canSee, cellMark, lensOf, offAxis, pickTarget, type Target } from "../shared/aim.ts";
 import { DASH_SECONDS } from "../shared/body.ts";
 import { WEAPONS } from "../shared/items.ts";
-import { clamp, gap, len3, lerp, lookDir, type V3 } from "../shared/math.ts";
-import { ASSIST, DT, NOISE, type AttackDef } from "../shared/rules.ts";
+import { gap, len3, lerp, lookDir, type V3 } from "../shared/math.ts";
+import { ASSIST, DT, type AttackDef } from "../shared/rules.ts";
 import type { Fighter } from "./fighter.ts";
 import { TUBE } from "../shared/world.ts";
 import type { Match } from "./match.ts";
@@ -28,9 +28,19 @@ export function preyOf(match: Match, f: Fighter, reach: number): Aimed[] {
   return out;
 }
 const cone = (f: Fighter): number => (f.touch || f.mind ? ASSIST.touch : ASSIST.mouse);
-/** What an attack would go for right now. */
+/** What this fighter looks at things from: a person sees them over the shoulder of their germ. */
+const eyeOf = (f: Fighter): V3 => (f.mind ? f.body : lensOf(f.body, f.yaw, f.pitch));
+/** Units beyond its range at which a marked target still counts: on the player's screen it was a little nearer. */
+const SLACK = 1.5;
+/** What is marked on the player's screen, if it can be hit from here. */
+function own(match: Match, f: Fighter, range: number, prey: readonly Aimed[]): Aimed | null {
+  const t = prey.find((t) => ("germ" in t.prey ? t.prey.id : cellMark(t.prey.id)) === f.marked);
+  return t && gap(t, f.body) - t.r <= range + SLACK && canSee(f.body, t, match.space) ? t : null;
+}
+/** What an attack goes for: what is marked on the player's screen, as long as it can be hit, or else whatever is nearest their crosshair. */
 export function mark(match: Match, f: Fighter, range: number, wide = cone(f)): Aimed | null {
-  return pickTarget(f.body, f.yaw, f.pitch, range, wide, preyOf(match, f, range), match.space);
+  const prey = preyOf(match, f, range);
+  return own(match, f, range, prey) ?? pickTarget(f.body, eyeOf(f), f.yaw, f.pitch, range, wide, prey, match.space);
 }
 /** What a shot steers after. It cannot smell a germ in its coat. */
 const scent = (t: Aimed | null): Prey | null => (t && !t.faint ? t.prey : null);
@@ -66,11 +76,10 @@ export function fight(match: Match, f: Fighter, held: boolean): void {
   ownAttack(match, f, attack);
 }
 
-function used(match: Match, f: Fighter, every: number): void {
+function used(f: Fighter, every: number): void {
   f.cooldown = every;
   f.attacks = (f.attacks + 1) & 255;
   if (f.cloaked) f.traitT = 0;
-  match.notice(f, every * NOISE.attack);
 }
 
 function ownAttack(match: Match, f: Fighter, a: AttackDef): void {
@@ -87,7 +96,7 @@ function ownAttack(match: Match, f: Fighter, a: AttackDef): void {
         const d = { x: to.x / l + (match.rng() - 0.5) * wide, y: to.y / l + (match.rng() - 0.5) * wide, z: to.z / l + (match.rng() - 0.5) * wide };
         match.shots.add(a.count > 1 ? "virion" : "toxin", f, d, a.speed, dmg, a.range * 1.15, scent(target), a.homing);
       }
-      used(match, f, a.every);
+      used(f, a.every);
       return;
     }
     case "cloud": {
@@ -101,19 +110,19 @@ function ownAttack(match: Match, f: Fighter, a: AttackDef): void {
         if (d - t.r > a.range || (d > 3 && (v.x * aim.x + v.y * aim.y + v.z * aim.z) / (d * l) < Math.cos(a.arc)) || !canSee(f.body, t, match.space)) continue;
         match.strike(t.prey, dmg * lerp(1, 0.65, d / a.range), f, "attack", { x: v.x / d, y: v.y / d, z: v.z / d }, 3);
       }
-      used(match, f, a.every);
+      used(f, a.every);
       return;
     }
     case "lash": {
       const end = target ?? { x: f.body.x + dir.x * a.range, y: f.body.y + dir.y * a.range, z: f.body.z + dir.z * a.range };
       match.emit({ e: "strike", by: f.id, kind: "lash", pts: flat([f.body, end]) });
       if (target) match.strike(target.prey, dmg, f, "attack", match.away(target, f.body), a.pull);
-      used(match, f, a.every);
+      used(f, a.every);
       return;
     }
     case "lunge":
       startLunge(match, f, target?.prey ?? null, a.seconds, dmg, "attack", false);
-      used(match, f, a.every);
+      used(f, a.every);
       return;
     case "beam":
       return;
@@ -155,10 +164,9 @@ function lunging(match: Match, f: Fighter): void {
 function ray(match: Match, f: Fighter, a: Extract<AttackDef, { kind: "beam" }>): void {
   const on = f.rayOn;
   const seen = on && match.canBeHit(on) && on.where === f.where && gap(on.body, f.body) < a.range + 3 && canSee(f.body, { ...at(on), where: on.where, r: 1 }, match.space);
-  // It holds on a little longer than it takes to catch, but not behind the player's back, and not to something it cannot see.
-  const ahead = lookDir(f.yaw, f.pitch);
-  const to = on ? toward(f.body, on.body) : ahead;
-  const still = seen && Math.acos(clamp(ahead.x * to.x + ahead.y * to.y + ahead.z * to.z, -1, 1)) < (on?.cloaked ? Math.atan2(1.6, gap(on.body, f.body)) : cone(f) + 0.35);
+  // It holds on a little longer than it takes to catch, but not to something the player has turned away from, or cannot see.
+  const eye = eyeOf(f);
+  const still = seen && (f.marked === on.id || !own(match, f, a.range, preyOf(match, f, a.range))) && (f.marked === on.id || offAxis(eye, f.yaw, f.pitch, on.body) < (on.cloaked ? Math.atan2(1.6, gap(on.body, eye)) : cone(f) + 0.35));
   if (!still) {
     f.rayT = 0;
     const t = mark(match, f, a.range);
@@ -169,7 +177,7 @@ function ray(match: Match, f: Fighter, a: Extract<AttackDef, { kind: "beam" }>):
       if (f.cooldown <= 0) {
         match.strike(t.prey, (a.dmg + a.top) * 0.5 * a.every * f.power, f, "attack", null, 0);
         match.emit({ e: "strike", by: f.id, kind: "arc", pts: flat([f.body, t]) });
-        used(match, f, a.every * 3);
+        used(f, a.every * 3);
       }
       return;
     }
@@ -179,7 +187,7 @@ function ray(match: Match, f: Fighter, a: Extract<AttackDef, { kind: "beam" }>):
   f.rayT += DT;
   if (f.cooldown > 0) return;
   match.strike(f.rayOn, lerp(a.dmg, a.top, Math.min(1, f.rayT / a.ramp)) * a.every * f.power, f, "attack", null, 0);
-  used(match, f, a.every);
+  used(f, a.every);
 }
 
 function useWeapon(match: Match, f: Fighter): void {
@@ -215,10 +223,10 @@ function useWeapon(match: Match, f: Fighter): void {
     }
   } else {
     const to = target ? lead(match, f, target.prey, def.speed) : dir;
-    const kind = def.kind === "boomerang" ? "antibody" : def.kind === "blob" ? "acid" : "clot";
+    const kind = def.kind === "boomerang" ? "sickle" : def.kind === "blob" ? "acid" : "clot";
     match.shots.add(kind, f, to, def.speed, dmg, target && def.kind !== "boomerang" ? gap(target, f.body) + 1.5 : def.range, scent(target), 2.5);
   }
-  used(match, f, def.every);
+  used(f, def.every);
   w.charges--;
   if (w.charges <= 0) f.weapon = null;
 }

@@ -19,7 +19,7 @@ export interface CellSpec {
   box?: boolean;
   /** Nucleus centre and radius as a share of the cell's half sizes. */
   n?: PR;
-  /** Whether a germ can get in. Cells need about 8 units of half size to be a room. */
+  /** Whether a germ can get in. Cells need about 8 units of half size to be a room. The bake shuts those nobody can get to. */
   enter?: boolean;
 }
 

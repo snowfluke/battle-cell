@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "bun --watch server/index.ts --dev",
     "build": "bun scripts/build.ts",
-    "start": "NODE_ENV=production bun server/index.ts",
+    "start": "NODE_ENV=production PLAYLOG=plays.jsonl bun server/index.ts",
     "share": "bun scripts/share.ts",
     "check": "tsc --noEmit && bun scripts/build.ts && bun test --parallel",
     "fly": "bun scripts/fly.ts",

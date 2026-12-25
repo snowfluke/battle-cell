@@ -1,12 +1,14 @@
 import { beforeAll, expect, setDefaultTimeout, test } from "bun:test";
+import { NO_MARK } from "../shared/aim.ts";
 import { loadBody } from "../server/body-file.ts";
 import { Lobby } from "../server/lobby.ts";
 import { Match } from "../server/match.ts";
 import type { Nav } from "../server/nav.ts";
+import { PlayLog } from "../server/playlog.ts";
 import type { Room, Socket } from "../server/room.ts";
 import { decodeSnapshot, type JoinMsg, type MatchMsg, type RoomMsg, type ServerMsg, type Snapshot, type Standing } from "../shared/protocol.ts";
 import { BTN } from "../shared/body.ts";
-import { SLOTS, TICK_HZ } from "../shared/rules.ts";
+import { SLOTS, SNAP_EVERY, TICK_HZ } from "../shared/rules.ts";
 import type { World } from "../shared/world.ts";
 
 // All files run at once, and on a busy machine even loading the body can take longer than the usual five seconds.
@@ -202,6 +204,24 @@ test("bots play the rest at once; a late friend stops that, and one who comes in
   expect(latest.results).toHaveLength(SLOTS);
 }, 30_000);
 
+test("the flight recorder writes down what became of somebody, and no name", () => {
+  const match = new Match("solo", [{ name: "Somebody", germ: "virus", tint: 0, team: 0, touch: false }], 5, body.world, body.nav);
+  const log = new PlayLog();
+  const [me, foe] = match.fighters;
+  for (let t = 0; t < 40 * TICK_HZ; t++) {
+    match.receive(me, { seq: t, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0, seenTick: match.tickNo, target: NO_MARK });
+    match.tick();
+    if (me.life === "alive" && foe.life === "alive" && t === 38 * TICK_HZ) match.strike(foe, 500, me, "attack", null, 0);
+    if (t % SNAP_EVERY === 0) log.see(match, match.drain());
+  }
+  const [p] = log.summary();
+  expect(log.summary()).toHaveLength(1);
+  expect(p.kills).toBe(1);
+  expect(p.firstKill).toBeCloseTo(p.firstHit as number, 5);
+  expect(p.blood + p.tissue + p.cell).toBeGreaterThan(5);
+  expect(JSON.stringify(p)).not.toContain("Somebody");
+});
+
 test("rooms that everybody left cost nothing, and many unwatched matches share one small budget", () => {
   const lobby = new Lobby(body);
   const rooms = Array.from({ length: 8 }, () => enter(lobby, {}));
@@ -249,7 +269,7 @@ test("a button tapped while the line stood still is not lost", () => {
   match.skipIntro();
   const [f] = match.fighters;
   let seq = 0;
-  const input = (buttons = 0) => match.receive(f, { seq: ++seq, mx: 0, mz: 1, yaw: 0, pitch: 0, buttons, seenTick: match.tickNo });
+  const input = (buttons = 0) => match.receive(f, { seq: ++seq, mx: 0, mz: 1, yaw: 0, pitch: 0, buttons, seenTick: match.tickNo, target: NO_MARK });
   for (let i = 0; i < 14 * TICK_HZ; i++) {
     input();
     match.tick();
@@ -267,7 +287,7 @@ test("a stalled line does not leave a player late for the rest of the match", ()
   match.skipIntro();
   const [f] = match.fighters;
   let seq = 0;
-  const input = () => match.receive(f, { seq: ++seq, mx: 0, mz: 1, yaw: 0, pitch: 0, buttons: 0, seenTick: match.tickNo });
+  const input = () => match.receive(f, { seq: ++seq, mx: 0, mz: 1, yaw: 0, pitch: 0, buttons: 0, seenTick: match.tickNo, target: NO_MARK });
   for (let i = 0; i < 60; i++) {
     input();
     match.tick();

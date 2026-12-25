@@ -1,8 +1,8 @@
-import { canSee } from "../shared/aim.ts";
+import { canSee, cellMark } from "../shared/aim.ts";
 import { organStatus } from "../shared/fever.ts";
 import { gap, len3, yawOf, type V3 } from "../shared/math.ts";
 import type { DeathCause, ImmuneSnap, Mood } from "../shared/protocol.ts";
-import { ALERT_SENSE, DT, EXECUTE, IMMUNE, TICK_HZ, TRAIT, type ImmuneKind, type ImmuneRule } from "../shared/rules.ts";
+import { DT, EXECUTE, HUNT, IMMUNE, TICK_HZ, TRAIT, type ImmuneKind, type ImmuneRule } from "../shared/rules.ts";
 import { ORGANS, TISSUE, TUBE, type OrganId, type Where } from "../shared/world.ts";
 import type { Fighter } from "./fighter.ts";
 import type { Match } from "./match.ts";
@@ -38,7 +38,7 @@ export interface ImmuneCell extends V3 {
   left: number;
   heldUntil: number;
   /** It was hit, so it fights back even while the body is still calm. */
-  angry: boolean;
+  angry: { at: number; until: number } | null;
   /** The sick cell a killer T cell is working on. */
   patient: number | null;
   stuckT: number;
@@ -53,7 +53,7 @@ const START: Record<OrganId, Partial<Record<ImmuneKind, number>>> = {
 /** Most the body sends to one organ. */
 const CROWD = 13;
 const SQUEEZE_SECONDS = 0.8;
-/** Units from its surface at which even a quiet germ is felt. */
+/** Units from its surface at which any germ is felt. */
 const BUMP = 1.5;
 /** Noise in an organ that calls for one more neutrophil. */
 const CALL = 40;
@@ -84,7 +84,7 @@ export class Immune {
     const c: ImmuneCell = {
       id: this.nextId++ & 0xffff, kind, rule, team: owner?.team ?? null, owner, organ, where, x: p.x, y: p.y, z: p.z, vx: 0, vy: 0, vz: 0, yaw: this.match.rng() * 6.28,
       health: rule.health, mood: "calm", target: null, trace: null, traceT: 0, path: [], thinkT: this.match.rng() * 0.5, windup: 0, cooldown: 0, squeezeT: 0, exit: null,
-      left: Infinity, heldUntil: 0, angry: false, patient: null, stuckT: 0,
+      left: Infinity, heldUntil: 0, angry: null, patient: null, stuckT: 0,
     };
     this.cells.push(c);
     return c;
@@ -104,6 +104,15 @@ export class Immune {
     c.thinkT = 0;
   }
 
+  /** A hunt is over. Those that were waiting outside the cell bit whoever came out of it, right after "They have lost you". */
+  forget(f: Fighter): void {
+    f.lostUntil = this.match.tickNo + HUNT.lost * TICK_HZ;
+    for (const c of this.cells) {
+      if (c.team !== null) continue;
+      if (c.angry?.at === f.id) c.angry = null;
+      if (c.target === f) c.target = c.trace = null;
+    }
+  }
   /** Noise from a fight or a burst cell calls help to that organ. */
   hear(organ: number, amount: number): void {
     if (organ >= 0) this.noise[organ] += amount;
@@ -113,8 +122,10 @@ export class Immune {
     if (!this.cells.includes(c)) return;
     c.health -= amount;
     this.match.emit({ e: "cellhit", by: by?.id ?? 255, id: c.id, dmg: Math.max(1, Math.round(amount)), x: c.x, y: c.y, z: c.z });
-    if (by && c.team !== by.team) {
-      c.angry = true;
+    // A cell that bursts splashes those that wait around it, and a cloud meant for a germ whoever stands beside it. Only what was meant for one makes it angry:
+    // in eleven of eleven hiding places people were bitten as they came out, right after "They have lost you".
+    if (by && c.team !== by.team && w !== "burst" && (by.mind !== null || by.marked === cellMark(c.id))) {
+      c.angry = { at: by.id, until: this.match.tickNo + HUNT.kill * TICK_HZ };
       if (!c.target) {
         c.target = by;
         c.mood = "hunting";
@@ -228,12 +239,16 @@ export class Immune {
     const { match } = this;
     // Germs in tissue cells are out of sight, except for a twin in the same one.
     if (f.life !== "alive" || f.cloaked || (f.where >= 0 && f.where !== c.where) || match.tickNo < f.safeUntil) return false;
-    if (match.quiet && !c.angry && c.team === null) return false;
+    // Only at whoever has hurt it. Before, one that anybody had ever hit went on hunting the next germ it saw, long after the screen had said that it was over.
+    const angry = c.angry !== null && c.angry.at === f.id && match.tickNo < c.angry.until;
+    if (c.team === null && !angry && (match.quiet || match.tickNo < f.lostUntil)) return false;
     const d = gap(c, f.body) - c.rule.r;
-    // It lets a germ be that keeps quiet, unless that one bumps into it or has hurt it.
-    if (c.team === null && f.wanted === 0 && d > BUMP && !(c.angry && c.target === f)) return false;
-    if (d > c.rule.sense + (ALERT_SENSE * f.alert) / 100) return false;
-    if (f.wanted === 2 && match.organOf(f.body) === c.organ) return true;
+    if (c.team === null) {
+      if (f.hunted > 0 && match.organOf(f.body) === c.organ) return true;
+      // It lets every other germ be, unless that one bumps into it or has hurt it.
+      if (d > BUMP && !angry) return false;
+    }
+    if (d > c.rule.sense) return false;
     return canSee(c, { ...at(f), where: f.where, r: 1 }, match.space);
   }
 
@@ -243,9 +258,9 @@ export class Immune {
     let best: Prey | null = null;
     let bestD = 1e9;
     for (const f of match.fighters) {
-      if (f.team === c.team || !this.notices(c, f)) continue;
-      // Loud germs draw a cell away from quiet ones.
-      const d = gap(c, f.body) - f.alert * 0.25;
+      if (f.team === c.team || !this.notices(c, f) || (c.owner && match.spares(c.owner, f))) continue;
+      // The one it hunts draws it away from others.
+      const d = gap(c, f.body) - (f.hunted > 0 ? 25 : 0);
       if (d < bestD) {
         best = f;
         bestD = d;
@@ -282,9 +297,9 @@ export class Immune {
       else c.path = [];
     } else if (c.path.length === 0 && c.organ >= 0) {
       const list = c.where === TUBE ? match.nav.vessels[c.organ] : match.nav.tissue[c.organ];
-      // White cells drift towards trouble long before they find it: of a few places to go, take the one nearest to a germ that has been heard.
+      // White cells drift towards trouble long before they find it: of a few places to go, take the one nearest to a germ that is hunted.
       const near = Array.from({ length: 14 }, () => match.nav.random(list, match.rng)).filter((s) => gap(s, c) < 80);
-      const trouble = (s: V3) => Math.min(...match.fighters.map((f) => (f.life === "alive" && !f.cloaked && f.wanted > 0 ? gap(f.body, s) : 1e9)));
+      const trouble = (s: V3) => Math.min(...match.fighters.map((f) => (f.life === "alive" && !f.cloaked && f.hunted > 0 ? gap(f.body, s) : 1e9)));
       const goal = near.sort((a, b) => trouble(a) - trouble(b))[0];
       if (goal) this.route(c, goal, goal.where);
     }

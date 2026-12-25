@@ -33,7 +33,7 @@ interface Cloud extends V3 {
   dps: number;
   left: number;
 }
-const SIZE: Record<ShotKind, number> = { virion: 0.5, toxin: 0.5, antibody: 1.4, acid: 0.9, phage: 0.5, clot: 0.8 };
+const SIZE: Record<ShotKind, number> = { virion: 0.5, toxin: 0.5, sickle: 1.4, acid: 0.9, phage: 0.5, clot: 0.8 };
 
 export class Shots {
   readonly list: Shot[] = [];
@@ -66,7 +66,7 @@ export class Shots {
     const { match } = this;
     s.life -= DT;
     const speed = len3(s.vx, s.vy, s.vz);
-    if (s.kind === "antibody" && !s.back && s.life <= 0) {
+    if (s.kind === "sickle" && !s.back && s.life <= 0) {
       s.back = true;
       s.life = 2.5;
       s.hit.clear();
@@ -89,7 +89,7 @@ export class Shots {
       s.vz *= k;
     }
     // One that is after a germ gets past the white cells: they are everywhere, and each of them was a shield for whoever stood behind it.
-    const past = s.kind !== "antibody" && s.target !== null && "germ" in s.target;
+    const past = s.kind !== "sickle" && s.target !== null && "germ" in s.target;
     const steps = Math.max(1, Math.ceil((speed * DT) / 1.2));
     for (let i = 0; i < steps; i++) {
       s.x += (s.vx * DT) / steps;
@@ -100,12 +100,12 @@ export class Shots {
         if (s.hit.has(t) || (past && !("germ" in t) && t.kind !== "twin")) continue;
         s.hit.add(t);
         if (s.kind === "acid" || s.kind === "clot") return this.end(s);
-        const cause = s.kind === "antibody" ? "antibody" : s.kind === "phage" ? "phages" : "attack";
-        match.strike(t, s.dmg, s.owner, cause, { x: s.vx / speed, y: s.vy / speed, z: s.vz / speed }, s.kind === "antibody" ? 7 : 2);
-        if (s.kind !== "antibody") return false;
+        const cause = s.kind === "sickle" ? "sickle" : s.kind === "phage" ? "phages" : "attack";
+        match.strike(t, s.dmg, s.owner, cause, { x: s.vx / speed, y: s.vy / speed, z: s.vz / speed }, s.kind === "sickle" ? 7 : 2);
+        if (s.kind !== "sickle") return false;
       }
       if (!s.back && match.space.clearance(s.where, s.x, s.y, s.z) < 0.15) {
-        if (s.kind !== "antibody") return this.end(s);
+        if (s.kind !== "sickle") return this.end(s);
         // It bounces home instead of sticking in a wall.
         s.back = true;
         s.life = 2.5;
@@ -121,13 +121,13 @@ export class Shots {
     if (s.kind === "acid") {
       const def = WEAPONS.acid;
       if (def.kind !== "blob") throw new Error("Acid is a blob");
-      match.emit({ e: "boom", kind: "acid", x: s.x, y: s.y, z: s.z, r: def.radius });
+      match.emit({ e: "boom", kind: "acid", by: s.owner.id, x: s.x, y: s.y, z: s.z, r: def.radius });
       for (const t of match.foesNear(s.owner, s, def.radius, s.where)) match.strike(t, s.dmg, s.owner, "acid", match.away(s, t), 9);
       this.clouds.push({ owner: s.owner, where: s.where, x: s.x, y: s.y, z: s.z, r: def.radius * 0.9, dps: def.cloud.dps * s.owner.power, left: def.cloud.seconds });
     } else if (s.kind === "clot") {
       const def = WEAPONS.clot;
       if (def.kind !== "net") throw new Error("Clot is a net");
-      match.emit({ e: "boom", kind: "clot", x: s.x, y: s.y, z: s.z, r: def.radius });
+      match.emit({ e: "boom", kind: "clot", by: s.owner.id, x: s.x, y: s.y, z: s.z, r: def.radius });
       for (const t of match.foesNear(s.owner, s, def.radius, s.where)) {
         match.strike(t, s.dmg, s.owner, "clot", null, 0);
         match.hold(t, def.hold);

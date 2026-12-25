@@ -1,6 +1,7 @@
 /*
  * A game, not a page. Whatever can be pressed is a living cell, whatever is said stands free on the picture with a thick outline, and there are no
- * panels. One colour, one meaning: lime is you, magenta an enemy, blue a teammate, orange is what to press and what burns, white is the immune system.
+ * panels. One colour, one meaning, in a match: lime is you and what you can do, magenta an enemy, blue a teammate, icy white the immune system, orange
+ * the fever. On the start screen and in the lobby orange is the one large button.
  */
 
 @font-face {
@@ -21,8 +22,8 @@
   --foe: #ff2e93;
   --mate: #39b6ff;
   --mate-text: #a4dcff;
-  --searching: #ffd23f;
-  --danger: #ff2146;
+  --body: #e6f8ff;
+  --fever: #ff7a1a;
   /* One hundredth of the height. Everything is measured in it, so the picture is the same on every screen. client/ui/markers.ts has it too. */
   --h: min(1vh, 0.62vw);
   --t: env(safe-area-inset-top, 0px);
@@ -134,7 +135,8 @@ h2,
 .word,
 .door,
 #left,
-#timer,
+#banner,
+#bodymap h2,
 #voice,
 #look-hint,
 #opening p,
@@ -707,93 +709,135 @@ input.tag:focus {
 #edge {
   position: absolute;
   inset: 0;
-}
-#flash {
-  opacity: 0;
-  background: radial-gradient(ellipse at center, transparent 52%, rgba(255, 33, 70, 0.62) 100%);
-}
-/* What the body knows, told by the border of the picture: still while hidden, a light that goes round while it searches, darkness that beats while it hunts. */
-#edge {
   overflow: hidden;
+}
+/* Nearly dead: dark, and no colour, because each colour is somebody. */
+#faint {
+  --low: 0;
+  position: absolute;
+  inset: 0;
+  opacity: calc(var(--low) * 0.55 + min(var(--low) * 100, 1) * 0.4);
+  background: radial-gradient(ellipse 50% 50% at center, transparent 42%, rgba(9, 1, 10, 0.6) 80%, rgba(9, 1, 10, 0.97) 124%);
+  animation: faint 0.62s ease-in-out infinite alternate;
+}
+@keyframes faint {
+  from {
+    transform: scale(1.18);
+  }
+}
+/* The border of the picture says what is happening to the player, and nobody reads it: a warm light from below, this organ will burn;
+   flames, it burns; ice, the immune system is after you. */
+#edge {
   opacity: 0;
   transition: opacity 0.35s;
 }
-#edge::before {
+#edge:not([data-edge="none"]) {
+  opacity: 1;
+}
+#edge::before,
+#edge::after {
+  content: "";
+  position: absolute;
+}
+#edge[data-edge="closing"] {
+  background: linear-gradient(to top, rgba(255, 122, 26, 0.72), rgba(255, 72, 0, 0.26) 11%, transparent 27%);
+}
+#edge[data-edge="burning"] {
+  background:
+    linear-gradient(to top, rgba(255, 88, 6, 0.75), rgba(232, 52, 10, 0.2) 14%, transparent 26%),
+    radial-gradient(ellipse 50% 50% at center, transparent 74%, rgba(255, 72, 0, 0.66) 116%);
+}
+/* Two rows of flames that pass each other and lick upwards. Each is one tile wider than the screen, so that moving it is all it takes. */
+#edge[data-edge="burning"]::before,
+#edge[data-edge="burning"]::after {
+  left: calc(-1 * var(--tile));
+  right: 0;
+  bottom: 0;
+  height: var(--tall);
+  background: var(--flames) left bottom / var(--tile) 100% repeat-x;
+  transform-origin: bottom;
+  animation:
+    drift var(--drift) linear infinite,
+    lick var(--lick) ease-in-out infinite alternate;
+}
+#edge[data-edge="burning"]::before {
+  --tile: 520px;
+  --tall: min(20%, 44vw);
+  --flames: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='480' height='120' viewBox='0 0 480 120' preserveAspectRatio='none'%3E%3ClinearGradient id='g' x1='0' y1='0' x2='0' y2='120' gradientUnits='userSpaceOnUse'%3E%3Cstop offset='0' stop-color='%23d92d08' stop-opacity='.55'/%3E%3Cstop offset='.5' stop-color='%23d92d08'/%3E%3Cstop offset='1' stop-color='%23ff5a0a'/%3E%3C/linearGradient%3E%3Cpath d='M0 120V100H480V120ZM-63 120C-63 82 -33 70 -38 29C-30 66 1 79 0 120ZM-40 120C-40 103 -7 98 3 81C-1 96 28 102 27 120ZM23 120C23 99 48 93 68 71C55 91 72 98 71 120ZM53 120C53 71 80 56 83 4C84 51 110 68 108 120ZM107 120C107 99 137 93 126 71C139 91 173 98 172 120ZM138 120C138 85 178 74 195 36C186 70 220 82 218 120ZM199 120C199 78 223 65 231 20C227 60 248 75 247 120ZM233 120C233 96 256 89 259 63C260 86 281 94 280 120ZM271 120C271 79 312 67 337 23C322 62 353 77 351 120ZM308 120C308 87 347 77 373 42C357 73 387 85 385 120ZM378 120C378 107 401 103 392 89C402 101 428 106 427 120ZM417 120C417 82 447 70 442 29C450 66 481 79 480 120ZM440 120C440 103 473 98 483 81C479 96 508 102 507 120ZM503 120C503 99 528 93 548 71C535 91 552 98 551 120Z' fill='url(%23g)'/%3E%3C/svg%3E");
+  --drift: 4.3s;
+  --lick: 0.53s;
+  opacity: 0.8;
+}
+#edge[data-edge="burning"]::after {
+  --tile: 370px;
+  --tall: min(12%, 28vw);
+  --flames: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='480' height='120' viewBox='0 0 480 120' preserveAspectRatio='none'%3E%3ClinearGradient id='g' x1='0' y1='0' x2='0' y2='120' gradientUnits='userSpaceOnUse'%3E%3Cstop offset='0' stop-color='%23ff6a12' stop-opacity='.55'/%3E%3Cstop offset='.5' stop-color='%23ff6a12'/%3E%3Cstop offset='1' stop-color='%23ff9430'/%3E%3C/linearGradient%3E%3Cpath d='M0 120V100H480V120ZM-77 120C-77 98 -44 92 -18 69C-36 89 -14 97 -15 120ZM-41 120C-41 107 -6 103 9 89C1 102 31 106 29 120ZM4 120C4 71 26 56 17 4C27 50 52 68 51 120ZM50 120C50 87 76 77 81 41C81 73 105 85 104 120ZM71 120C71 108 102 104 94 91C105 102 138 107 137 120ZM113 120C113 88 139 78 162 44C146 75 162 86 161 120ZM161 120C161 92 184 84 211 54C191 81 204 90 203 120ZM182 120C182 103 212 98 224 80C218 96 243 102 242 120ZM224 120C224 86 255 75 267 38C261 71 287 83 286 120ZM275 120C275 96 301 88 286 62C303 85 334 94 333 120ZM315 120C315 106 344 102 369 87C352 100 371 105 370 120ZM339 120C339 75 369 61 364 12C372 55 404 71 402 120ZM369 120C369 96 403 89 421 63C411 86 438 94 437 120ZM403 120C403 98 436 92 462 69C444 89 466 97 465 120ZM439 120C439 107 474 103 489 89C481 102 511 106 509 120ZM484 120C484 71 506 56 497 4C507 50 532 68 531 120Z' fill='url(%23g)'/%3E%3C/svg%3E");
+  --drift: 2.6s;
+  --lick: 0.37s;
+  animation-direction: reverse, alternate;
+}
+#edge[data-edge="hunted"] {
+  transition-duration: 0.12s;
+}
+/* Ferns of ice that grow in from all four sides, and then stand. Nothing beats: a beat would read as being hit. */
+#edge[data-edge="hunted"]::before {
+  inset: 0;
+  border: min(15vmin, 112px) solid transparent;
+  border-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='520' height='520' viewBox='0 0 520 520'%3E%3Cg id='s'%3E%3Cpath fill='%23cfe8ff' fill-opacity='.72' d='M-56 3L-26 45L-48 -3ZM-42 0L-33 49L-32 -0ZM-26 3L-9 21L-16 -3ZM-6 -2L-23 52L4 2ZM4 -4L4 17L21 4ZM18 2L33 28L29 -2ZM27 4L47 22L40 -4ZM39 0L51 71L54 -0ZM57 3L89 53L73 -3ZM72 2L100 54L81 -2ZM92 -2L80 30L100 2ZM107 -1L108 70L121 1ZM122 3L147 40L137 -3ZM132 2L153 51L147 -2ZM143 -4L105 60L155 4ZM156 3L170 13L164 -3ZM164 5L192 29L178 -5ZM180 -1L178 45L192 1ZM192 -5L150 62L204 5ZM203 3L217 16L218 -3ZM216 -4L197 54L232 4ZM224 4L259 65L242 -4ZM242 3L274 43L251 -3ZM252 1L273 75L261 -1ZM264 3L294 45L272 -3ZM278 0L287 49L288 -0ZM294 3L311 21L304 -3ZM314 -2L297 52L324 2ZM324 -4L324 17L341 4ZM338 2L353 28L349 -2ZM347 4L367 22L360 -4ZM359 0L371 71L374 -0ZM377 3L409 53L393 -3ZM392 2L420 54L401 -2ZM412 -2L400 30L420 2ZM427 -1L428 70L441 1ZM442 3L467 40L457 -3ZM452 2L473 51L467 -2ZM463 -4L425 60L475 4ZM476 3L490 13L484 -3ZM484 5L512 29L498 -5ZM500 -1L498 45L512 1ZM512 -5L470 62L524 5ZM523 3L537 16L538 -3ZM536 -4L517 54L552 4ZM-6 11L80 46L6 -11ZM-11 7L55 88L11 -7ZM-1 10L69 10L1 -10ZM-10 1L9 63L10 -1Z'/%3E%3Cpath fill='%23eef8ff' d='M0 0H520V9H0Z'/%3E%3Cpath d='M-34 0L-62 34M3 0L10 46M43 0L57 61M101 0L69 33M145 0L112 55M199 0L144 62M241 0L234 76M286 0L258 34M323 0L330 46M363 0L377 61M421 0L389 33M465 0L432 55M519 0L464 62M0 0L86 86M0 0L82 25M0 0L28 86' stroke='%23f4fbff' stroke-width='3' stroke-opacity='1' stroke-linecap='round' fill='none'/%3E%3Cpath d='M5 15L23 25M5 15L-14 28M7 31L20 37M7 31L-2 41M47 15L75 23M47 15L25 32M50 31L71 37M50 31L35 45M54 46L67 50M54 46L44 54M90 11L95 30M90 11L73 7M80 22L84 34M80 22L69 18M137 14L152 36M137 14L105 15M128 27L136 43M128 27L111 29M120 41L125 53M120 41L107 40M190 10L200 42M190 10L149 5M180 21L191 51M180 21L145 19M171 31L181 58M171 31L153 30M162 42L167 55M162 42L143 40M153 52L156 65M153 52L140 48M240 15L270 38M240 15L218 28M238 30L258 49M238 30L215 38M237 46L251 59M237 46L217 52M235 61L243 69M235 61L224 69M277 11L283 30M277 11L258 9M267 23L271 34M267 23L255 20M325 15L343 25M325 15L306 28M327 31L340 37M327 31L318 41M367 15L395 23M367 15L345 32M370 31L391 37M370 31L355 45M374 46L387 50M374 46L364 54M410 11L415 30M410 11L393 7M400 22L404 34M400 22L389 18M457 14L472 36M457 14L425 15M448 27L456 43M448 27L431 29M440 41L445 53M440 41L427 40M510 10L520 42M510 10L469 5M500 21L511 51M500 21L465 19M491 31L501 58M491 31L473 30M482 42L487 55M482 42L463 40M473 52L476 65M473 52L460 48M560 15L590 38M560 15L538 28M558 30L578 49M558 30L535 38M557 46L571 59M557 46L537 52M555 61L563 69M555 61L544 69M10 10L60 3M10 10L-6 60M19 19L74 5M19 19L11 60M29 29L60 21M29 29L23 61M38 38L70 31M38 38L25 75M48 48L73 39M48 48L43 71M58 58L75 51M58 58L55 82M67 67L82 66M67 67L65 82M77 77L88 75M77 77L74 90M14 4L39 -21M14 4L23 40M27 8L47 -7M27 8L31 33M41 13L59 -4M41 13L47 32M55 17L70 4M55 17L57 35M69 21L77 14M69 21L71 34M5 14L36 20M5 14L-22 52M9 29L37 38M9 29L-4 50M14 43L34 46M14 43L-7 63M19 57L38 62M19 57L5 71M23 71L35 73M23 71L14 81' stroke='%23f4fbff' stroke-width='1.8' stroke-opacity='0.95' stroke-linecap='round' fill='none'/%3E%3Cpath d='M12 19L17 16M12 19L12 25M-5 22L-5 28M-5 22L-11 19M61 19L67 13M61 19L64 27M37 23L38 31M37 23L29 20M62 34L68 30M62 34L64 40M43 38L44 44M43 38L36 37M93 21L98 23M93 21L89 25M79 8L75 12M79 8L77 4M146 27L154 28M146 27L143 35M118 15L113 23M118 15L112 7M132 34L137 35M132 34L129 39M117 29L114 33M117 29L113 25M195 25L204 27M195 25L189 33M164 7L156 16M164 7L158 -4M187 41L197 44M187 41L182 49M165 20L159 28M165 20L160 11M178 49L187 52M178 49L174 56M164 31L161 35M164 31L161 26M153 41L149 45M153 41L150 36M252 24L263 21M252 24L251 36M227 23L226 30M227 23L220 20M248 40L256 38M248 40L246 48M229 34L227 41M229 34L223 29M242 51L248 50M242 51L242 57M226 49L224 55M226 49L221 46M279 18L284 20M279 18L275 23M266 10L262 14M266 10L264 5M332 19L337 16M332 19L332 25M315 22L315 28M315 22L309 19M381 19L387 13M381 19L384 27M357 23L358 31M357 23L349 20M382 34L388 30M382 34L384 40M363 38L364 44M363 38L356 37M413 21L418 23M413 21L409 25M399 8L395 12M399 8L397 4M466 27L474 28M466 27L463 35M438 15L433 23M438 15L432 7M452 34L457 35M452 34L449 39M437 29L434 33M437 29L433 25M515 25L524 27M515 25L509 33M484 7L476 16M484 7L478 -4M507 41L517 44M507 41L502 49M485 20L479 28M485 20L480 11M498 49L507 52M498 49L494 56M484 31L481 35M484 31L481 26M473 41L469 45M473 41L470 36M547 23L546 30M547 23L540 20M549 34L547 41M549 34L543 29M546 49L544 55M546 49L541 46M33 7L40 -7M33 7L43 18M-1 44L9 56M-1 44L-16 49M47 12L53 -4M47 12L60 23M16 34L25 43M16 34L5 39M40 26L44 17M40 26L48 32M27 41L34 48M27 41L18 45M50 36L54 27M50 36L57 42M33 53L40 62M33 53L22 56M57 44L60 37M57 44L64 49M45 63L49 68M45 63L38 65M67 54L68 49M67 54L71 57M56 69L62 74M56 69L50 73M27 -9L25 -19M27 -9L37 -7M19 23L29 27M19 23L11 31M34 3L34 -4M34 3L41 5M29 24L36 27M29 24L24 29M53 2L52 -6M53 2L60 3M45 24L50 25M45 24L41 28M62 11L61 5M62 11L68 12M56 25L61 27M56 25L52 28M18 17L25 10M18 17L22 25M-7 30L-2 43M-7 30L-20 30M28 35L35 30M28 35L30 44M-0 43L3 50M-0 43L-8 43M24 44L29 40M24 44L27 50M4 52L5 61M4 52L-5 51M30 60L35 56M30 60L32 66M12 63L13 69M12 63L6 62' stroke='%23f4fbff' stroke-width='1.1' stroke-opacity='0.85' stroke-linecap='round' fill='none'/%3E%3C/g%3E%3Cuse href='%23s' transform='rotate(90 260 260)'/%3E%3Cuse href='%23s' transform='rotate(180 260 260)'/%3E%3Cuse href='%23s' transform='rotate(270 260 260)'/%3E%3C/svg%3E") 100 round;
+  animation: creep 0.55s ease-out;
+}
+#edge[data-edge="hunted"]::after {
+  inset: 0;
+  background: radial-gradient(ellipse 50% 50% at center, transparent 64%, rgba(176, 214, 255, 0.5) 100%, rgba(232, 244, 255, 0.92) 134%);
+  animation: creep 0.55s ease-out;
+}
+@keyframes drift {
+  to {
+    translate: var(--tile) 0;
+  }
+}
+@keyframes lick {
+  to {
+    scale: 1 1.28;
+  }
+}
+@keyframes creep {
+  from {
+    transform: scale(1.3);
+  }
+}
+
+/* A hit, short and from the border. Who it was is told by colour and by shape: claws, a germ; a cold burst, the body; a wave from below, the fever. */
+#flash {
+  opacity: 0;
+}
+#flash::before {
   content: "";
   position: absolute;
   inset: 0;
 }
-/* The four sides light up one after the other. One light that turns would be a picture far larger than the screen, too much for a phone. */
-#edge i {
-  position: absolute;
-  inset: 0;
-  display: none;
-  opacity: 0.12;
-  animation: sweep 3.4s linear infinite;
+#flash:not([data-by="body"], [data-by="fever"])::before {
+  --claws: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100' viewBox='0 0 100 100'%3E%3Cpath fill='%23ff2e93' stroke='%23ffd0e6' stroke-width='.8' d='M46 0Q63 40 100 62Q75 29 46 0ZM20 8Q44 61 94 92Q60 47 20 8ZM4 40Q21 79 58 100Q33 68 4 40Z'/%3E%3C/svg%3E");
+  --size: min(44vmin, 38vw);
+  background:
+    var(--claws) right -2% top 18% / var(--size) var(--size) no-repeat,
+    var(--claws) left -2% top 46% / var(--size) var(--size) no-repeat,
+    radial-gradient(ellipse 50% 50% at center, transparent 70%, rgba(255, 46, 147, 0.7) 122%);
 }
-#edge[data-edge="noticed"] {
-  opacity: 1;
+#flash[data-by="body"]::before {
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 200' preserveAspectRatio='none'%3E%3Cpath fill='%239fd4ff' fill-opacity='.85' d='M2 -2L14 17L10 -2ZM20 -2L30 19L25 -2ZM31 -2L41 16L40 -2ZM41 -2L48 11L49 -2ZM56 -2L65 27L62 -2ZM71 -2L76 10L80 -2ZM83 -2L86 9L88 -2ZM96 -2L101 27L106 -2ZM113 -2L113 44L121 -2ZM127 -2L124 43L136 -2ZM145 -2L145 12L152 -2ZM155 -2L151 24L162 -2ZM169 -2L158 38L176 -2ZM181 -2L178 14L187 -2ZM204 1L193 10L204 11ZM204 13L184 23L204 18ZM204 28L167 43L204 33ZM204 37L158 54L204 43ZM204 52L183 60L204 58ZM204 64L185 70L204 70ZM204 79L184 84L204 84ZM204 94L172 99L204 102ZM204 111L159 111L204 119ZM204 123L176 123L204 129ZM204 133L182 132L204 139ZM204 142L188 142L204 149ZM204 153L184 151L204 160ZM204 166L159 153L204 172ZM204 178L193 178L204 186ZM197 202L185 182L191 202ZM185 202L164 159L178 202ZM174 202L162 182L164 202ZM160 202L151 183L153 202ZM148 202L139 174L141 202ZM132 202L126 184L124 202ZM121 202L114 172L112 202ZM105 202L100 160L96 202ZM89 202L87 183L82 202ZM76 202L76 167L67 202ZM61 202L67 156L53 202ZM46 202L53 165L40 202ZM33 202L35 182L25 202ZM18 202L30 163L9 202ZM-2 199L41 174L-2 189ZM-2 183L20 171L-2 176ZM-2 171L41 152L-2 161ZM-2 158L17 149L-2 149ZM-2 147L15 140L-2 139ZM-2 135L17 128L-2 127ZM-2 120L26 114L-2 112ZM-2 106L38 101L-2 98ZM-2 95L11 93L-2 90ZM-2 85L26 85L-2 79ZM-2 77L13 75L-2 69ZM-2 62L43 68L-2 57ZM-2 50L32 56L-2 44ZM-2 35L23 40L-2 27ZM-2 26L12 27L-2 18ZM-2 10L13 12L-2 0Z'/%3E%3Cpath fill='%23f4fbff' d='M2 -2L12 12L10 -2ZM20 -2L28 14L25 -2ZM31 -2L39 12L40 -2ZM41 -2L47 8L49 -2ZM56 -2L63 20L62 -2ZM71 -2L76 7L80 -2ZM83 -2L86 7L88 -2ZM96 -2L101 20L106 -2ZM113 -2L114 32L121 -2ZM127 -2L126 32L136 -2ZM145 -2L146 8L152 -2ZM155 -2L153 17L162 -2ZM169 -2L162 28L176 -2ZM181 -2L179 10L187 -2ZM204 1L196 9L204 11ZM204 13L189 21L204 18ZM204 28L176 40L204 33ZM204 37L170 50L204 43ZM204 52L188 58L204 58ZM204 64L189 69L204 70ZM204 79L189 83L204 84ZM204 94L180 98L204 102ZM204 111L170 112L204 119ZM204 123L183 123L204 129ZM204 133L187 134L204 139ZM204 142L191 143L204 149ZM204 153L189 153L204 160ZM204 166L171 158L204 172ZM204 178L195 179L204 186ZM197 202L188 187L191 202ZM185 202L169 170L178 202ZM174 202L164 187L164 202ZM160 202L153 188L153 202ZM148 202L140 181L141 202ZM132 202L126 189L124 202ZM121 202L115 179L112 202ZM105 202L100 171L96 202ZM89 202L87 187L82 202ZM76 202L75 176L67 202ZM61 202L64 168L53 202ZM46 202L51 175L40 202ZM33 202L34 187L25 202ZM18 202L26 173L9 202ZM-2 199L30 179L-2 189ZM-2 183L14 173L-2 176ZM-2 171L30 156L-2 161ZM-2 158L12 150L-2 149ZM-2 147L11 141L-2 139ZM-2 135L13 129L-2 127ZM-2 120L19 114L-2 112ZM-2 106L28 101L-2 98ZM-2 95L8 93L-2 90ZM-2 85L19 84L-2 79ZM-2 77L9 74L-2 69ZM-2 62L31 66L-2 57ZM-2 50L23 54L-2 44ZM-2 35L17 38L-2 27ZM-2 26L9 25L-2 18ZM-2 10L10 10L-2 0Z'/%3E%3C/svg%3E") center / 100% 100% no-repeat,
+    radial-gradient(ellipse 50% 50% at center, transparent 72%, rgba(190, 226, 255, 0.72) 124%);
 }
-#edge[data-edge="noticed"] i {
-  display: block;
+#flash[data-by="fever"]::before {
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 100' preserveAspectRatio='none'%3E%3Cpath fill='none' stroke='%23b51c04' stroke-width='8' stroke-opacity='0.65' d='M-25 26q12.5 -13 25 0t25 0t25 0t25 0t25 0t25 0t25 0t25 0t25 0t25 0'/%3E%3Cpath fill='none' stroke='%23ff9430' stroke-width='4' stroke-opacity='0.65' d='M-25 24q12.5 -13 25 0t25 0t25 0t25 0t25 0t25 0t25 0t25 0t25 0t25 0'/%3E%3Cpath fill='none' stroke='%23b51c04' stroke-width='11' stroke-opacity='0.9' d='M-13 52q12.5 -13 25 0t25 0t25 0t25 0t25 0t25 0t25 0t25 0t25 0t25 0'/%3E%3Cpath fill='none' stroke='%23ff9430' stroke-width='7' stroke-opacity='0.9' d='M-13 50q12.5 -13 25 0t25 0t25 0t25 0t25 0t25 0t25 0t25 0t25 0t25 0'/%3E%3Cpath fill='none' stroke='%23b51c04' stroke-width='15' stroke-opacity='1' d='M-25 80q12.5 -13 25 0t25 0t25 0t25 0t25 0t25 0t25 0t25 0t25 0t25 0'/%3E%3Cpath fill='none' stroke='%23ff9430' stroke-width='11' stroke-opacity='1' d='M-25 78q12.5 -13 25 0t25 0t25 0t25 0t25 0t25 0t25 0t25 0t25 0t25 0'/%3E%3C/svg%3E") bottom / 100% min(30%, 52vw) no-repeat,
+    linear-gradient(to top, rgba(255, 90, 10, 0.7), transparent 32%);
+  animation: rise 0.6s ease-out infinite;
 }
-#edge i:nth-child(1) {
-  bottom: 72%;
-  background: linear-gradient(to bottom, rgba(255, 210, 63, 0.92), transparent);
-}
-#edge i:nth-child(2) {
-  left: 83%;
-  background: linear-gradient(to left, rgba(255, 210, 63, 0.92), transparent);
-  animation-delay: -2.55s;
-}
-#edge i:nth-child(3) {
-  top: 72%;
-  background: linear-gradient(to top, rgba(255, 210, 63, 0.92), transparent);
-  animation-delay: -1.7s;
-}
-#edge i:nth-child(4) {
-  right: 83%;
-  background: linear-gradient(to right, rgba(255, 210, 63, 0.92), transparent);
-  animation-delay: -0.85s;
-}
-#edge[data-edge="hunted"] {
-  opacity: 1;
-  transition-duration: 0.12s;
-}
-#edge[data-edge="hunted"]::before {
-  inset: -6%;
-  background: radial-gradient(ellipse 50% 50% at center, transparent 62%, rgba(110, 0, 24, 0.72) 88%, rgba(12, 2, 18, 0.96) 112%);
-  animation: beat 0.62s ease-out infinite;
-}
-#edge[data-edge="burning"] {
-  opacity: 1;
-}
-#edge[data-edge="burning"]::before {
-  background: linear-gradient(to top, rgba(255, 106, 26, 0.72), transparent 46%), radial-gradient(ellipse 50% 50% at center, transparent 74%, rgba(255, 106, 26, 0.6) 118%);
-  animation: beat 1.3s ease-in-out infinite alternate;
-}
-#edge[data-edge="medicine"] {
-  opacity: 1;
-}
-#edge[data-edge="medicine"]::before {
-  background: radial-gradient(ellipse 50% 50% at center, transparent 66%, rgba(150, 240, 255, 0.72) 118%);
-}
-@keyframes sweep {
-  0%,
-  50%,
-  100% {
-    opacity: 0.12;
-  }
-  25% {
-    opacity: 0.9;
-  }
-}
-@keyframes beat {
-  0% {
-    transform: scale(0.95);
-  }
-  100% {
-    transform: scale(1.06);
+@keyframes rise {
+  from {
+    transform: translateY(12%);
   }
 }
 
@@ -837,19 +881,63 @@ input.tag:focus {
   opacity: 0.8;
 }
 
-#timer {
+/* What lasts for a while, and how much longer. */
+#banner {
+  --c: var(--you);
   position: absolute;
   left: 50%;
-  top: calc(var(--t) + 2 * var(--h));
+  top: calc(var(--t) + 2.6 * var(--h));
+  width: max-content;
+  max-width: 74vw;
   translate: -50% 0;
-  font-size: calc(9 * var(--h));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0 calc(1.3 * var(--h));
+  color: var(--c);
+  font-size: calc(5.4 * var(--h));
   font-weight: 900;
-  line-height: 1;
-  color: var(--press);
-  transition: font-size 0.3s var(--out);
+  line-height: 1.1;
+  transform-origin: 50% 0;
 }
-#timer.large {
-  font-size: calc(15 * var(--h));
+#banner:is([data-kind="closing"], [data-kind="burning"]) {
+  --c: var(--fever);
+}
+#banner[data-kind="hunted"] {
+  --c: var(--body);
+}
+#banner i {
+  display: grid;
+  place-items: center;
+  width: 1.45em;
+  height: 1.45em;
+  border-radius: 50%;
+  background: var(--c);
+  color: var(--ink);
+  box-shadow: 0 0 0 calc(0.5 * var(--h)) var(--ink);
+}
+#banner i .icon {
+  width: 1.05em;
+  height: 1.05em;
+}
+#banner b {
+  font-weight: 900;
+}
+#banner b + b {
+  font-size: 1.4em;
+  /* It beats in the last seconds, away from the words before it. */
+  transform-origin: 0 60%;
+}
+#banner span {
+  flex-basis: 100%;
+  margin-top: 0.2em;
+  color: var(--white);
+  font-size: max(16px, 0.62em);
+  text-align: center;
+}
+#banner :is(b, span):empty {
+  display: none;
 }
 #voice {
   position: absolute;
@@ -863,9 +951,9 @@ input.tag:focus {
   line-height: 1.05;
   animation: say 0.24s var(--out);
 }
-/* Under the countdown while there is one. */
-#timer:not([hidden]) ~ #voice {
-  top: calc(var(--t) + 18 * var(--h));
+/* Under the banner while there is one. */
+#banner:not([hidden]) ~ #voice {
+  top: calc(var(--t) + 19.5 * var(--h));
 }
 #voice b {
   display: block;
@@ -884,17 +972,7 @@ input.tag:focus {
 #voice[data-kind="news"] b {
   font-size: calc(4.6 * var(--h));
 }
-#voice[data-kind="noticed"] b {
-  color: var(--searching);
-  font-size: calc(8 * var(--h));
-}
-#voice[data-kind="hunted"] b {
-  color: var(--danger);
-  -webkit-text-stroke: 0.2em var(--white);
-  font-size: calc(14 * var(--h));
-}
 #voice[data-kind="danger"] b {
-  color: var(--press);
   font-size: calc(9 * var(--h));
 }
 #voice[data-kind="kill"] b {
@@ -945,7 +1023,7 @@ kbd {
   display: none;
 }
 
-/* What to do. With keys it is the key and one word, for a thumb it is the one orange cell. */
+/* What to do. With keys it is the key and one word, for a thumb it is the one lime cell. */
 #btn-act {
   position: absolute;
   left: 50%;
@@ -975,14 +1053,29 @@ kbd {
   font-size: calc(4.4 * var(--h));
 }
 #btn-act:is([data-tone="main"], [data-tone="urgent"]) kbd {
-  background: var(--press);
+  background: var(--you);
 }
 #btn-act[data-tone="quiet"] {
   scale: 0.72;
   opacity: 0.85;
 }
+#btn-act[data-tone="urgent"]:not(.busy) {
+  animation: point 0.4s ease-in-out infinite alternate;
+}
 #btn-act[data-tone="urgent"] .name {
-  color: var(--press);
+  color: var(--you);
+}
+/* It is at it, and says so. Fainter than before it looked switched off, and people pressed again. */
+#btn-act.busy kbd {
+  visibility: hidden;
+}
+#btn-act.busy .name {
+  animation: at-it 0.7s ease-in-out infinite alternate;
+}
+@keyframes at-it {
+  from {
+    opacity: 0.65;
+  }
 }
 #btn-act.off {
   opacity: 0;
@@ -1046,33 +1139,19 @@ kbd {
   --fill: var(--foe);
 }
 /* A name is there until its owner has used the thing once, and again while it is being explained. The key stays. */
-#hud .known:not(.pointed, .fresh) .name,
+#hud .known:not(.pointed, .loaded, .chasing) .name,
 .later:not(.pointed),
 .needle :is(#btn-attack, #btn-trait, #btn-dash, #left, #body),
 .watching :is(#btn-act, #btn-attack, #btn-trait, #btn-dash, #stick) {
   visibility: hidden;
 }
-#btn-attack:not(.pointed, .fresh) .name {
+/* What one has found keeps its name: a lightning bolt in place of the attack said nothing to anybody. */
+#btn-attack:not(.pointed, .loaded, .chasing) .name {
   visibility: hidden;
 }
+/* Not "visible": the name went on floating there while the button itself was hidden. */
 .touch #btn-attack:not(.known) .name {
-  visibility: visible;
-}
-#btn-attack.fresh .name {
-  animation: once 3s forwards;
-}
-@keyframes once {
-  0%,
-  85% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 0;
-  }
-}
-/* A mouse has its own button to attack with. The cell is only there to show what one has found. */
-:root:not(.touch) #btn-attack:not(.loaded, .pointed) {
-  visibility: hidden;
+  visibility: inherit;
 }
 /* Still filling up again. */
 #hud .waiting {
@@ -1148,7 +1227,7 @@ kbd {
   --s: 14;
 }
 .touch #btn-act {
-  --fill: var(--press);
+  --fill: #86b80d;
   left: auto;
   right: calc(var(--r) + 35 * var(--h));
   bottom: calc(var(--b) + 5 * var(--h));
@@ -1172,13 +1251,13 @@ kbd {
   font-size: max(13px, calc(3.3 * var(--h)));
   color: var(--white);
 }
+/* It still works, and is still lime. Purple looked like another button, or like one that is switched off. */
 .touch #btn-act[data-tone="quiet"] {
-  --fill: var(--cell);
+  --fill: rgba(28, 11, 38, 0.35);
   scale: 1;
   opacity: 1;
-}
-.touch #btn-act[data-tone="urgent"] {
-  --fill: var(--danger);
+  background: var(--fill);
+  box-shadow: inset 0 0 0 calc(0.8 * var(--h)) rgba(196, 242, 42, 0.85);
 }
 .touch #btn-act.off {
   opacity: 0;
@@ -1200,6 +1279,15 @@ kbd {
   inset: 0;
   background: radial-gradient(circle at 50% 45%, rgba(56, 24, 77, 0.8), rgba(28, 11, 38, 0.95));
 }
+#bodymap h2 {
+  position: absolute;
+  left: calc(var(--l) + 4 * var(--h));
+  top: calc(var(--t) + 4 * var(--h));
+  width: max-content;
+  font-size: max(20px, calc(5.4 * var(--h)));
+  font-weight: 900;
+  line-height: 1.1;
+}
 #bodymap canvas {
   position: absolute;
   left: 50%;
@@ -1209,7 +1297,7 @@ kbd {
   max-width: 100vw;
   translate: -50% 0;
 }
-.map-open :is(#btn-act, #btn-attack, #btn-trait, #btn-dash, #left, #voice, #timer, #body, #marks, #look-hint) {
+.map-open :is(#btn-act, #btn-attack, #btn-trait, #btn-dash, #left, #voice, #banner, #edge, #body, #marks, #look-hint) {
   visibility: hidden;
 }
 .organ {
@@ -1230,13 +1318,13 @@ kbd {
 .organ small {
   flex-basis: 100%;
   font-size: max(14px, 0.62em);
-  color: var(--press);
+  color: var(--fever);
 }
 .organ small:empty {
   display: none;
 }
 .organ[data-state="closed"] b {
-  color: var(--press);
+  color: var(--fever);
 }
 @media (hover: hover) {
   .organ:hover b {
@@ -1562,15 +1650,17 @@ kbd {
     width: calc(11 * var(--h));
     height: calc(19 * var(--h));
   }
-  #voice,
-  #timer:not([hidden]) ~ #voice {
-    top: calc(var(--t) + 17 * var(--h));
+  /* Under the small body, which is as wide as a third of the screen. */
+  #banner {
+    top: calc(var(--t) + 23 * var(--h));
+    max-width: 92vw;
+    font-size: calc(4.6 * var(--h));
   }
-  #timer.large {
-    font-size: calc(12 * var(--h));
+  #voice {
+    top: calc(var(--t) + 23 * var(--h));
   }
-  #voice[data-kind="hunted"] b {
-    font-size: calc(10.5 * var(--h));
+  #banner:not([hidden]) ~ #voice {
+    top: calc(var(--t) + 36 * var(--h));
   }
   #voice b,
   #voice[data-kind="kill"] b {
@@ -1629,15 +1719,17 @@ kbd {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  #edge i {
-    opacity: 0.6;
-  }
-  #edge i,
   #edge::before,
+  #edge::after,
+  #faint,
+  #btn-act.busy .name,
   .pointed,
   #voice,
   #notice {
     animation: none !important;
+  }
+  #flash[data-by="fever"] {
+    display: none;
   }
   .cell,
   #body {

@@ -2,18 +2,20 @@ import * as THREE from "three";
 import { TRAIT } from "../../shared/rules.ts";
 import { WEAPONS } from "../../shared/items.ts";
 import { makeRng, type V3 } from "../../shared/math.ts";
-import type { Burst, Side } from "../state.ts";
+import type { Burst, Doer, Side } from "../state.ts";
 import { ball } from "./ball.ts";
 import { lin, shader } from "./shaders.ts";
-import { SIDE_HEX } from "./shots-view.ts";
+import { BODY_HEX, SIDE_HEX } from "./shots-view.ts";
 
 /**
  * Every short-lived effect. All motion is worked out on the graphics card from a birth time, so the CPU only writes
  * when something happens. Five pools, one draw each: sprites, membrane flaps, pressure shells, strands, lightning.
  * Water this small is thick as syrup: everything stops quickly and drifts, nothing falls.
+ * What a germ throws or leaves is in its side's colour, whatever it is made of; only the body's own doing is white.
+ * Nothing may hide the fight: whatever is right before the lens thins out, and what is over goes quickly.
  */
 
-const SHAPE = { drop: 0, spark: 1, ring: 2, puff: 3, spore: 4, mote: 5, cross: 6, flash: 7, glint: 8 } as const;
+const SHAPE = { drop: 0, spark: 1, ring: 2, puff: 3, spore: 4, mote: 5, cross: 6, flash: 7, glint: 8, shard: 9 } as const;
 const STRAND = { lash: 0, sprout: 1, fibrin: 2 } as const;
 
 const acidCloud = WEAPONS.acid.kind === "blob" ? WEAPONS.acid.cloud.seconds : 3;
@@ -87,7 +89,7 @@ void main() {
   vec3 p = aPos.xyz + aVel.xyz * (1.0 - exp(-drag * age)) / drag;
   float grow = 1.0 - (1.0 - k) * (1.0 - k) * (1.0 - k);
   float size = mix(aSize.x, aSize.y, grow);
-  if (shape != 2 && shape != 7) p += vec3(sin(age * 2.3 + seed * 40.0), sin(age * 1.9 + seed * 71.0), sin(age * 2.7 + seed * 23.0)) * 0.28 * min(age, 1.0);
+  if (shape != 2 && shape != 7 && shape != 9) p += vec3(sin(age * 2.3 + seed * 40.0), sin(age * 1.9 + seed * 71.0), sin(age * 2.7 + seed * 23.0)) * 0.28 * min(age, 1.0);
   vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]), up = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
   if (shape == 1) {
     // A spark is drawn out along its flight, and shortens as the water stops it.
@@ -98,11 +100,17 @@ void main() {
     along = len > 1e-4 ? along / len : right;
     vec3 side = cross(along, toEye);
     p += along * position.x * (size + len * 0.07) + side * position.y * size * 0.42;
+  } else if (shape == 9) {
+    // A shard points the way it flew, and keeps its length when the water has stopped it.
+    vec3 toEye = normalize(uCam - p);
+    vec3 along = aVel.xyz - toEye * dot(aVel.xyz, toEye);
+    along = length(along) > 1e-4 ? normalize(along) : right;
+    p += along * position.x * size + cross(along, toEye) * position.y * size * 0.3;
   } else {
     p += (right * position.x + up * position.y) * size;
   }
   vUv = position.xy; vK = k; vShape = shape; vSeed = seed; vColor = aColor.rgb; vWorld = p;
-  vAlpha = aColor.a * smoothstep(0.0, 0.06, k) * (1.0 - smoothstep(shape == 3 ? 0.45 : 0.65, 1.0, k)) * smoothstep(0.5, 3.0, distance(uCam, p));
+  vAlpha = aColor.a * smoothstep(0.0, 0.06, k) * (1.0 - smoothstep(shape == 3 ? 0.45 : 0.65, 1.0, k)) * smoothstep(2.5, 9.0, distance(uCam, p));
   if (shape == 2 || shape == 7) vAlpha = aColor.a * (1.0 - k) * (1.0 - k * 0.3);
   // Big soft things between the lens and the player thin out: a burst must never blind.
   if (shape == 3 || shape == 7) {
@@ -140,12 +148,18 @@ void main() {
     col *= 0.65 + 0.7 * n + 0.22 * vUv.y;
   } else if (vShape == 4) {
     a = 1.0 - smoothstep(0.75, 1.0, r);
-    col = mix(vColor * 0.35 + vec3(0.75, 0.72, 0.6), vColor * 1.25, smoothstep(0.35, 0.6, r));
+    col = vColor * mix(0.4, 1.3, smoothstep(0.35, 0.6, r));
   } else if (vShape == 5) {
     a = pow(1.0 - r, 1.7); add = pow(1.0 - r, 3.0) * 0.8; col *= 1.2;
   } else if (vShape == 8) {
     float glint = max(0.0, 1.0 - pow(abs(vUv.x), 0.45) - pow(abs(vUv.y), 0.45));
     a = smoothstep(0.0, 0.25, glint); add = glint * 1.6 + pow(1.0 - r, 3.0) * 0.4;
+  } else if (vShape == 9) {
+    // A sliver of ice: sharp, longer at the outer end, one face bright and one cold, so that it shows against light and dark alike.
+    float edge = (vUv.x > -0.35 ? (1.0 - vUv.x) / 1.35 : (vUv.x + 1.0) / 0.65) - abs(vUv.y);
+    a = smoothstep(0.0, fwidth(edge) + 0.02, edge);
+    col *= vUv.y > 0.0 ? vec3(1.15) : vec3(0.42, 0.55, 0.72);
+    add = vUv.y > 0.0 ? a * 0.25 : 0.0;
   } else if (vShape == 6) {
     float arm = max(smoothstep(0.2, 0.08, abs(vUv.x)) * step(abs(vUv.y), 0.85), smoothstep(0.2, 0.08, abs(vUv.y)) * step(abs(vUv.x), 0.85));
     a = arm; add = arm * 0.3 + pow(1.0 - r, 2.0) * 0.35; col *= 1.25;
@@ -155,7 +169,7 @@ void main() {
   a *= vAlpha; add *= vAlpha;
   float fade = 1.0 - 0.6 * hazeAt(distance(uCam, vWorld));
   vec3 c = tone(col);
-  frag = vec4((c * a + mix(c, vec3(1.0), 0.45) * add) * fade, a * fade);
+  frag = vec4((c * a + mix(c, vec3(1.0), 0.2) * add) * fade, a * fade);
 }`;
 
 // ---------- Membrane flaps ----------
@@ -240,14 +254,14 @@ void main() {
   vec3 V = normalize(uCam - vWorld);
   float ndv = abs(dot(normalize(vN), V));
   // Only the silhouette shows: a front of pressure bending the light.
-  float a = (pow(1.0 - ndv, 3.0) * 0.8 + pow(1.0 - ndv, 9.0) * 0.7) * (1.0 - vK) * (1.0 - vK) * vStrength;
+  float a = (pow(1.0 - ndv, 3.0) * 0.8 + pow(1.0 - ndv, 9.0) * 0.7) * (1.0 - vK) * (1.0 - vK) * vStrength * smoothstep(3.0, 12.0, distance(uCam, vWorld));
   frag = vec4(tone(vColor) * a, a * 0.55);
 }`;
 
 // ---------- Strands and lightning ----------
 
 const STRAND_VERT = /* glsl */ `
-uniform float uNow;
+uniform float uNow; uniform vec3 uCam;
 in vec4 aA; // start, radius
 in vec4 aB; // end, radius
 in vec4 aMid; // bend point, mode
@@ -302,6 +316,9 @@ void main() {
     r *= arm(whole, out_, age, phase);
   }
   if (mode == 1) r *= smoothstep(out_, out_ - 0.14, whole) * 0.75 + 0.25;
+  // Thinner towards the lens, but never a hair: a hair breaks up into dashes. What is right at it goes.
+  float near = distance(uCam, c);
+  r *= mix(0.4, 1.0, smoothstep(6.0, 16.0, near)) * smoothstep(2.0, 5.0, near);
   along = normalize(along + 1e-5);
   vec3 s1 = normalize(cross(along, vec3(0.31, 0.9, 0.29))), s2 = cross(along, s1);
   vec3 ring = s1 * position.x + s2 * position.y;
@@ -311,15 +328,17 @@ void main() {
 const STRAND_FRAG = /* glsl */ `
 in vec3 vWorld; in vec3 vN; in vec3 vColor; in float vAlong; in float vK; flat in int vMode; out vec4 frag;
 void main() {
+  // Between the lens and the player it gives way, or a net round one's own germ would be all one sees.
+  partForPlayer(vWorld, 3.2);
   vec3 V = normalize(uCam - vWorld); vec3 N = normalize(vN) * (gl_FrontFacing ? 1.0 : -1.0); float ndv = max(dot(N, V), 0.0); float key = 0.5 + 0.5 * dot(N, uKey);
   vec3 col = vColor * (0.42 + 0.8 * key);
   if (vMode == 0) {
-    // Cytoplasm: milky and grainy inside, its owner's colour along the edge.
+    // Cytoplasm: grainy, and brighter in its owner's colour along the edge.
     float grain = textureLod(uNoise, vWorld * 0.55, 0.0).b;
-    col = mix(vColor, vec3(0.7, 0.74, 0.66), 0.42) * (0.3 + 0.75 * key) * (1.0 - 0.45 * smoothstep(0.5, 0.8, grain));
+    col = mix(vColor, vec3(0.7), 0.12) * (0.3 + 0.75 * key) * (1.0 - 0.45 * smoothstep(0.5, 0.8, grain));
     col = mix(col, vColor * 1.25, smoothstep(0.45, 0.85, 1.0 - ndv));
   }
-  col += vec3(1.0) * pow(max(dot(N, normalize(uKey + V)), 0.0), 30.0) * 0.4 + vColor * pow(1.0 - ndv, 2.0) * 0.5;
+  col += vec3(1.0) * pow(max(dot(N, normalize(uKey + V)), 0.0), 30.0) * 0.25 + vColor * pow(1.0 - ndv, 2.0) * 0.5;
   frag = vec4(tone(mix(col, foggy(col, vWorld), 0.6)), 1.0);
 }`;
 
@@ -345,7 +364,7 @@ void main() {
   float pin = step(0.5, node) * step(node, 7.5);
   p += vec3(hash(tick + node * 7.1), hash(tick * 1.7 + node * 3.3), hash(tick * 2.3 + node * 5.9)) * min(len * 0.22, 1.9) * pin;
   vec3 side = normalize(cross(d, uCam - p) + 1e-5);
-  p += side * position.x * aA.w * (1.0 - k * 0.6);
+  p += side * position.x * aA.w * (1.0 - k * 0.6) * smoothstep(2.0, 10.0, distance(uCam, p));
   vUv = vec2(position.x, t); vColor = aColor.rgb; vK = k; vWorld = p;
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
 }`;
@@ -356,8 +375,9 @@ void main() {
   float core = smoothstep(0.24, 0.08, x);
   float glow = pow(max(1.0 - x, 0.0), 2.0);
   float fade = (1.0 - vK * vK) * (1.0 - 0.5 * hazeAt(distance(uCam, vWorld)));
-  vec3 c = tone(vColor * 1.3);
-  frag = vec4((c * glow + vec3(1.0) * core) * fade, max(glow * 0.6, core) * fade);
+  vec3 c = tone(vColor * 1.05);
+  // The hot core takes the glow's place, not on top of it: added, lime turned yellow and pink white.
+  frag = vec4(mix(c * glow, mix(c, vec3(1.0), 0.25), core) * fade, max(glow * 0.85, core) * fade);
 }`;
 
 // ---------- The effects ----------
@@ -369,10 +389,14 @@ const rgb = (hex: string): [number, number, number] => {
 type Colour = [number, number, number];
 const SIDE: Record<Side, Colour> = { me: rgb(SIDE_HEX.me), mate: rgb(SIDE_HEX.mate), foe: rgb(SIDE_HEX.foe) };
 const TINT = {
-  warm: rgb("#ffa36b"),
-  white: rgb("#ffffff"), gold: rgb("#ffc21a"),
-  membrane: rgb("#d9a6b4"), pale: rgb("#efe6f4"), acid: rgb("#c9e52e"), acidDark: rgb("#8aa812"), hypha: rgb("#e6d7b0"), fibrin: rgb("#ffe9a6"), platelet: rgb("#e3a060"),
+  white: rgb("#ffffff"), black: rgb("#000000"), gold: rgb("#ffc21a"),
+  // A way the player can take. Darker than their lime: a ring adds white on top, which would turn it yellow.
+  way: rgb("#8cc800"),
+  membrane: rgb("#d9a6b4"), pale: rgb("#efe6f4"),
+  /** The immune system's own. */
+  body: rgb(BODY_HEX),
 };
+const colourOf = (by: Doer): Colour => (by === "body" ? TINT.body : SIDE[by]);
 const mix = (a: Colour, b: Colour, k: number): Colour => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
 
 interface Sprite {
@@ -399,6 +423,8 @@ export class Fx {
   private readonly arcs: Pool;
   /** Share of the small stuff a phone draws. */
   private readonly share: number;
+  /** The nets and threads that still hold, so that whoever is caught in one wears its colour. */
+  private holds: { at: V3; reach: number; side: Side; until: number }[] = [];
 
   constructor(quality: "high" | "low") {
     const high = quality === "high";
@@ -418,6 +444,19 @@ export class Fx {
   update(dt: number, _now: number): void {
     this.time.value += dt;
     for (const p of [this.sprites, this.flaps, this.shells, this.strands, this.arcs]) p.update(this.time.value);
+  }
+
+  /** Whose net or threads hold a germ of side `of` at this spot. When none does it is a white cell that has it. */
+  heldBy(at: V3, of: Side): Doer {
+    const now = this.time.value;
+    // One's own never hold one's own side.
+    const h = this.holds.findLast((x) => now < x.until && (of === "foe" || x.side === "foe") && Math.hypot(x.at.x - at.x, x.at.y - at.y, x.at.z - at.z) < x.reach);
+    return h?.side ?? "body";
+  }
+  private hold(at: V3, radius: number, seconds: number, side: Side): void {
+    const now = this.time.value;
+    // A moment longer than the rule: what was caught may be seen to be caught a little later.
+    this.holds = [...this.holds.filter((h) => now < h.until), { at: { x: at.x, y: at.y, z: at.z }, reach: radius + 4, side, until: now + seconds + 0.4 }];
   }
 
   // ---------- Pieces ----------
@@ -486,14 +525,35 @@ export class Fx {
     return { x: (a.x + b.x) / 2 + d[0] * l, y: (a.y + b.y) / 2 + d[1] * l, z: (a.z + b.z) / 2 + d[2] * l };
   }
 
+  /** The body's blow: splinters of ice and a hard white star, nothing round and nothing in a germ's colour. */
+  private splinters(at: V3): void {
+    const n = this.count(11);
+    for (let i = 0; i < n; i++) {
+      // Spread evenly, so that every one is seen as its own, and starting outside the germ, which they must not hide.
+      const y = 1 - (2 * (i + 0.5)) / n;
+      const r = Math.sqrt(1 - y * y);
+      const a = i * 2.39996 + this.rnd() * 0.6;
+      const d = [Math.cos(a) * r, y, Math.sin(a) * r];
+      const drag = 9;
+      const v = this.between(2.2, 3.8) * drag;
+      this.sprite({ at: { x: at.x + d[0] * 1.3, y: at.y + d[1] * 1.3, z: at.z + d[2] * 1.3 }, colour: TINT.body, shape: SHAPE.shard, size: this.between(1, 1.6), to: 0.7, life: this.between(0.34, 0.48), vel: [d[0] * v, d[1] * v, d[2] * v], drag });
+    }
+    this.sprite({ at, colour: TINT.body, shape: SHAPE.glint, size: 4.2, to: 1.2, life: 0.2 });
+  }
+
   // ---------- Effects ----------
 
   spawn(b: Burst): void {
     switch (b.kind) {
       case "door":
-        this.ring(b.at, b.urgent ? TINT.warm : TINT.white, 3.4, 1.1, 1, 0, 0.6);
+        // Larger when there is no time to lose.
+        this.ring(b.at, TINT.way, b.urgent ? 4.6 : 3.4, 1.1, 1, 0, 0.6);
         break;
       case "hit": {
+        if (b.side === "body") {
+          this.splinters(b.at);
+          break;
+        }
         const c = SIDE[b.side];
         this.ring(b.at, c, 0.5, 2.3, 0.26);
         this.spray(b.at, 9, SHAPE.spark, c, [0.22, 0.34], [1.2, 2.8], [0.2, 0.34], 10);
@@ -532,13 +592,13 @@ export class Fx {
         this.shell(b.at, c, 0.8, 4.5, 0.4, 0.7);
         this.flapsOf(b.at, 0.9, 10, 0.75, mix(c, TINT.white, 0.15), 8, 0.9);
         this.spray(b.at, 22, SHAPE.drop, c, [0.14, 0.34], [1.5, 4], [0.5, 1], 6);
-        this.spray(b.at, 7, SHAPE.puff, mix(c, TINT.membrane, 0.6), [0.7, 1.2], [0.8, 1.8], [0.6, 0.9], 5, 0, 2.2, 0.55);
+        this.spray(b.at, 7, SHAPE.puff, mix(c, TINT.membrane, 0.25), [0.7, 1.2], [0.8, 1.8], [0.6, 0.9], 5, 0, 2.2, 0.55);
         break;
       }
       case "revive": {
         const c = SIDE[b.side];
         this.ring(b.at, c, 5, 0.8, 0.35);
-        this.ring(b.at, TINT.white, 0.5, 4.5, 0.45, 0.3);
+        this.ring(b.at, c, 0.5, 4.5, 0.45, 0.3);
         this.shell(b.at, c, 0.5, 3.6, 0.5, 0.9, 0.3);
         for (let i = 0; i < this.count(16); i++) {
           const d = this.way();
@@ -549,54 +609,60 @@ export class Fx {
       }
       case "cross": {
         // Rings spreading in the wall that was squeezed through.
-        const c = mix(SIDE[b.side], TINT.pale, 0.55);
+        const c = mix(SIDE[b.side], TINT.pale, 0.2);
         for (let i = 0; i < 3; i++) this.ring(b.at, c, 0.5 + i * 0.2, 4.6 - i * 0.8, 0.55, i * 0.09, 0.85 - i * 0.2);
         this.shell(b.at, c, 0.6, 3.2, 0.4, 0.6);
         this.spray(b.at, 9, SHAPE.drop, c, [0.1, 0.22], [1, 2.4], [0.4, 0.7], 7);
         break;
       }
       case "squish": {
-        const c = SIDE[b.side];
+        const c = colourOf(b.side);
         this.spray(b.at, 9, SHAPE.drop, c, [0.16, 0.36], [0.8, 2], [0.3, 0.55], 8);
         this.ring(b.at, c, 0.4, 1.8, 0.22, 0, 0.7);
         break;
       }
       case "lysis": {
         // It happens every few seconds somewhere, so it is one clear splash in the colour of whoever did it, and gone within a second.
+        // A killer T cell's doing is white through and through.
         const s = b.size;
-        const c = b.side ? SIDE[b.side] : TINT.pale;
+        const c = colourOf(b.side);
+        const skin = b.side === "body" ? c : mix(TINT.membrane, c, 0.8);
         this.flash(b.at, c, s * 1.3, 0.18, 0, 0.7);
         this.shell(b.at, c, s * 0.7, s * 1.9, 0.45, 0.8);
-        this.flapsOf(b.at, s * 0.62, 14, s * 0.3, TINT.membrane, s * 1.8, 0.85);
-        this.spray(b.at, 9, SHAPE.puff, mix(TINT.membrane, c, 0.25), [s * 0.12, s * 0.2], [s * 0.3, s * 0.8], [0.45, 0.75], 5, s * 0.3, 1.8, 0.32);
+        this.flapsOf(b.at, s * 0.62, 12, s * 0.28, skin, s * 1.8, 0.75);
+        this.spray(b.at, 7, SHAPE.puff, skin, [s * 0.12, s * 0.2], [s * 0.3, s * 0.8], [0.4, 0.65], 5, s * 0.3, 1.8, 0.25);
         this.spray(b.at, 20, SHAPE.drop, c, [s * 0.025, s * 0.06], [s * 0.5, s * 1.4], [0.5, 0.9], 6, s * 0.4, 0.5);
         break;
       }
       case "acid": {
         const r = b.radius;
-        this.flash(b.at, TINT.acid, r * 0.9, 0.2);
-        this.ring(b.at, TINT.acid, 0.8, r, 0.35);
-        this.spray(b.at, 30, SHAPE.drop, TINT.acid, [0.18, 0.5], [r * 0.4, r * 1.05], [0.45, 0.85], 7);
-        this.spray(b.at, 14, SHAPE.spark, TINT.acid, [0.3, 0.45], [r * 0.6, r], [0.2, 0.36], 10);
-        // The caustic cloud stays as long as it hurts, fizzing.
-        for (let i = 0; i < this.count(13); i++) {
+        const c = SIDE[b.side];
+        const deep = mix(c, TINT.black, 0.45);
+        this.flash(b.at, c, r * 0.55, 0.14, 0, 0.6);
+        this.ring(b.at, c, 0.8, r, 0.3, 0, 0.8);
+        this.spray(b.at, 22, SHAPE.drop, c, [0.18, 0.46], [r * 0.4, r * 1.05], [0.35, 0.65], 7);
+        this.spray(b.at, 10, SHAPE.spark, c, [0.3, 0.45], [r * 0.6, r], [0.18, 0.32], 10);
+        // The caustic cloud stays as long as it hurts: thin enough to see a germ through, fizzing.
+        for (let i = 0; i < this.count(11); i++) {
           const d = this.way();
           const o = Math.cbrt(this.rnd()) * r * 0.72;
           const at = { x: b.at.x + d[0] * o, y: b.at.y + d[1] * o, z: b.at.z + d[2] * o };
-          this.sprite({ at, colour: i % 3 ? TINT.acid : TINT.acidDark, shape: SHAPE.puff, size: r * 0.14, to: r * 0.28, life: acidCloud * this.between(0.8, 1), vel: [d[0] * 2, d[1] * 2, d[2] * 2], drag: 1.2, delay: this.rnd() * 0.25, opacity: 0.2 });
+          this.sprite({ at, colour: i % 3 ? c : deep, shape: SHAPE.puff, size: r * 0.16, to: r * 0.3, life: acidCloud * this.between(0.85, 1), vel: [d[0] * 2, d[1] * 2, d[2] * 2], drag: 1.2, delay: this.rnd() * 0.2, opacity: 0.3 });
         }
-        for (let i = 0; i < this.count(14); i++) {
+        for (let i = 0; i < this.count(18); i++) {
           const d = this.way();
           const o = Math.cbrt(this.rnd()) * r * 0.85;
-          this.sprite({ at: { x: b.at.x + d[0] * o, y: b.at.y + d[1] * o, z: b.at.z + d[2] * o }, colour: TINT.acid, shape: SHAPE.spore, size: 0.08, to: this.between(0.22, 0.45), life: this.between(0.35, 0.7), vel: [0, 2, 0], drag: 2, delay: this.between(0.2, acidCloud - 0.6) });
+          this.sprite({ at: { x: b.at.x + d[0] * o, y: b.at.y + d[1] * o, z: b.at.z + d[2] * o }, colour: c, shape: SHAPE.spore, size: 0.08, to: this.between(0.2, 0.4), life: this.between(0.35, 0.7), vel: [0, 2, 0], drag: 2, delay: this.between(0.2, acidCloud - 0.6) });
         }
         break;
       }
       case "clot": {
         const r = b.radius;
-        const life = 1.6;
-        // Knots scattered over a ball, each tied to its neighbours and a few across.
-        const n = this.count(26);
+        const c = SIDE[b.side];
+        const hold = WEAPONS.clot.kind === "net" ? WEAPONS.clot.hold : 1.5;
+        this.hold(b.at, r, hold, b.side);
+        // Knots scattered over a ball, each tied to its neighbours and one or two across. Open enough to see who is in it.
+        const n = this.count(17);
         const knots: V3[] = Array.from({ length: n }, (_, i) => {
           const y = 1 - (2 * (i + 0.5)) / n;
           const q = Math.sqrt(1 - y * y);
@@ -605,21 +671,23 @@ export class Fx {
           return { x: b.at.x + Math.cos(a) * q * l, y: b.at.y + y * l, z: b.at.z + Math.sin(a) * q * l };
         });
         const apart = (p: V3, q: V3) => Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z);
-        const tie = (p: V3, q: V3, thick: number) => this.strand(p, this.bent(p, q, 0.16), q, thick, thick * 0.6, STRAND.fibrin, life, TINT.fibrin, 0, 1, this.rnd() * 0.05, b.at);
+        const tie = (p: V3, q: V3, thick: number) => this.strand(p, this.bent(p, q, 0.16), q, thick, thick * 0.8, STRAND.fibrin, hold, c, 0, 1, this.rnd() * 0.05, b.at);
         knots.forEach((p, i) => {
           const near = knots.map((q, j) => ({ q, j, d: apart(p, q) })).filter((x) => x.j !== i).sort((x, y) => x.d - y.d);
-          for (const { q, j } of near.slice(0, 3)) if (j > i) tie(p, q, this.between(0.05, 0.1));
-          if (i % 3 === 0) tie(p, knots[Math.floor(this.rnd() * knots.length)], 0.04);
+          for (const { q, j } of near.slice(0, 3)) if (j > i) tie(p, q, this.between(0.08, 0.12));
+          if (i % 4 === 0) tie(p, knots[Math.floor(this.rnd() * knots.length)], 0.07);
         });
-        this.spray(b.at, 14, SHAPE.drop, TINT.platelet, [0.35, 0.7], [r * 0.4, r * 0.8], [1.1, 1.5], 8, 0, 1);
-        this.ring(b.at, TINT.fibrin, r * 1.4, r * 0.7, 0.22);
-        this.flash(b.at, TINT.fibrin, r * 0.8, 0.2, 0.12);
+        this.spray(b.at, 9, SHAPE.drop, c, [0.25, 0.5], [r * 0.4, r * 0.8], [0.45, 0.75], 8, 0, 0.5);
+        this.ring(b.at, c, r * 1.4, r * 0.7, 0.22);
+        this.flash(b.at, c, r * 0.5, 0.14, 0.12, 0.6);
         break;
       }
       case "sprout": {
         const r = b.radius;
-        const n = this.count(22);
-        const life = TRAIT.sprout.hold + 0.25;
+        const c = SIDE[b.side];
+        const n = this.count(17);
+        const life = TRAIT.sprout.hold + 0.15;
+        this.hold(b.at, r, TRAIT.sprout.hold, b.side);
         for (let i = 0; i < n; i++) {
           const y = 1 - (2 * (i + 0.5)) / n;
           const q = Math.sqrt(1 - y * y);
@@ -628,33 +696,34 @@ export class Fx {
           const l = r * this.between(0.75, 1.05);
           const tip = { x: b.at.x + d[0] * l, y: b.at.y + d[1] * l, z: b.at.z + d[2] * l };
           const mid = this.bent(b.at, tip, 0.2);
-          this.strand(b.at, mid, tip, 0.27, 0.07, STRAND.sprout, life, TINT.hypha);
+          this.strand(b.at, mid, tip, 0.17, 0.07, STRAND.sprout, life, c);
           // A side branch from half way.
           const fork = { x: (b.at.x + 2 * mid.x + tip.x) / 4, y: (b.at.y + 2 * mid.y + tip.y) / 4, z: (b.at.z + 2 * mid.z + tip.z) / 4 };
           const w = this.way();
           const end = { x: fork.x + (d[0] + w[0]) * l * 0.22, y: fork.y + (d[1] + w[1]) * l * 0.22, z: fork.z + (d[2] + w[2]) * l * 0.22 };
-          this.strand(fork, this.bent(fork, end, 0.15), end, 0.1, 0.04, STRAND.sprout, life - 0.1, TINT.hypha, 0, 1, 0.1);
-          this.sprite({ at: tip, colour: TINT.hypha, shape: SHAPE.spore, size: 0.1, to: 0.42, life: life - 0.2, delay: 0.18 });
+          this.strand(fork, this.bent(fork, end, 0.15), end, 0.09, 0.06, STRAND.sprout, life - 0.1, c, 0, 1, 0.1);
+          this.sprite({ at: tip, colour: c, shape: SHAPE.spore, size: 0.1, to: 0.42, life: life - 0.2, delay: 0.18 });
         }
-        this.ring(b.at, TINT.hypha, 1, r, 0.3, 0, 0.8);
+        this.ring(b.at, c, 1, r, 0.3, 0, 0.8);
         break;
       }
       case "engulf": {
         const r = b.radius;
+        const c = SIDE[b.side];
         // The gulp: everything is drawn in.
-        this.ring(b.at, TINT.pale, r, 0.6, 0.22);
-        this.shell(b.at, TINT.pale, r, 0.8, 0.22, 0.9);
-        for (let i = 0; i < this.count(24); i++) {
+        this.ring(b.at, c, r, 0.6, 0.22, 0, 0.6);
+        this.shell(b.at, c, r, 0.8, 0.22, 0.4);
+        for (let i = 0; i < this.count(18); i++) {
           const d = this.way();
-          this.sprite({ at: { x: b.at.x + d[0] * r, y: b.at.y + d[1] * r, z: b.at.z + d[2] * r }, colour: TINT.pale, shape: SHAPE.spark, size: 0.34, to: 0.2, life: 0.22, vel: [-d[0] * r * 6, -d[1] * r * 6, -d[2] * r * 6], drag: 1.5 });
+          this.sprite({ at: { x: b.at.x + d[0] * r, y: b.at.y + d[1] * r, z: b.at.z + d[2] * r }, colour: c, shape: SHAPE.spark, size: 0.34, to: 0.2, life: 0.22, vel: [-d[0] * r * 6, -d[1] * r * 6, -d[2] * r * 6], drag: 1.5 });
         }
         // The shove.
-        this.flash(b.at, TINT.pale, r * 0.9, 0.18, 0.2);
-        this.shell(b.at, TINT.white, 1, r * 1.35, 0.4, 1, 0.2);
-        this.ring(b.at, TINT.white, 1, r * 1.5, 0.4, 0.2);
-        for (let i = 0; i < this.count(26); i++) {
+        this.flash(b.at, c, r * 0.6, 0.16, 0.2, 0.6);
+        this.shell(b.at, c, 1, r * 1.15, 0.3, 0.45, 0.2);
+        this.ring(b.at, c, 1, r * 1.2, 0.3, 0.2, 0.55);
+        for (let i = 0; i < this.count(18); i++) {
           const d = this.way();
-          this.sprite({ at: b.at, colour: TINT.pale, shape: SHAPE.drop, size: this.between(0.16, 0.42), to: 0.1, life: this.between(0.35, 0.6), vel: [d[0] * r * 7, d[1] * r * 7, d[2] * r * 7], drag: 6, delay: 0.2 });
+          this.sprite({ at: b.at, colour: c, shape: SHAPE.drop, size: this.between(0.16, 0.38), to: 0.1, life: this.between(0.3, 0.45), vel: [d[0] * r * 7, d[1] * r * 7, d[2] * r * 7], drag: 6, delay: 0.2 });
         }
         break;
       }
@@ -670,20 +739,21 @@ export class Fx {
           return [0, 1, 2].map((k) => f.getComponent(k) * Math.cos(off) + (s1.getComponent(k) * Math.cos(a) + s2.getComponent(k) * Math.sin(a)) * w) as [number, number, number];
         };
         const drag = 7;
-        for (let i = 0; i < this.count(52); i++) {
+        // Few and short: the next one comes in no time, and a hundred of them at once hid whom they were meant for.
+        for (let i = 0; i < this.count(18); i++) {
           const d = cone(b.arc);
           const v = b.range * Math.cbrt(this.between(0.08, 1)) * drag;
-          this.sprite({ at: b.at, colour: c, shape: SHAPE.spore, size: 0.12, to: this.between(0.22, 0.46), life: this.between(0.7, 1.15), vel: [d[0] * v, d[1] * v, d[2] * v], drag });
+          this.sprite({ at: b.at, colour: c, shape: SHAPE.spore, size: 0.12, to: this.between(0.2, 0.36), life: this.between(0.4, 0.7), vel: [d[0] * v, d[1] * v, d[2] * v], drag });
         }
         for (let i = 0; i < this.count(10); i++) {
           const d = cone(b.arc * 0.7);
           const v = b.range * this.between(0.25, 0.85) * drag;
-          this.sprite({ at: b.at, colour: mix(c, TINT.hypha, 0.4), shape: SHAPE.puff, size: 0.5, to: b.range * 0.17, life: this.between(0.6, 0.95), vel: [d[0] * v, d[1] * v, d[2] * v], drag, opacity: 0.5 });
+          this.sprite({ at: b.at, colour: mix(c, TINT.black, 0.2), shape: SHAPE.puff, size: 0.5, to: b.range * 0.17, life: this.between(0.55, 0.85), vel: [d[0] * v, d[1] * v, d[2] * v], drag, opacity: 0.4 });
         }
         break;
       }
       case "lash": {
-        const c = mix(SIDE[b.side], TINT.pale, 0.08);
+        const c = SIDE[b.side];
         const lengths = b.pts.slice(1).map((p, i) => Math.hypot(p.x - b.pts[i].x, p.y - b.pts[i].y, p.z - b.pts[i].z));
         const total = lengths.reduce((a, x) => a + x, 0) || 1;
         let done = 0;
@@ -718,7 +788,7 @@ export class Fx {
             for (const [p, q] of stray ? [[a, m], [m, z]] : [[a, z]]) this.arcs.add(birth + 0.36, [p.x, p.y, p.z, width], [q.x, q.y, q.z, this.rnd()], [birth, 0.36, 0, 0], [...c, 1]);
           }
           this.flash(z, c, 3.4, 0.26, delay);
-          this.sprite({ at: z, colour: mix(c, TINT.white, 0.6), shape: SHAPE.glint, size: 3, to: 0.5, life: 0.22, delay });
+          this.sprite({ at: z, colour: mix(c, TINT.white, 0.3), shape: SHAPE.glint, size: 3, to: 0.5, life: 0.22, delay });
           this.spray(z, 6, SHAPE.spark, c, [0.22, 0.34], [1, 2.6], [0.2, 0.35], 10);
         }
         break;

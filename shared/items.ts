@@ -1,7 +1,7 @@
 import { MAX_MEMBRANE } from "./rules.ts";
 
 /** Things found in the body. Touching one takes it. */
-export const WEAPON_IDS = ["antibody", "acid", "phages", "clot", "nerve"] as const;
+export const WEAPON_IDS = ["sickle", "acid", "phages", "clot", "nerve"] as const;
 export type WeaponId = (typeof WEAPON_IDS)[number];
 
 export type WeaponDef = {
@@ -19,7 +19,7 @@ export type WeaponDef = {
   | { kind: "arc"; jumps: number; reach: number; jumpDmg: number }
 );
 export const WEAPONS: Record<WeaponId, WeaponDef> = {
-  antibody: { name: "Antibody", does: "Flies out and comes back, cutting both ways.", kind: "boomerang", dmg: 40, every: 0.75, range: 36, charges: 14, speed: 46, radius: 1.6 },
+  sickle: { name: "Sickle cell", does: "Flies out and comes back, cutting both ways.", kind: "boomerang", dmg: 40, every: 0.75, range: 36, charges: 14, speed: 46, radius: 1.6 },
   acid: { name: "Stomach acid", does: "Bursts and leaves a burning cloud.", kind: "blob", dmg: 46, every: 1, range: 40, charges: 8, speed: 36, radius: 6.5, cloud: { seconds: 3, dps: 15 } },
   phages: { name: "Phage swarm", does: "Five hunters that find their own way.", kind: "swarm", dmg: 15, every: 1.3, range: 46, charges: 7, count: 5, speed: 26, homing: 7 },
   clot: { name: "Clot bomb", does: "Holds everyone it catches.", kind: "net", dmg: 40, every: 1.2, range: 34, charges: 6, speed: 38, radius: 7, hold: 1.5 },
@@ -34,7 +34,7 @@ export const SUGAR_HEAL = 40;
 export const MEMBRANE_PIECE = 30;
 /** How near an item has to be to be taken. */
 export const TAKE_REACH = 5.5;
-export const ITEM_WEIGHTS: readonly [ItemKind, number][] = [["antibody", 12], ["acid", 9], ["phages", 7], ["clot", 8], ["nerve", 7], ["sugar", 24], ["membrane", 22]];
+export const ITEM_WEIGHTS: readonly [ItemKind, number][] = [["sickle", 12], ["acid", 9], ["phages", 7], ["clot", 8], ["nerve", 7], ["sugar", 24], ["membrane", 22]];
 
 /**
  * Whether touching an item takes it: nobody eats when nothing is missing, or loses a weapon they have hardly used by swimming past another one.

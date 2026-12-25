@@ -1,4 +1,5 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
+import { NO_MARK } from "../shared/aim.ts";
 import { BODY_R, BTN, newBody, stepBody, swimKeys, type Input } from "../shared/body.ts";
 import { lookDir, makeRng } from "../shared/math.ts";
 import { Space, TISSUE, TUBE, World, type WorldData } from "../shared/world.ts";
@@ -8,7 +9,7 @@ setDefaultTimeout(40_000);
 
 const world = new World((await Bun.file(process.env.WORLD_DIR ? `${process.env.WORLD_DIR}/world.json` : new URL("../public/world/world.json", import.meta.url)).json()) as WorldData);
 const LIMITS = { speed: 1, rooted: false };
-const still = (over: Partial<Input> = {}): Input => ({ seq: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0, seenTick: 0, ...over });
+const still = (over: Partial<Input> = {}): Input => ({ seq: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0, seenTick: 0, target: NO_MARK, ...over });
 
 test("random swimmers never end up in a wall, and see every kind of place", () => {
   const space = new Space(world);
@@ -33,7 +34,7 @@ test("random swimmers never end up in a wall, and see every kind of place", () =
     for (let t = 0; t < 1200; t++) {
       if (t % 20 === 0) {
         input = still({
-          mz: rng() < 0.85 ? 1 : 0, mx: rng() * 2 - 1, yaw: rng() < 0.4 ? rng() * 6.28 : input.yaw, pitch: rng() < 0.4 ? rng() * 2.4 - 1.2 : input.pitch, buttons: rng() < 0.15 ? BTN.dash : 0,
+          mz: rng() < 0.85 ? 1 : 0, mx: rng() * 2 - 1, yaw: rng() < 0.4 ? rng() * 6.28 : input.yaw, pitch: rng() < 0.4 ? rng() * 2.4 - 1.2 : input.pitch, buttons: rng() < 0.15 ? BTN.dash : rng() < 0.15 ? BTN.act : 0,
         });
       }
       stepBody(b, input, space, LIMITS);

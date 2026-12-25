@@ -222,14 +222,14 @@ function plates(b: Builder): void {
   for (let deg = -26; deg <= 26; deg += 4.6) {
     ROWS.forEach((y, j) => {
       const p = polar(R_OUTER + 9 + ((Math.abs(deg) * 7 + j * 5) % 7) * 0.7, deg + (j % 2) * 2, y);
-      if (b.vessel(p) > 8 - 0.1) b.cell({ type: "hepatocyte", p, r: CELL, q: radial(deg + (j % 2) * 2), box: true, enter: false });
+      if (b.vessel(p) > 8 - 0.1) b.cell({ type: "hepatocyte", p, r: CELL, q: radial(deg + (j % 2) * 2), box: true });
     });
   }
   // And they go on beyond the hall: cells sunk into its wall, so it is more liver and not a smooth shell.
   for (let deg = 40; deg <= 320; deg += 16.5) {
     ROWS.forEach((y, j) => {
       const p = polar(HALL_R + 4 + ((deg * 7 + j * 5) % 9) * 0.6, deg + (j % 2) * 7, y);
-      if (b.vessel(p) > 8 - 0.1) b.cell({ type: "hepatocyte", p, r: CELL, q: radial(deg + (j % 2) * 7), box: true, enter: false });
+      if (b.vessel(p) > 8 - 0.1) b.cell({ type: "hepatocyte", p, r: CELL, q: radial(deg + (j % 2) * 7), box: true });
     });
   }
 }

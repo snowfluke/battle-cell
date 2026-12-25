@@ -1,6 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { ORGANS, Space, TISSUE, World, type OrganId, type WorldData } from "../../shared/world.ts";
+import { Nav } from "../../server/nav.ts";
+import { ORGANS, World, type OrganId, type WorldData } from "../../shared/world.ts";
 import { Builder, behindEdge, emptyWorld, type Recipe, type Strand } from "./builder.ts";
 import { blocksAround, pack, skinOf, threads, type Surface } from "./mesher.ts";
 import { brain } from "./brain.ts";
@@ -43,14 +44,15 @@ for (const id of ORGANS) {
   data.doors.push(...part.doors);
   strands.set(id, part.strands);
   if (b.needle) data.needle = { from: [b.needle.from[0] + c[0], b.needle.from[1] + c[1], b.needle.from[2] + c[2]], to: [b.needle.to[0] + c[0], b.needle.to[1] + c[1], b.needle.to[2] + c[2]] };
-  say(`${id}: ${part.tubes.length} vessels, ${part.cells.length} cells (${part.cells.filter((x) => x.enter).length} can be entered), ${part.strands.length} threads`);
+  say(`${id}: ${part.tubes.length} vessels, ${part.cells.length} cells, ${part.strands.length} threads`);
 }
 const round = (_: string, v: unknown) => (typeof v === "number" ? Math.round(v * 1000) / 1000 : v);
-const text = JSON.stringify(data, round);
-await mkdir(OUT, { recursive: true });
-await Bun.write(join(OUT, "world.json"), text);
 // Everything after this uses the rounded numbers, the ones the game will see.
-const world = new World(JSON.parse(text) as WorldData);
+const rounded = () => JSON.parse(JSON.stringify(data, round)) as WorldData;
+shutUnreachable(rounded());
+await mkdir(OUT, { recursive: true });
+await Bun.write(join(OUT, "world.json"), JSON.stringify(data, round));
+const world = new World(rounded());
 check(world);
 
 const loop = trunk();
@@ -111,12 +113,21 @@ function roomWalls(w: World, organ: number): Surface[] {
   return [skinOf("walls", f, blocks(), h, () => 0)];
 }
 
+/**
+ * A cell stands open only where a germ can get into it from the open, and the picture shows it that way. Cells high in the ceiling of
+ * the skin, or sunk deep in the walls of the liver, stay shut: the recipes only say which are large enough to be a room.
+ */
+function shutUnreachable(built: WorldData): void {
+  const open = new Nav(new World(built)).openCells();
+  data.cells.forEach((c, i) => (c.enter &&= open.has(i)));
+  for (const [organ, id] of ORGANS.entries()) say(`${id}: ${data.cells.filter((c) => c.organ === organ && c.enter).length} cells can be entered`);
+}
+
 /** Things that must hold for the game to be playable at all. */
 function check(w: World): void {
-  const space = new Space(w);
   const bad: string[] = [];
   const s = { x: 0, y: 0, z: 0 };
-  w.data.organs.forEach((o, i) => {
+  w.data.organs.forEach((o) => {
     // Blood that enters an organ has to come out again.
     let x = o.mouth[0];
     let y = o.mouth[1];
@@ -134,27 +145,6 @@ function check(w: World): void {
     }
     if (t >= 120) bad.push(`${o.id}: blood that enters gets stuck at ${[x, y, z].map(Math.round)}`);
     else say(`${o.id}: drifting through takes ${t.toFixed(0)} s, capillary at ${been.toFixed(0)} s`);
-    // Cells that can be entered need a free side.
-    let closed = 0;
-    w.data.cells.forEach((c, id) => {
-      if (c.organ !== i || !c.enter) return;
-      let open = false;
-      for (let k = 0; k < 40 && !open; k++) {
-        const a = k * 2.399;
-        const u = 1 - (2 * (k + 0.5)) / 40;
-        const q = Math.sqrt(1 - u * u);
-        const p = { x: c.p[0], y: c.p[1], z: c.p[2] };
-        const dir = [q * Math.cos(a), u, q * Math.sin(a)];
-        for (let d = 0; d < 40 && w.cellDistance(id, p.x, p.y, p.z) < 1.6; d += 0.5) {
-          p.x += dir[0] * 0.5;
-          p.y += dir[1] * 0.5;
-          p.z += dir[2] * 0.5;
-        }
-        open = space.clearance(TISSUE, p.x, p.y, p.z) > 0.95 || w.tube(p.x, p.y, p.z) < -1;
-      }
-      if (!open) closed++;
-    });
-    if (closed > 0) say(`${o.id}: ${closed} cells can only be reached through other cells`);
   });
   if (bad.length > 0) throw new Error(bad.join("\n"));
 }

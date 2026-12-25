@@ -16,6 +16,9 @@ It needs `cloudflared` (`brew install cloudflared`). The link works until you pr
 
 To play on one computer or on the same Wi-Fi, run `bun run build && bun run start` and open the address it prints.
 
+`bun run start` writes one line about every person in every match to `plays.jsonl`: how long they lived, whom they met, hits, kills, what hurt them. No names
+and no addresses, and the file stays on this computer. It is there to find out what goes wrong for real players. `PLAYLOG= bun server/index.ts` plays without it.
+
 ## Put it online for good
 
 The game is one process that serves the page and the matches. Any host that runs a Docker container and
@@ -45,29 +48,31 @@ or stay until it breaks into a vein and let the blood take you.
 | Malaria | **Drill**, straight at the target | **New Coat**: nearly invisible, and the immune system forgets you |
 | Prion | **Misfold ray**, stronger the longer it stays on | **Convert**: turns the nearest immune cell |
 
-- **One button does the rest.** `F`, or the orange button on a phone, always says what it does right now: infect this cell, get out of
-  the blood, hide. Your germ then does it by itself while you look around and shoot.
+- **Colours.** Lime is you and what you can do. Pink is an enemy, blue your team, icy white the immune system, orange the fever, gold a thing to take. Whatever
+  hurts you comes in its own colour, and is named.
+- **Click to attack.** The germ nearest your crosshair is marked. One click, and yours goes after it, round whatever is in between and into a cell too,
+  and fights until one of you is dead. A sharp swing of the view or `F` lets go. Enemies nearby glow through whatever is in between.
+- **One button does the rest.** `F`, or the lime button on a phone, always says what it does right now: infect the cell you look at, get out of
+  the blood, hide. Your germ then does it by itself while you look around.
 - **Infect cells.** One bursts after three seconds. That heals you, makes you stronger and spills two items. Inside, only killer T
   cells can get at you, and enemies who come in after you. With both of you in there nothing grows, and whoever is left gets the cell.
-- **Ride the blood.** The great vessels pass the heart, lungs, brain, skin, liver and spleen. You get off at the next organ that is
-  worth it, and out of its vessels, without doing anything. Pick an organ on the body map to go to that one.
+- **Ride the blood.** The great vessels pass the heart, lungs, brain, skin, liver and spleen. You always get out by yourself at the next organ that is
+  open, the screen counts down to it, and the button makes it quicker. Pick an organ on the body map to go to that one.
 - **Take what you find.** Touching is enough. Whatever has a golden bubble is of use to you. Weapons have a few charges, sugar heals,
   membrane is armour.
-- **Hold attack.** The germ nearest your crosshair is marked, your shots and your view go for it, and as long as you press no other key you
-  swim after it, into a cell too. A sharp swing of the view lets go. With nobody in sight it turns you towards the nearest one.
-- **Stay quiet, or don't.** The immune system leaves you alone until you make noise, and fights are loud. Noticed, antibodies stick to you and
-  white cells look for you. Hunted, the light goes out and all of them come. A few seconds in a cell wash it off. Neutrophils follow you
-  through walls, macrophages swallow what they reach, killer T cells kill the cell you hide in. Their home is the spleen, and so is the best loot.
-- **The fever** closes the organs in pairs, then shrinks what is left. The button takes you to the way out, and the blood carries you
-  off. You can hear the patient complain.
+- **Every kill has a price.** The immune system leaves you alone until you kill somebody. Then the picture freezes, and for 14 seconds every white cell
+  around hunts you. A cell shakes them off within two seconds. Neutrophils follow you through walls, macrophages swallow what they reach, killer T cells kill the
+  cell you hide in. Their home is the spleen, and so is the best loot.
+- **The fever** closes the organs in pairs, then shrinks what is left. The picture warms before, with a countdown, and is on fire when it burns. The button
+  takes you to the way out, and the blood carries you off. You can hear the patient complain.
 - **Spores.** In a team, a dead germ leaves a spore. Stay with it for a moment to wake it.
 - **Late friends** who open the link during a match take over a living bot, on your team if there is one.
 
 | | Computer | Phone |
 |---|---|---|
 | Swim, look | WASD, mouse | left thumb, right thumb |
-| Do what the button says | F | orange button |
-| Attack | left button | big button. Your own attack also fires by itself (Settings) |
+| Do what the button says | F | lime button |
+| Attack | click, or hold | tap the big button, or hold it. Your own attack also fires by itself (Settings) |
 | Up, down | Space, C | look that way |
 | Trait, dash | E or right button, Shift | buttons |
 | Body map, pick an organ to go there | M, then 1 to 5 or a click | tap the small body |

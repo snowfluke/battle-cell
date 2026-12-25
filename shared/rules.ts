@@ -90,7 +90,12 @@ export const TRAIT = {
  * match lasts. The others are what makes a match hard or easy, without making anything harder to do: on people bots begin gently, because nobody
  * wants to be out before they have understood anything, and they get dangerous until the last organ closes in, slowly at first.
  */
-export const BOT_HITS = { bots: 0.28, people: { first: 0.28, last: 0.75 } };
+export const BOT_HITS = { bots: 0.28, people: { first: 0.28, last: 0.75, /** Share of that for as long as somebody has not killed anybody. Nobody should be out before their first kill. */ novice: 0.3 } };
+/**
+ * Health that bots and white cells together can take from a person at once, and per second after that, at the start and at the end of a match. What comes on
+ * top counts a third. A volley could take half of somebody's health, and players said "I went from a full bar to dead with nothing I could react to".
+ */
+export const MERCY = { at: { first: 26, last: 60 }, per: { first: 12, last: 28 }, rest: 0.35 } as const;
 
 /**
  * How many bots go for the same person at once: with five organs open, with three, and in the last one. Whoever that person has hit may always hit
@@ -99,10 +104,11 @@ export const BOT_HITS = { bots: 0.28, people: { first: 0.28, last: 0.75 } };
 export const BOT_CROWD = [1, 2, 3] as const;
 
 /**
- * In a body this size people would hardly meet anybody by chance. Whoever has seen no enemy for `after` seconds gets a visitor: a bot that comes
- * close and stays around for up to `stay` seconds, because people spend half their time in cells.
+ * An organ is so large that two of a dozen germs in it are near each other one time in fifty. Somebody who only infected cells met nobody for a minute.
+ * Whoever has had no enemy within `near` units for `after` seconds gets a visitor: the nearest bot that has nothing better to do comes close and stays
+ * around for up to `stay` seconds, because people spend half their time in cells. That begins at once, and in the quiet start it does not hit back.
  */
-export const VISIT = { after: 8, stay: 14 };
+export const VISIT = { near: 45, after: 3, stay: 16 };
 
 /** How far off the crosshair a target may be and still be picked, in radians. Thumbs get more help than a mouse. */
 export const ASSIST = { mouse: 0.4, touch: 0.62 } as const;
@@ -126,6 +132,8 @@ export const LEVEL = { dmg: 0.07, health: 8, pace: 0.12 } as const;
 export const BURST_DMG = 24;
 export const BURST_RADIUS = 7;
 
+/** Share of health below which a person is nearly dead: the picture gets dark, the bar blinks, and the button says "Hide". */
+export const LOW = 0.35;
 /** Out of danger for this long, wounds close by themselves. */
 export const REGEN_AFTER = 5;
 export const REGEN_PER_SEC = 7;
@@ -159,8 +167,6 @@ export const FEVER = {
   last: { wait: 26, shrink: 60, r: 9, dps: 12, /** Until the great vessels burn too. */ grace: 24 },
   temps: [37, 38, 39, 40, 41, 41.6],
 } as const;
-/** Medicine runs through the large vessels, so nobody can sit out the match in the blood. */
-export const MEDICINE = { first: 40, every: 34, faster: 0.86, length: 260, speed: 330, dps: 16, /** Added with every wave: the first ones are a warning, the last ones kill. */ more: 9 } as const;
 
 // ---------- The immune system ----------
 
@@ -179,7 +185,7 @@ export interface ImmuneRule {
   every: number;
   /** Seconds between raising an arm and the hit. Long enough to see it coming. */
   windup: number;
-  /** How far it notices a germ that keeps quiet. */
+  /** How far it notices an enemy. Germs that it does not hunt it leaves alone. */
   sense: number;
 }
 export const IMMUNE: Record<ImmuneKind, ImmuneRule> = {
@@ -188,22 +194,14 @@ export const IMMUNE: Record<ImmuneKind, ImmuneRule> = {
   tcell: { name: "Killer T cell", health: 85, speed: 12.8, r: 3.3, core: 1.2, dmg: 19, reach: 1.6, every: 1.1, windup: 0.3, sense: 26 },
   twin: { name: "Twin", health: 45, speed: 14, r: 1.1, core: 0.95, dmg: 10, reach: 16, every: 0.7, windup: 0, sense: 34 },
 };
-/** Extra notice distance at full alert. */
-export const ALERT_SENSE = 34;
-/** 0: the immune system does not know this germ and lets it be. 1: it looks for it. 2: every white cell of the organ comes for it. */
-export type Wanted = 0 | 1 | 2;
-/** The noise at which each begins, and the lower one at which it is over. With one number for both it came and went every two seconds, and nobody took notice. */
-export const ALERT_STEPS = { noticed: 25, hunted: 60 } as const;
-const ALERT_OVER = { noticed: 8, hunted: 30 } as const;
-export function wantedAt(alert: number, before: Wanted): Wanted {
-  if (alert >= ALERT_STEPS.hunted || (before === 2 && alert > ALERT_OVER.hunted)) return 2;
-  return alert >= ALERT_STEPS.noticed || (before > 0 && alert > ALERT_OVER.noticed) ? 1 : 0;
-}
 /**
- * What makes noise. Fights do, and cells are the way out of it: whoever only infects stays hidden, a fight gets a germ noticed, a kill or two in a row
- * get it hunted, and a few seconds in a cell wash all of it off. For beginners that comes to being hunted once every two minutes, for seven seconds.
+ * Seconds for which every white cell of the organ hunts a germ after it has killed somebody, and how much faster they run out in a cell or in the great
+ * vessels, where nobody finds it. One cause, one cure. It used to be noise, and fights made it: then the alarm went off in the middle of every fight,
+ * and the screen said to hide just as the enemy was about to fall.
  */
-export const NOISE = { /** Per second of attacking. */ attack: 5, /** Per point of damage done to a germ. */ hurt: 0.25, kill: 25, burst: 8, trait: 6, /** Quiet, per second: out in the open after `after` seconds, and in a cell or the great vessels. */ calm: 5, after: 2.5, cell: 34 } as const;
+export const HUNT = { kill: 14, inside: 9, /** Seconds after it for which they do not even mind being bumped into. */ lost: 6 } as const;
+/** What calls more white cells to an organ. */
+export const NOISE = { kill: 60, burst: 8 } as const;
 /** Killer T cells do not see germs in cells. They see sick cells, and kill those. Seconds it takes. */
 export const EXECUTE = { seconds: 2.4, dmg: 34 } as const;
 

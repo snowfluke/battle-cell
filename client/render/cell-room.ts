@@ -31,7 +31,7 @@ class Blobs {
     g.setAttribute("tint", new THREE.InstancedBufferAttribute(new Float32Array(max * 3).fill(1), 3));
     this.material = shader(CELL_VERT, CELL_FRAG, {
       uCyto: { value: new THREE.Color() }, uDeep: { value: new THREE.Color() }, uNuc: { value: new THREE.Color() }, uOrg: { value: new THREE.Color() },
-      uLobes: { value: 1 }, uRim: { value: 0.5 }, uGrain: { value: 0.62 }, uGloss: { value: 1 }, uNucleolus: { value: 1 }, uFibre: { value: 0 }, uSpots: { value: 1 }, uGlowColor: { value: lin("#000") },
+      uLobes: { value: 1 }, uRim: { value: 0.5 }, uGrain: { value: 0.62 }, uGloss: { value: 1 }, uFibre: { value: 0 }, uSpots: { value: 1 }, uGlowColor: { value: lin("#000") },
     });
     this.mesh = new THREE.InstancedMesh(g, this.material, max);
     this.mesh.frustumCulled = false;
@@ -46,7 +46,6 @@ class Blobs {
     u.uRim.value = look.rim ?? 0.5;
     u.uGrain.value = look.grain ?? 0.62;
     u.uGloss.value = look.gloss ?? 1;
-    u.uNucleolus.value = look.nucleolus === false ? 0 : 1;
     u.uFibre.value = look.fibre ?? 0;
     u.uSpots.value = (look.spots ?? 1) * 0.45;
     const m = new THREE.Matrix4();
@@ -158,8 +157,8 @@ export class CellRoom {
     for (const b of this.bends) b.needsUpdate = true;
   }
 
-  /** 0..1: how far the infection has come. */
-  update(infected: number): void {
-    this.glow.value = infected;
+  /** The cell's state, as `WorldView.update` gets it. */
+  update(state: number): void {
+    this.glow.value = state;
   }
 }

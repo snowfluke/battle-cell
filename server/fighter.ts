@@ -1,9 +1,10 @@
 import type { Way } from "../shared/act.ts";
+import { NO_MARK } from "../shared/aim.ts";
 import { newBody, type Body, type Input } from "../shared/body.ts";
 import type { Carried } from "../shared/items.ts";
 import type { V3 } from "../shared/math.ts";
 import type { DeathCause, FighterInfo, Life } from "../shared/protocol.ts";
-import { GERM, LEVEL, type Germ, type GermDef, type Wanted } from "../shared/rules.ts";
+import { GERM, LEVEL, type Germ, type GermDef } from "../shared/rules.ts";
 import type { Where } from "../shared/world.ts";
 import type { BotMind } from "./bots.ts";
 
@@ -36,6 +37,9 @@ export class Fighter {
   idleTicks = 0;
   ack = 0;
   seenTick = 0;
+  /** What is marked on this player's screen, and whether they want to get there. */
+  marked = NO_MARK;
+  chasing = false;
 
   cooldown = 0;
   attacks = 0;
@@ -58,12 +62,16 @@ export class Fighter {
   /** Damage soaked by an amoeba while it is wrapped up. */
   absorbed = 0;
 
-  /** 0..100: how strongly the immune system notices this germ. */
-  alert = 0;
-  wanted: Wanted = 0;
-  quietT = 0;
+  /** Seconds for which every white cell of the organ is after this germ. */
+  hunted = 0;
   /** Seconds since it was last hurt. */
   calmT = 0;
+  /** What bots and white cells have just taken from this person. It runs out by itself: see MERCY. */
+  pain = 0;
+  /** Until when no way is looked for to the one it is after, because there was none. */
+  blindUntil = 0;
+  /** Until when white cells take no notice of it: they have just lost it. */
+  lostUntil = 0;
   /** Seconds since a person last had an enemy in sight. */
   aloneT = 0;
   rootedUntil = 0;

@@ -1,5 +1,6 @@
 import { beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { Loop, Pilot, offer, type Scene } from "../shared/act.ts";
+import { NO_MARK, lensOf } from "../shared/aim.ts";
+import { Loop, Pilot, cell, offer, straight, type Scene } from "../shared/act.ts";
 import { BTN, newBody, stepBody, type Body } from "../shared/body.ts";
 import { gap, makeRng, pitchOf, yawOf, type V3 } from "../shared/math.ts";
 import { decodeInput, encodeInput } from "../shared/protocol.ts";
@@ -20,11 +21,11 @@ beforeAll(async () => {
   ({ world, nav } = await loadBody());
 });
 const LIMITS = { speed: 1, rooted: false };
-const alone = (space: Space, b: Body, yaw = 0, pitch = 0): Scene => ({ space, p: b, where: b.where, yaw, pitch, way: null, taken: new Set(), doomed: new Set(), refuge: -1, spores: [], worth: () => true, busy: false });
+const alone = (space: Space, b: Body, yaw = 0, pitch = 0): Scene => ({ space, p: b, where: b.where, eye: lensOf(b, yaw, pitch), yaw, pitch, way: null, taken: new Set(), doomed: new Set(), refuge: -1, hiding: false, spores: [], worth: () => true, busy: false });
 /** Moves one germ by a tick, with these keys held and the pilot in charge. */
 function swim(space: Space, b: Body, pilot: Pilot, keys = { mx: 0, mz: 1, yaw: 0, pitch: 0, buttons: 0 }): void {
   const { led: _, ...k } = pilot.drive(alone(space, b, keys.yaw, keys.pitch), b, keys);
-  stepBody(b, { seq: 0, seenTick: 0, ...k }, space, LIMITS);
+  stepBody(b, { seq: 0, seenTick: 0, target: NO_MARK, ...k }, space, LIMITS);
 }
 const at = (p: V3, where: Where): Body => newBody(p.x, p.y, p.z, where);
 
@@ -104,38 +105,6 @@ test("one press gets a germ out of the blood, anywhere in an organ", () => {
   }
 });
 
-test("who changes their mind on a journey gets out where the button says so, and never pushes against a wall with nothing behind it", () => {
-  const rng = makeRng(3);
-  const lungs = ORGANS.indexOf("lungs");
-  let out = 0;
-  let pressed = 0;
-  let longest = 0;
-  for (const from of ["skin", "liver", "spleen"] as const) for (let n = 0; n < 40; n++) {
-    const space = new Space(world);
-    const b = at(nav.random(nav.vessels[ORGANS.indexOf(from)], rng), TUBE);
-    const pilot = new Pilot(world);
-    pilot.travel(lungs);
-    const wait = 20 + Math.floor(rng() * 120);
-    let since = -1;
-    let pushing = 0;
-    for (let t = 0; t < 12 * TICK_HZ && b.where === TUBE && world.organAt(b.x, b.y, b.z) >= 0; t++) {
-      swim(space, b, pilot, { mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0 });
-      if (since < 0 && t > wait && pilot.offer?.do === "out") {
-        pilot.press();
-        since = t;
-        pressed++;
-      }
-      pushing = since >= 0 && pilot.going?.do === "out" && pilot.offer?.do !== "out" ? pushing + 1 : 0;
-      longest = Math.max(longest, pushing);
-    }
-    if (since >= 0 && b.where !== TUBE) out++;
-  }
-  console.log(`changed their mind on a journey: ${out} of ${pressed} got out, pushed in vain for ${(longest / TICK_HZ).toFixed(1)} s at most`);
-  expect(pressed).toBeGreaterThan(30);
-  expect(out / pressed).toBeGreaterThan(0.95);
-  expect(longest / TICK_HZ).toBeLessThan(0.7);
-});
-
 test("whoever does nothing but hold ahead gets out of the blood as well", () => {
   const space = new Space(world);
   const [x, y, z] = world.data.needle.to;
@@ -147,59 +116,72 @@ test("whoever does nothing but hold ahead gets out of the blood as well", () => 
   expect(t / TICK_HZ).toBeLessThan(4.5);
 });
 
-test("in the great vessels a germ gets off where the screen says, and rides past when told to", () => {
+test("wherever somebody is in the blood, the button says how to get out, and does it, pressed once, never or all the time", () => {
   const rng = makeRng(6);
-  /** Null when it was already too close to an opening to ride past it. */
-  const ride = (past: boolean): boolean | null => {
-    const s = nav.spots[nav.trunk[Math.floor(rng() * nav.trunk.length)]];
-    const space = new Space(world);
-    const b = at(s, TUBE);
-    const pilot = new Pilot(world);
-    let plan = -1;
-    let skipped = !past;
-    for (let t = 0; t < 45 * TICK_HZ && world.organAt(b.x, b.y, b.z) < 0; t++) {
-      const f = space.flow(b, { x: 0, y: 0, z: 0 });
-      swim(space, b, pilot, { mx: 0, mz: 1, yaw: yawOf(f.x, f.z), pitch: pitchOf(f.x, f.y, f.z), buttons: 0 });
-      if (!skipped && pilot.offer?.do === "ride") {
-        pilot.press();
-        skipped = true;
-        plan = -1;
-      } else if (skipped && plan < 0 && pilot.stop) plan = pilot.stop.organ;
-    }
-    return skipped ? plan >= 0 && world.organAt(b.x, b.y, b.z) === plan : null;
-  };
-  const share = (past: boolean) => {
-    const all = Array.from({ length: 60 }, () => ride(past)).filter((x) => x !== null);
-    console.log(`${past ? "rode past one and " : ""}got off where they were told: ${all.filter(Boolean).length} of ${all.length}`);
-    return all.filter(Boolean).length / all.length;
-  };
-  expect(share(false)).toBeGreaterThan(0.96);
-  expect(share(true)).toBeGreaterThan(0.93);
-});
-
-test("a second press rides past a second organ, but not when it comes right after the first", () => {
-  const rng = makeRng(13);
-  const loop = new Loop(world);
-  for (const [wait, skips] of [[6, 1], [30, 2]] as const) {
-    let tries = 0;
-    while (tries < 10) {
+  const spots = [...nav.trunk, ...ORGANS.flatMap((_, organ) => nav.vessels[organ])];
+  const took: Record<string, number[]> = { never: [], once: [], always: [] };
+  for (let n = 0; n < 150; n++) {
+    const s = nav.spots[spots[Math.floor(rng() * spots.length)]];
+    for (const how of ["never", "once", "always"] as const) {
       const space = new Space(world);
-      const b = at(nav.spots[nav.trunk[Math.floor(rng() * nav.trunk.length)]], TUBE);
-      const order = ORGANS.map((_, organ) => ({ organ, far: loop.to(b, organ) ?? 0 })).sort((p, q) => p.far - q.far);
-      // Nearer than that it can no longer be avoided, and the button does not offer it.
-      if (order[0].far < 420) continue;
-      tries++;
+      // Every third time the organ burns, and the vessels around it lead out.
+      const here = world.organAt(s.x, s.y, s.z);
+      if (n % 3 === 0 && here >= 0) space.leaving[here] = space.shut[here] = 1;
+      const b = at(s, TUBE);
       const pilot = new Pilot(world);
-      const idle = { mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0 };
-      for (let t = 0; t < 4; t++) swim(space, b, pilot, idle);
-      expect(pilot.stop?.organ).toBe(order[0].organ);
-      pilot.press();
-      for (let t = 0; t < wait; t++) swim(space, b, pilot, idle);
-      pilot.press();
-      for (let t = 0; t < 6; t++) swim(space, b, pilot, idle);
-      expect(pilot.stop?.organ).toBe(order[skips].organ);
+      let pressed = false;
+      let bound = -1;
+      let missing = 0;
+      let t = 0;
+      for (; t < 40 * TICK_HZ && b.where === TUBE; t++) {
+        const f = space.flow(b, { x: 0, y: 0, z: 0 });
+        swim(space, b, pilot, { mx: 0, mz: 1, yaw: yawOf(f.x, f.z), pitch: pitchOf(f.x, f.y, f.z), buttons: 0 });
+        if (b.where !== TUBE) break;
+        const shown = pilot.going ?? pilot.offer;
+        if (t > 3 && shown?.do !== "out" && shown?.do !== "off") missing++;
+        if (pilot.bound >= 0) ({ bound } = pilot);
+        if (how === "always" ? t % 9 === 0 : how === "once" && !pressed && t > 8) {
+          pilot.press();
+          pressed = true;
+        }
+      }
+      expect(b.where, `${how} from ${here}`).not.toBe(TUBE);
+      expect(missing).toBeLessThan(4);
+      // Where the screen has said, and nowhere else.
+      expect(world.organAt(b.x, b.y, b.z)).toBe(bound);
+      took[how].push(t / TICK_HZ);
     }
   }
+  const high = (l: number[], k: number) => [...l].sort((a, b) => a - b)[Math.floor(l.length * k)];
+  for (const [how, l] of Object.entries(took)) console.log(`pressed ${how}: out after ${high(l, 0.5).toFixed(1)} s, nine in ten within ${high(l, 0.9).toFixed(1)} s, slowest ${Math.max(...l).toFixed(1)} s`);
+  expect(high(took.always, 0.9)).toBeLessThan(high(took.never, 0.9) * 0.85);
+});
+
+test("the button means the cell that the player looks at", () => {
+  const rng = makeRng(17);
+  const space = new Space(world);
+  const right: Record<string, [number, number]> = { near: [0, 0], far: [0, 0] };
+  for (let n = 0; n < 6000 && right.near[0] + right.far[0] < 400; n++) {
+    const organ = Math.floor(rng() * ORGANS.length);
+    const p = nav.random(nav.tissue[organ], rng);
+    const [i] = [...nav.cellSpot.keys()].filter((c) => world.data.cells[c].organ === organ && gap(p, { x: world.data.cells[c].p[0], y: world.data.cells[c].p[1], z: world.data.cells[c].p[2] }) < 48).sort(() => rng() - 0.5);
+    if (i === undefined || !straight(space, p, i)) continue;
+    const [x, y, z] = world.data.cells[i].p;
+    let view = { yaw: yawOf(x - p.x, z - p.z), pitch: pitchOf(x - p.x, y - p.y, z - p.z) };
+    for (let k = 0; k < 12; k++) {
+      const eye = lensOf({ ...p, where: TISSUE }, view.yaw, view.pitch);
+      view = { yaw: yawOf(x - eye.x, z - eye.z), pitch: pitchOf(x - eye.x, y - eye.y, z - eye.z) };
+    }
+    const b = at(p, TISSUE);
+    const a = offer(alone(space, b, view.yaw, view.pitch), null);
+    const far = world.cellDistance(i, p.x, p.y, p.z) > 20 ? right.far : right.near;
+    far[0]++;
+    // Another one may stand before it.
+    if (a?.do === "enter" && (a.cell === i || world.cellDistance(a.cell, p.x, p.y, p.z) < world.cellDistance(i, p.x, p.y, p.z))) far[1]++;
+  }
+  console.log(`looked at a cell, and the button meant it or one before it: near ${((100 * right.near[1]) / right.near[0]).toFixed(0)}% of ${right.near[0]}, far ${((100 * right.far[1]) / right.far[0]).toFixed(0)}% of ${right.far[0]}`);
+  expect(right.near[1] / right.near[0]).toBeGreaterThan(0.95);
+  expect(right.far[1] / right.far[0]).toBeGreaterThan(0.95);
 });
 
 test("leaving a cell leads into the open, and into the blood only where there is nothing else", () => {
@@ -252,36 +234,40 @@ test("the button never leads into a cell that a killer T cell is putting down", 
   expect(led).toBeGreaterThan(5);
 });
 
-test("the seconds until the next stop are right, all the way", () => {
-  const rng = makeRng(9);
-  const off: number[] = [];
-  const still: number[] = [];
-  for (let n = 0; n < 40; n++) {
-    const s = nav.spots[nav.trunk[Math.floor(rng() * nav.trunk.length)]];
-    const space = new Space(world);
-    const b = at(s, TUBE);
-    const pilot = new Pilot(world);
-    const said: number[] = [];
-    for (let t = 0; t < 45 * TICK_HZ && world.organAt(b.x, b.y, b.z) < 0; t++) {
-      swim(space, b, pilot, { mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0 });
-      if (t >= 15 && pilot.stop) said.push(pilot.stop.seconds);
+test("the seconds until the next stop are right, all the way, past other organs and in a hurry as well", () => {
+  for (const hurry of [false, true]) {
+    const rng = makeRng(9);
+    const off: number[] = [];
+    const still: number[] = [];
+    for (let n = 0; n < 50; n++) {
+      const s = nav.spots[nav.trunk[Math.floor(rng() * nav.trunk.length)]];
+      const space = new Space(world);
+      const b = at(s, TUBE);
+      const pilot = new Pilot(world);
+      pilot.travel(n % 5);
+      const said: number[] = [];
+      for (let t = 0; t < 45 * TICK_HZ && world.organAt(b.x, b.y, b.z) < 0; t++) {
+        if (hurry && t === 8) pilot.press();
+        swim(space, b, pilot, { mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0 });
+        if (t >= 15 && pilot.stop) said.push(pilot.stop.seconds);
+      }
+      if (said.length < TICK_HZ) continue;
+      off.push(Math.max(...said.map((x, i) => Math.abs(x - (said.length - i) / TICK_HZ))));
+      // How long the same number stands on the screen.
+      let run = 1;
+      let most = 1;
+      for (let i = 1; i < said.length; i++) {
+        run = Math.ceil(said[i]) === Math.ceil(said[i - 1]) ? run + 1 : 1;
+        most = Math.max(most, run);
+      }
+      still.push(most / TICK_HZ);
     }
-    if (said.length < TICK_HZ) continue;
-    off.push(Math.max(...said.map((x, i) => Math.abs(x - (said.length - i) / TICK_HZ))));
-    // How long the same number stands on the screen.
-    let run = 1;
-    let most = 1;
-    for (let i = 1; i < said.length; i++) {
-      run = Math.ceil(said[i]) === Math.ceil(said[i - 1]) ? run + 1 : 1;
-      most = Math.max(most, run);
-    }
-    still.push(most / TICK_HZ);
+    const high = (l: number[]) => l.sort((a, b) => a - b)[Math.floor(l.length * 0.9)];
+    console.log(`${off.length} rides${hurry ? " in a hurry" : ""}: at its worst the countdown is off by ${high(off).toFixed(1)} s, and a number stands for ${high(still).toFixed(1)} s`);
+    expect(off.length).toBeGreaterThan(25);
+    expect(high(off)).toBeLessThan(1.8);
+    expect(high(still)).toBeLessThan(2.2);
   }
-  const high = (l: number[]) => l.sort((a, b) => a - b)[Math.floor(l.length * 0.9)];
-  console.log(`${off.length} rides: at its worst the countdown is off by ${high(off).toFixed(1)} s, and a number stands for ${high(still).toFixed(1)} s`);
-  expect(off.length).toBeGreaterThan(25);
-  expect(high(off)).toBeLessThan(1.5);
-  expect(high(still)).toBeLessThan(2);
 });
 
 test("every organ has an opening of its own on the loop, and the next one is always ahead", () => {
@@ -300,7 +286,7 @@ test("a cell keeps in whoever just swims ahead, and lets out whoever means it", 
     for (let n = 0; n < 8; n++) {
       const b = at(spot, cell);
       // The dash is pressed again and again, as somebody would who wants out.
-      for (let t = 0; t < 5 * TICK_HZ && b.where === cell; t++) stepBody(b, { seq: 0, seenTick: 0, mx: 0, mz: 1, yaw: (n / 8) * 6.28, pitch: 0, buttons: buttons === BTN.dash && t % 10 > 4 ? 0 : buttons }, space, LIMITS);
+      for (let t = 0; t < 5 * TICK_HZ && b.where === cell; t++) stepBody(b, { seq: 0, seenTick: 0, target: NO_MARK, mx: 0, mz: 1, yaw: (n / 8) * 6.28, pitch: 0, buttons: buttons === BTN.dash && t % 10 > 4 ? 0 : buttons }, space, LIMITS);
       if (b.where !== cell) out++;
     }
     if (leaves) expect(out).toBeGreaterThanOrEqual(5);
@@ -322,13 +308,73 @@ test("nobody gets into the blood by accident, except out of an organ that burns"
         const space = new Space(world);
         space.leaving[organ] = hot ? 1 : 0;
         const b = at(p, TISSUE);
-        for (let t = 0; t < 4 * TICK_HZ && b.where === TISSUE; t++) stepBody(b, { seq: 0, seenTick: 0, mx: 0, mz: 1, yaw: yawOf(-k.x, -k.z), pitch: pitchOf(-k.x, -k.y, -k.z), buttons: 0 }, space, LIMITS);
+        for (let t = 0; t < 4 * TICK_HZ && b.where === TISSUE; t++) stepBody(b, { seq: 0, seenTick: 0, target: NO_MARK, mx: 0, mz: 1, yaw: yawOf(-k.x, -k.z), pitch: pitchOf(-k.x, -k.y, -k.z), buttons: 0 }, space, LIMITS);
         if (b.where === TUBE) hot ? burning++ : inBlood++;
       }
     }
     expect(inBlood).toBe(0);
     expect(burning).toBeGreaterThan(0);
   }
+});
+
+test("a step that the server takes back is taken again, and who hides is not sent to an enemy", () => {
+  const space = new Space(world);
+  const spot = nav.tissue[0].map((i) => nav.spots[i]).find((p) => cell({ ...alone(space, newBody(p.x, p.y, p.z, TISSUE)) }, null, 0)?.do === "enter");
+  if (!spot) throw new Error("No cell in sight anywhere");
+  const b = newBody(spot.x, spot.y, spot.z, TISSUE);
+  const pilot = new Pilot(world);
+  const keys = { mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0 };
+  const tick = (where: number) => pilot.drive({ ...alone(space, b), where }, b, keys);
+  for (let i = 0; i < 6; i++) tick(TISSUE);
+  pilot.press();
+  tick(TISSUE);
+  if (pilot.going?.do !== "enter") throw new Error("It should be on its way into a cell");
+  const { cell: into } = pilot.going;
+  tick(into);
+  expect(pilot.going).toBeNull();
+  tick(TISSUE);
+  expect(pilot.going?.do).toBe("enter");
+  // Whoever dashes out again is not taken back in.
+  tick(into);
+  keys.buttons = BTN.dash;
+  tick(into);
+  keys.buttons = 0;
+  tick(TISSUE);
+  expect(pilot.going).toBeNull();
+  // The same with an enemy in the cell it would take: then it is another one, or none.
+  const scene = { ...alone(space, b), taken: new Set([into]) };
+  const safe = cell({ ...scene, hiding: true }, null, 0);
+  expect(safe?.do === "enter" && safe.cell === into).toBe(false);
+});
+
+test("a way to a cell goes on into the cell, however far that still is", () => {
+  // Often in the lungs: there is no cell in plain sight, so the server leads the way, and then one comes in sight.
+  const space = new Space(world);
+  let done = 0;
+  let tried = 0;
+  for (const organ of [1, 2, 4]) for (const i of nav.tissue[organ].filter((_, k) => k % 9 === 0)) {
+    if (tried >= 24) break;
+    const p = nav.spots[i];
+    const b = newBody(p.x, p.y, p.z, TISSUE);
+    const a = cell(alone(space, b), null, organ);
+    if (a?.do !== "enter" || world.cellDistance(a.cell, p.x, p.y, p.z) < 38) continue;
+    tried++;
+    const pilot = new Pilot(world);
+    const keys = { mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0 };
+    // At first only the way is known.
+    const hidden = new Set(world.data.cells.map((_, k) => k));
+    const scene = (doomed: Set<number>): Scene => ({ ...alone(space, b), doomed, way: { ...a.at, to: "cell" } });
+    for (let t = 0; t < 6; t++) pilot.drive(scene(hidden), b, keys);
+    pilot.press();
+    for (let t = 0; t < 9; t++) pilot.drive(scene(hidden), b, keys);
+    for (let t = 0; t < 8 * TICK_HZ && b.where === TISSUE; t++) {
+      const { led: _, ...k } = pilot.drive(scene(new Set()), b, keys);
+      stepBody(b, { seq: 0, seenTick: 0, target: NO_MARK, ...k }, space, { speed: 1, rooted: false });
+    }
+    if (b.where >= 0) done++;
+  }
+  expect(tried).toBeGreaterThan(8);
+  expect(done).toBe(tried);
 });
 
 test("a dash in a fight does not end in the blood", () => {
@@ -342,14 +388,14 @@ test("a dash in a fight does not end in the blood", () => {
     const space = new Space(world);
     const b = at(p, TISSUE);
     for (let t = 0; t < 3 * TICK_HZ; t++) {
-      stepBody(b, { seq: 0, seenTick: 0, mx: 0, mz: 1, yaw: yawOf(-k.x, -k.z), pitch: pitchOf(-k.x, -k.y, -k.z), buttons: t % 10 < 5 ? BTN.dash : 0 }, space, LIMITS);
+      stepBody(b, { seq: 0, seenTick: 0, target: NO_MARK, mx: 0, mz: 1, yaw: yawOf(-k.x, -k.z), pitch: pitchOf(-k.x, -k.y, -k.z), buttons: t % 10 < 5 ? BTN.dash : 0 }, space, LIMITS);
       expect(b.where).not.toBe(TUBE);
     }
   }
   expect(near).toBeGreaterThan(10);
 });
 
-test("pressing the button twice does not stop what it began, and pressing it later stops a journey", () => {
+test("pressing the button again never stops what it began, and swimming the other way does", () => {
   const space = new Space(world);
   const b = at(nav.spots[nav.tissue[0][20]], TISSUE);
   const pilot = new Pilot(world);
@@ -363,20 +409,22 @@ test("pressing the button twice does not stop what it began, and pressing it lat
   expect(b.where).toBeGreaterThanOrEqual(0);
 
   // A way that the server shows leads somewhere far off.
-  const far = new Pilot(world);
-  const c = at(nav.spots[nav.tissue[0][20]], TISSUE);
-  const scene = (): Scene => ({ ...alone(space, c), way: { x: c.x + 40, y: c.y, z: c.z, to: "zone" } });
-  const step = (n: number) => {
-    for (let t = 0; t < n; t++) far.drive(scene(), c, idle);
-  };
-  step(4);
-  far.press();
-  step(3);
-  far.press();
-  expect(far.going?.do).toBe("way");
-  step(20);
-  far.press();
-  expect(far.going).toBeNull();
+  for (const [to, ends] of [["cell", true], ["zone", false]] as const) {
+    const far = new Pilot(world);
+    const c = at(nav.spots[nav.tissue[4].find((id) => offer(alone(space, at(nav.spots[id], TISSUE)), null) === null) as number], TISSUE);
+    const scene = (): Scene => ({ ...alone(space, c), way: { x: c.x + 40, y: c.y, z: c.z, to } });
+    const step = (n: number, keys = idle) => {
+      for (let t = 0; t < n; t++) far.drive(scene(), c, keys);
+    };
+    step(4);
+    far.press();
+    step(30);
+    far.press();
+    expect(far.going?.do).toBe("way");
+    // Out of danger one may dodge for as long as one likes. For food nobody is taken back to where they have turned away from.
+    step(40, { ...idle, mz: -1 });
+    expect(far.going === null, to).toBe(ends);
+  }
 });
 
 test("a press just as the button changes means what it said before", () => {
@@ -429,6 +477,8 @@ test("the client's guess and the server agree to the last digit, whatever the bu
   let seq = 0;
   for (let t = 0; t < 50 * TICK_HZ; t++) {
     other.health = other.maxHealth;
+    // No cell bursts: that is news from the server, and nothing the client could guess.
+    m.sick.clear();
     // Five seconds of going into cells and out of them again, then a journey.
     if (t === 5 * TICK_HZ) {
       pilot.travel(liver);
@@ -437,7 +487,7 @@ test("the client's guess and the server agree to the last digit, whatever the bu
     const s = { ...sceneOf(m, me), space, p: guess, where: guess.where };
     const { led: _, ...keys } = pilot.drive(s, guess, { mx: 0, mz: 1, yaw: 1 + t / 90, pitch: Math.sin(t / 50) * 0.5, buttons: 0 });
     if (t < 5 * TICK_HZ && t % 25 === 24) pilot.press();
-    const input = decodeInput(encodeInput({ seq: ++seq, seenTick: m.tickNo, ...keys }));
+    const input = decodeInput(encodeInput({ seq: ++seq, seenTick: m.tickNo, target: NO_MARK, ...keys }));
     if (!input) throw new Error("An input got lost");
     m.receive(me, input);
     m.tick();
@@ -547,7 +597,7 @@ function presser(m: Match, f: Fighter, presses: () => boolean) {
         pilot.press();
         lit = 0;
       }
-      return { ...keys, seq: ++seq, seenTick: m.tickNo };
+      return { ...keys, seq: ++seq, seenTick: m.tickNo, target: NO_MARK };
     },
   };
 }

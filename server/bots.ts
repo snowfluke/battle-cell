@@ -1,4 +1,4 @@
-import { canSee } from "../shared/aim.ts";
+import { NO_MARK, canSee } from "../shared/aim.ts";
 import { BTN, swimKeys, type Input } from "../shared/body.ts";
 import { feverDps, organStatus } from "../shared/fever.ts";
 import { WEAPONS, isWeapon, takes, type Item } from "../shared/items.ts";
@@ -66,6 +66,23 @@ export class BotMind {
   get after(): Fighter | null {
     return this.foe;
   }
+  /** The person it has been sent to. */
+  private host: Fighter | null = null;
+  private visitUntil = 0;
+  /** Whom it is on its way to, or keeps company. */
+  visiting(tick: number): Fighter | null {
+    return this.host && this.visitUntil > tick ? this.host : null;
+  }
+  /** Whether it has nothing better to do than to visit somebody. */
+  free(match: Match, f: Fighter): boolean {
+    return f.life === "alive" && f.where !== TUBE && this.foe === null && this.visiting(match.tickNo) === null && this.plan?.do !== "hide" && this.plan?.do !== "travel" && f.health > f.maxHealth * 0.6;
+  }
+  send(match: Match, host: Fighter): void {
+    this.host = host;
+    // The way there takes its time as well.
+    this.visitUntil = match.tickNo + (VISIT.stay + 10) * TICK_HZ;
+    this.planT = 0;
+  }
   wasHit(match: Match, by: Fighter): void {
     if (this.foe || match.quiet) return;
     this.foe = by;
@@ -113,7 +130,7 @@ export class BotMind {
    * The person who has just hit this bot. As long as they do, it stays and faces them, in the open. A target that slips into a cell or a vessel
    * with its last bit of health is what made people say that killing is hard.
    */
-  private hunter(match: Match, f: Fighter): Fighter | null {
+  hunter(match: Match, f: Fighter): Fighter | null {
     const hit = f.lastHit;
     if (!hit || match.tickNo - hit.tick > PINNED * TICK_HZ || f.where === TUBE) return null;
     const by = match.fighters[hit.by];
@@ -127,7 +144,7 @@ export class BotMind {
       dz = this.dodge.z;
     }
     const k = swimKeys(dx, dy, dz, this.yaw, this.pitch);
-    return { seq: 0, mx: k.mx, mz: k.mz, yaw: this.yaw, pitch: this.pitch, buttons: buttons | (k.up > 0.3 ? BTN.up : k.up < -0.3 ? BTN.down : 0), seenTick: match.tickNo };
+    return { seq: 0, mx: k.mx, mz: k.mz, yaw: this.yaw, pitch: this.pitch, buttons: buttons | (k.up > 0.3 ? BTN.up : k.up < -0.3 ? BTN.down : 0), seenTick: match.tickNo, target: NO_MARK };
   }
   private turn(yaw: number, pitch: number, rate: number): void {
     const k = Math.min(1, rate * DT);
@@ -239,12 +256,11 @@ export class BotMind {
       case "wake": return p.mate.life !== "spore";
       case "travel": return match.organOf(f.body) === p.organ && f.where !== TUBE;
       // At the end of the way it waits for them to come out of their cell, and goes after them when they move on.
-      case "visit": return this.visitUntil <= match.tickNo || !this.atHome(match, f, p.person) || (this.path.length === 0 && gap(p.person.body, f.body) > 30);
+      case "visit": return this.visiting(match.tickNo) !== p.person || !this.atHome(match, f, p.person) || (this.path.length === 0 && gap(p.person.body, f.body) > 24);
       default: return this.path.length === 0;
     }
   }
 
-  private visitUntil = 0;
   /** Somebody who can be visited: in the same organ, not in the blood, and not where it burns. */
   private atHome(match: Match, f: Fighter, o: Fighter): boolean {
     return o.life === "alive" && o.where !== TUBE && match.organOf(o.body) === match.organOf(f.body) && feverDps(match.fever, match.world, o.body, match.tickNo) === 0;
@@ -282,16 +298,9 @@ export class BotMind {
     const weak = f.health < f.maxHealth * 0.5;
     const threat = this.foe !== null && this.seenT < 1.5;
     const near = (p: V3) => gap(p, f.body);
-    if (!weak && !threat && !match.quiet) {
-      const old = this.visitUntil > tickNo && this.plan?.do === "visit" ? this.plan.person : null;
-      const person = old && this.atHome(match, f, old) ? old : match.fighters.find((o) => !o.mind && o.team !== f.team && o.aloneT > VISIT.after && this.atHome(match, f, o) && near(o.body) < 140);
-      if (person && this.go(match, f, { do: "visit", person, goal: nav.nearest(person.body, TISSUE) })) {
-        if (person !== old) this.visitUntil = tickNo + VISIT.stay * TICK_HZ;
-        // One visitor at a time.
-        person.aloneT = 0;
-        return;
-      }
-    }
+    const host = this.visiting(tickNo);
+    if (host && !weak && !threat && this.atHome(match, f, host) && this.go(match, f, { do: "visit", person: host, goal: nav.nearest(host.body, TISSUE) })) return;
+    this.host = null;
     if (!threat || weak) {
       let item: Item | null = null;
       let worth = 0;

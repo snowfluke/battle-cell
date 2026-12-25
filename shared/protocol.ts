@@ -2,7 +2,7 @@ import type { Way } from "./act.ts";
 import type { Body, Input } from "./body.ts";
 import { WEAPON_IDS, type Carried, type Item, type WeaponId } from "./items.ts";
 import { TAU, clamp } from "./math.ts";
-import { IMMUNE_KINDS, type Germ, type ImmuneKind, type Mode, type Wanted } from "./rules.ts";
+import { IMMUNE_KINDS, type Germ, type ImmuneKind, type Mode } from "./rules.ts";
 import type { Where } from "./world.ts";
 
 /** What a room code looks like. Long enough that nobody guesses their way into someone else's room. */
@@ -97,8 +97,6 @@ export interface MatchMsg {
   downTick: number;
   emptyTick: number;
   fever: FeverState;
-  /** Ticks at which a wave of medicine leaves the heart. */
-  medicine: number[];
   /** Every cell that has burst. */
   burst: number[];
   /** True when you took over a living bot. */
@@ -106,7 +104,7 @@ export interface MatchMsg {
 }
 
 /** Who or what did it. */
-export type DeathCause = "attack" | "trait" | WeaponId | "burst" | ImmuneKind | "fever" | "medicine";
+export type DeathCause = "attack" | "trait" | WeaponId | "burst" | ImmuneKind | "fever";
 export type GameEvent =
   | { e: "hit"; by: number | null; to: number; dmg: number; w: DeathCause; x: number; y: number; z: number }
   | { e: "kill"; by: number | null; to: number; w: DeathCause; spore: boolean }
@@ -119,7 +117,7 @@ export type GameEvent =
   | { e: "trait"; by: number; x: number; y: number; z: number }
   /** A cloud of spores, a lash, an arc. `pts` are x, y, z in a row: from the attacker to what it hit. */
   | { e: "strike"; by: number; kind: "cloud" | "lash" | "arc"; pts: number[] }
-  | { e: "boom"; kind: "acid" | "clot"; x: number; y: number; z: number; r: number }
+  | { e: "boom"; kind: "acid" | "clot"; by: number; x: number; y: number; z: number; r: number }
   | { e: "items"; list: Item[] }
   | { e: "took"; id: number; by: number }
   | { e: "say"; text: string }
@@ -144,7 +142,7 @@ export type ServerMsg =
 
 // ---------- Binary: inputs and snapshots ----------
 
-const INPUT_BYTES = 14;
+const INPUT_BYTES = 18;
 
 export function encodeInput(i: Input): ArrayBuffer {
   const v = new DataView(new ArrayBuffer(INPUT_BYTES));
@@ -153,8 +151,9 @@ export function encodeInput(i: Input): ArrayBuffer {
   v.setInt8(5, Math.round(clamp(i.mz, -1, 1) * 127));
   v.setUint16(6, Math.round((((i.yaw % TAU) + TAU) % TAU) * (65535 / TAU)));
   v.setInt8(8, Math.round((clamp(i.pitch, -1.5, 1.5) / 1.5) * 127));
-  v.setUint8(9, i.buttons);
-  v.setUint32(10, i.seenTick);
+  v.setUint16(10, i.buttons);
+  v.setUint32(12, i.seenTick);
+  v.setUint16(16, i.target);
   return v.buffer;
 }
 /** Null when the bytes are not a well-formed input. */
@@ -167,8 +166,9 @@ export function decodeInput(buf: ArrayBuffer | ArrayBufferView): Input | null {
     mz: Math.max(-1, v.getInt8(5) / 127),
     yaw: v.getUint16(6) * (TAU / 65535),
     pitch: Math.max(-1.5, (v.getInt8(8) / 127) * 1.5),
-    buttons: v.getUint8(9),
-    seenTick: v.getUint32(10),
+    buttons: v.getUint16(10),
+    seenTick: v.getUint32(12),
+    target: v.getUint16(16),
   };
 }
 
@@ -214,7 +214,7 @@ export interface MateSnap {
   /** In percent of what this germ can have. */
   health: number;
 }
-export const SHOT_KINDS = ["virion", "toxin", "antibody", "acid", "phage", "clot"] as const;
+export const SHOT_KINDS = ["virion", "toxin", "sickle", "acid", "phage", "clot"] as const;
 export type ShotKind = (typeof SHOT_KINDS)[number];
 export interface ShotSnap {
   id: number;
@@ -252,8 +252,8 @@ export interface SelfSnap {
   speed: number;
   rooted: boolean;
   weapon: Carried | null;
-  /** What the immune system thinks of this germ. */
-  wanted: Wanted;
+  /** Seconds for which every white cell of the organ is still after this germ. */
+  hunted: number;
   /** Seconds until the trait is ready. */
   traitIn: number;
   /** 0..1: the infection of the cell you are in, or the revival of a teammate. */
@@ -282,12 +282,12 @@ export interface Snapshot {
   sick: SickSnap[];
 }
 
-const WAYS: readonly Way["to"][] = ["blood", "zone", "cell"];
+const WAYS: readonly Way["to"][] = ["blood", "zone", "cell", "foe"];
 /** Positions of things near the player go out relative to a corner, in 1/128 units: enough for 250 units either way. */
 const FINE = 128;
 /** Mates can be anywhere in the body. */
 const COARSE = 16;
-const SELF_BYTES = 4 + 18 * 4 + 2 + 2 + 7 + 6;
+const SELF_BYTES = 4 + 18 * 4 + 2 + 2 + 8 + 6;
 const FIGHTER_BYTES = 22;
 const MATE_BYTES = 9;
 const IMMUNE_BYTES = 16;
@@ -344,11 +344,12 @@ export function encodeSnapshot(s: Snapshot, eye: { x: number; y: number; z: numb
     for (const n of [b.x, b.y, b.z, b.vx, b.vy, b.vz, b.kx, b.ky, b.kz, b.push, b.crossT, b.tx, b.ty, b.tz, b.dashT, b.dashX, b.dashY, b.dashZ]) f32(n);
     i16(b.where);
     i16(b.to);
-    u8((b.dashHeld ? 1 : 0) | (s.self.rooted ? 2 : 0) | (s.self.weapon ? 4 + (WEAPON_IDS.indexOf(s.self.weapon.id) << 3) : 0) | (s.self.way ? (WAYS.indexOf(s.self.way.to) + 1) << 6 : 0));
+    u8((b.dashHeld ? 1 : 0) | (s.self.rooted ? 2 : 0) | (s.self.weapon ? 4 + (WEAPON_IDS.indexOf(s.self.weapon.id) << 3) : 0));
     u8(s.self.weapon?.charges ?? 0);
     u8(Math.round(s.self.speed * 100));
     u8(Math.round(b.dashCd * 100));
-    u8(s.self.wanted);
+    u8(Math.ceil(s.self.hunted * 10));
+    u8(s.self.way ? WAYS.indexOf(s.self.way.to) + 1 : 0);
     u8(Math.min(255, Math.ceil(s.self.traitIn * 10)));
     u8(Math.round(clamp(s.self.progress, 0, 1) * 255));
     near(s.self.way ?? eye);
@@ -439,12 +440,13 @@ export function decodeSnapshot(buf: ArrayBuffer): Snapshot {
     const charges = u8();
     const speed = u8() / 100;
     const dashCd = u8() / 100;
-    const wanted = u8() as Wanted;
+    const hunted = u8() / 10;
+    const goes = u8();
     const traitIn = u8() / 10;
     const progress = u8() / 255;
     const way = near();
     self = {
-      ack, speed, wanted, traitIn, progress, way: bits >> 6 ? { ...way, to: WAYS[(bits >> 6) - 1] } : null, rooted: (bits & 2) !== 0,
+      ack, speed, hunted, traitIn, progress, way: goes ? { ...way, to: WAYS[goes - 1] } : null, rooted: (bits & 2) !== 0,
       weapon: bits & 4 ? { id: WEAPON_IDS[(bits >> 3) & 7], charges } : null,
       body: { x, y, z, vx, vy, vz, kx, ky, kz, push, crossT, tx, ty, tz, dashT, dashX, dashY, dashZ, dashCd, where, to, dashHeld: (bits & 1) !== 0 },
     };

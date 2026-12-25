@@ -495,13 +495,13 @@ def spin(d, f0, f1, rate0, rate1, shape):
 
 
 @sound(-20)
-def antibody():
+def sickle():
     d = 0.5
     return mix((spin(d, 900, 1900, 30, 20, seg(d, (0, 0), (0.03, 1), (d, 0.1))), 0, 1), (knock(700, 0.06), 0, 0.35))
 
 
 @sound(-21)
-def antibody_back():
+def sickle_back():
     d = 0.42
     return mix((spin(d, 1800, 900, 18, 32, swell(d, 0.82, 1.3)), 0, 1), (knock(980, 0.07, (1, 2.4), 0.02), 0.36, 0.7), (bubble(520, 0.3, 2), 0.37, 0.4))
 
@@ -620,13 +620,6 @@ def horn(f, d, shape, bright=1400):
     t = T(d)
     x = sum(np.sin(TAU * f * k * t * (1 + 0.002 * np.sin(TAU * 5 * t))) / k for k in range(1, 9))
     return lp(x, bright) * shape
-
-
-@sound(-17)
-def noticed():
-    """Something has turned its head: two soft rising pings."""
-    ping = lambda f: mix((bell(f, 0.45, (1, 1.5, 2.01), 0.13), 0, 1), (knock(f, 0.05, (1, 2.4), 0.012), 0, 0.3))
-    return verb(wobble(mix((ping(554), 0, 0.9), (ping(740), 0.17, 1)), 0.0012, 5), 0.45, 0.3, 3200)
 
 
 @sound(-14)
@@ -1052,17 +1045,6 @@ def burn():
     hiss = cnoise(d, band(2600, 0.9)) * (0.55 + 0.45 * np.sin(TAU * 0.75 * t))
     heat = sum(np.sin(TAU * f * t + 3 * np.sin(TAU * 1.0 * t)) for f in (523, 554)) * (0.5 - 0.5 * np.cos(TAU * 2.0 * t)) ** 2
     return unit(fry) * 0.6 + hiss * 0.5 + heat * 0.09 + cnoise(d, band(140, 0.6)) * 0.3
-
-
-@loop(4, -22, "64k")
-def medicine():
-    """A wave of drugs in the stream: fizzing, and a chemical swirl."""
-    d = 4.0
-    t = T(d)
-    fizz = bubbles(d, 500, 1500, 5200, None, 0.3, 0.8)
-    swirl = around(cnoise(d, band(2000, 1.4)), lambda x: moving(x, np.tile(2200 + 1400 * np.sin(TAU * np.linspace(0, 1, 80)), 2), 3.5))
-    ring = sum(np.sin(TAU * f * t + 2 * np.sin(TAU * 0.5 * t + f)) for f in (880, 932, 1397)) / 3
-    return unit(fizz) * 0.45 + unit(swirl) * 0.5 + ring * 0.07 * (0.6 + 0.4 * np.sin(TAU * 1.25 * t))
 
 
 # ---------- Music. All three sit on the heart's 72, so the client can speed them up together ----------

@@ -116,7 +116,9 @@ export class ItemsView {
       const dx = cam.x - item.x;
       const dy = cam.y - y;
       const dz = cam.z - item.z;
-      const scale = item.useful ? 1 + 0.45 * smoothstep(25, 80, Math.hypot(dx, dy, dz)) : 0.6;
+      const far = Math.hypot(dx, dy, dz);
+      // Right before the lens one would fill the picture.
+      const scale = (item.useful ? 1 + 0.45 * smoothstep(25, 80, far) : 0.6) * smoothstep(2, 7, far);
       at.set(item.x, y, item.z);
       size.setScalar(scale);
       // What is inside keeps its face to the viewer and only rocks, or a flat thing would vanish edge-on.

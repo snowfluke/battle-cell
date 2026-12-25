@@ -125,6 +125,30 @@ test("the opening ends when the only one who still watched it leaves", () => {
   expect(matchOf(room).tickNo).toBeGreaterThan(matchOf(room).downTick - 2 * TICK_HZ);
 });
 
+test("the results end early once everybody who is there has seen enough", () => {
+  const lobby = new Lobby(body);
+  const { guest: a, room } = enter(lobby, {});
+  const { guest: b } = enter(lobby, { code: room.code });
+  const { guest: c } = enter(lobby, { code: room.code });
+  room.handle(a.id, { t: "start" });
+  // Skipped the opening: that must not count for the results.
+  for (const g of [a, b, c]) room.handle(g.id, { t: "skip" });
+  const match = matchOf(room);
+  for (const f of match.fighters.slice(1)) {
+    if (f.life === "riding") f.setLife("alive");
+    f.setLife("dead");
+  }
+  seconds(lobby, 1);
+  expect(room.phase.name).toBe("results");
+  room.handle(a.id, { t: "skip" });
+  room.handle(b.id, { t: "skip" });
+  expect(room.phase.name).toBe("results");
+  // The last one who was still looking goes away.
+  room.leave(c.id, c);
+  expect(room.phase.name).toBe("lobby");
+  expect(room.size).toBe(2);
+});
+
 test("the dead can step through everyone who is left, and both sides mean the same one", () => {
   const lobby = new Lobby(body);
   const { guest, room } = enter(lobby, {});

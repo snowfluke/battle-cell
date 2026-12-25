@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { ROOM_CODE, type RoomMsg, type ServerMsg } from "../shared/protocol.ts";
+import { ROOM_CODE, type FighterInfo, type RoomMsg, type ServerMsg } from "../shared/protocol.ts";
 import { ORGANS, Space, World, type WorldData } from "../shared/world.ts";
 import { Sounds } from "./audio.ts";
 import { ChaseCamera } from "./camera.ts";
@@ -14,10 +14,11 @@ import { ImmuneView } from "./render/immune-view.ts";
 import { ItemsView } from "./render/items-view.ts";
 import { loadModels } from "./render/models.ts";
 import { NeedleView } from "./render/needle-view.ts";
+import { env } from "./render/shaders.ts";
 import { ShotsView } from "./render/shots-view.ts";
 import { QUALITY, WorldView } from "./render/world-view.ts";
 import { loadSettings, saveSettings } from "./settings.ts";
-import { MenuScene, type Guest } from "./stage.ts";
+import { MenuScene } from "./stage.ts";
 import { byId, setText, show } from "./ui/dom.ts";
 import { Hud } from "./ui/hud.ts";
 import { LobbyView, Menu, ResultsView, SettingsView } from "./ui/menu.ts";
@@ -53,11 +54,18 @@ let game: Game | null = null;
 let net: Net | null = null;
 let room: RoomMsg | null = null;
 let lastMe: number | null = null;
+/** Who played in the last match, for their colours on the podium. */
+let lastCast: readonly FighterInfo[] = [];
+/** Runs out when the last picture of a match has been seen, and the podium comes. */
+let curtain = 0;
 let noticeTimer = 0;
+/** How many were in the lobby. */
+let crowd = 0;
 
 function resize(): void {
   renderer.setPixelRatio(Math.min(devicePixelRatio, quality() === "low" ? 1.5 : 2) * scale);
   renderer.setSize(innerWidth, innerHeight, false);
+  renderer.getDrawingBufferSize(env.uScreen.value);
   stage?.chase.resize(innerWidth, innerHeight);
   stage?.opener.resize(innerWidth, innerHeight);
 }
@@ -73,15 +81,13 @@ function notice(text: string): void {
 
 // ---------- Menu, lobby and match ----------
 
-const ownGerm = (): Guest => ({ id: 0, name: settings.name || "You", germ: settings.germ, tint: settings.tint, side: "me" });
-
 function applySettings(): void {
   sounds.setVolume(settings.volume);
   controls.look = settings.look;
   saveSettings(settings);
-  if (!room) menuScene.setGuests([ownGerm()]);
 }
 function openMenuScene(): void {
+  clearTimeout(curtain);
   game?.dispose();
   game = null;
   controls.enabled = false;
@@ -98,9 +104,9 @@ function toMenu(): void {
   room = null;
   history.replaceState(null, "", location.pathname);
   openMenuScene();
-  menuScene.setGuests([ownGerm()]);
   results.visible(false);
   lobby.visible(false);
+  menu.uninvite();
   menu.visible(true);
 }
 
@@ -136,37 +142,48 @@ function onMessage(m: ServerMsg): void {
       if (m.phase === "lobby") {
         if (game) openMenuScene();
         results.visible(false);
-        const mine = m.players.find((p) => p.id === m.you)?.team;
-        const order = [...m.players].sort((a, b) => Number(b.id === m.you) - Number(a.id === m.you) || Number(b.team === mine) - Number(a.team === mine));
-        menuScene.setGuests(order.map((p) => ({ id: p.id, name: p.name, germ: p.germ, tint: p.tint, side: p.id === m.you ? "me" : p.team === mine ? "mate" : "foe" })));
-        lobby.render(m);
+        // Somebody new swims in.
+        if (!first && m.players.length > crowd) sounds.play("membrane");
+        crowd = m.players.length;
+        // Shown first: where everyone stands is measured on the page.
         lobby.visible(true);
+        lobby.render(m);
       } else lobby.visible(false);
       if (m.phase === "results" && m.endsIn !== null) results.endsIn(m.endsIn);
       return;
     }
     case "match":
+      clearTimeout(curtain);
       game?.dispose();
+      menuScene.rest();
       lobby.visible(false);
       results.visible(false);
       if (!net) throw new Error("A match arrived without a connection");
       game = new Game(stage, net, m, settings);
       lastMe = m.you;
+      lastCast = m.fighters;
       return;
     case "ev":
       game?.onEvents(m.list);
       return;
     case "skipping":
-      stage.hud.banner("Only bots are left. Skipping to the end", "plain", 8);
+      if (game) game.rushed = true;
       return;
     case "results": {
+      const { standings } = m;
+      const played = game !== null;
       game?.end();
       if (document.pointerLockElement) document.exitPointerLock();
-      const won = m.standings[0]?.members.some((x) => x.id === lastMe) ?? false;
-      // Someone who only just came in has not lost anything.
-      if (game) sounds.play(won ? "win" : "lose");
-      results.render(m.standings, lastMe);
-      results.visible(true);
+      const podium = () => {
+        openMenuScene();
+        // Someone who only just came in has not lost anything.
+        if (played) sounds.play(standings[0]?.members.some((x) => x.id === lastMe) ? "win" : "lose");
+        results.visible(true);
+        results.render(standings, lastMe, (id) => lastCast.find((f) => f.id === id)?.tint ?? 0);
+      };
+      // One breath to see how it ended.
+      if (played) curtain = window.setTimeout(podium, 1100);
+      else podium();
       return;
     }
     case "notice":
@@ -222,15 +239,23 @@ const lobby = new LobbyView({
   },
   invite: () => void invite(),
 });
-const results = new ResultsView({ leave: toMenu });
+lobby.onSecond = (left) => {
+  if (left > 0 && left <= 5) sounds.play("tick");
+};
+const results = new ResultsView({ leave: toMenu, again: () => net?.send({ t: "skip" }) });
 controls.onMenu = openSettings;
-controls.onMap = () => stage.hud.toggleMap();
 controls.onPing = () => game?.ping();
 controls.onAct = () => game?.act();
 controls.onTap = () => (game?.opening ? game.skip() : game?.next());
-byId("btn-menu").addEventListener("click", openSettings);
+// A button pressed with the mouse must not keep the keyboard.
+document.addEventListener("click", (e) => e.detail > 0 && e.target instanceof Element && e.target.closest<HTMLElement>(".stage button")?.blur());
 for (const kind of ["pointerdown", "keydown"]) window.addEventListener(kind, () => sounds.unlock(), { capture: true });
-window.addEventListener("keydown", () => game?.opening && game.skip());
+window.addEventListener("keydown", (e) => {
+  if (game?.opening) game.skip();
+  // Enter is the large button, as long as nothing else has been picked with the keyboard. In a field it only ends the typing.
+  else if (e.key === "Enter" && !e.repeat && !(e.target instanceof HTMLInputElement) && document.activeElement === document.body && !document.querySelector("dialog[open]"))
+    [...document.querySelectorAll<HTMLButtonElement>(".stage:not([hidden]) .go")].find((b) => b.getClientRects().length > 0)?.click();
+});
 
 // ---------- Loop ----------
 
@@ -273,13 +298,6 @@ function setScale(to: number): void {
   scale = to;
   resize();
 }
-/** Pixels hidden by whichever panel is open over the picture. */
-function covered(): { left: number; bottom: number } {
-  const panel = [byId("strip"), byId("lobby"), byId("results")].find((p) => p.getClientRects().length > 0);
-  if (!panel) return { left: 0, bottom: 0 };
-  const r = panel.getBoundingClientRect();
-  return r.width > innerWidth * 0.8 ? { left: 0, bottom: r.height } : { left: r.right, bottom: 0 };
-}
 function frame(ms: number): void {
   requestAnimationFrame(frame);
   const t = ms / 1000;
@@ -288,8 +306,8 @@ function frame(ms: number): void {
   last = t;
   if (game) game.frame(dt, t);
   else {
-    const cam = menuScene.update(dt, t, covered());
-    renderer.render(stage.scene, cam);
+    const view = [results, lobby].find((v) => v.shown) ?? menu;
+    renderer.render(stage.scene, menuScene.update(dt, t, view.cast()));
   }
   const opening = game?.opening ?? false;
   show(byId("opening"), opening);
@@ -299,7 +317,7 @@ function frame(ms: number): void {
     setText(byId("scale-text"), ready ? text : "Loading");
     byId("scale-bar").style.width = ready ? `${Math.round(share * innerWidth)}px` : "0";
   }
-  show(byId("look-hint"), game !== null && !opening && controls.enabled && !controls.touch && document.pointerLockElement === null);
+  show(byId("look-hint"), game !== null && !opening && controls.enabled && !controls.touch && !controls.watching && document.pointerLockElement === null);
   root.classList.toggle("touch", controls.touch);
 }
 
@@ -337,11 +355,13 @@ async function boot(): Promise<void> {
     renderer, scene, space, world: new WorldView(space, QUALITY[q]), germs: new GermsView(models, q), items: new ItemsView(models), immune: new ImmuneView(space, q), shots: new ShotsView(q), fx: new Fx(q),
     needle: new NeedleView(vec(data.needle.from), vec(data.needle.to)), opener: new Opener(renderer, q), chase: new ChaseCamera(), hud: new Hud(controls), controls, sounds, coach: new Coach(),
   };
-  stage.hud.onLeave = () => connect({ code: null, private: false });
+  stage.hud.onAgain = () => connect({ code: null, private: false });
+  stage.hud.onLeave = toMenu;
   stage.hud.onTravel = (organ) => game?.travel(organ);
   scene.add(stage.world.scene, stage.germs.group, stage.items.group, stage.immune.group, stage.shots.group, stage.fx.group, stage.needle.group);
   stage.needle.group.visible = false;
   menuScene = new MenuScene(space, stage.world, stage.germs);
+  scene.add(menuScene.group);
   resize();
   applySettings();
   openMenuScene();

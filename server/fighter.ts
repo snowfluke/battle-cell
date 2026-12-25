@@ -3,7 +3,7 @@ import { newBody, type Body, type Input } from "../shared/body.ts";
 import type { Carried } from "../shared/items.ts";
 import type { V3 } from "../shared/math.ts";
 import type { DeathCause, FighterInfo, Life } from "../shared/protocol.ts";
-import { GERM, LEVEL, type Germ, type GermDef } from "../shared/rules.ts";
+import { GERM, LEVEL, type Germ, type GermDef, type Wanted } from "../shared/rules.ts";
 import type { Where } from "../shared/world.ts";
 import type { BotMind } from "./bots.ts";
 
@@ -60,6 +60,7 @@ export class Fighter {
 
   /** 0..100: how strongly the immune system notices this germ. */
   alert = 0;
+  wanted: Wanted = 0;
   quietT = 0;
   /** Seconds since it was last hurt. */
   calmT = 0;

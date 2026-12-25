@@ -104,6 +104,38 @@ test("one press gets a germ out of the blood, anywhere in an organ", () => {
   }
 });
 
+test("who changes their mind on a journey gets out where the button says so, and never pushes against a wall with nothing behind it", () => {
+  const rng = makeRng(3);
+  const lungs = ORGANS.indexOf("lungs");
+  let out = 0;
+  let pressed = 0;
+  let longest = 0;
+  for (const from of ["skin", "liver", "spleen"] as const) for (let n = 0; n < 40; n++) {
+    const space = new Space(world);
+    const b = at(nav.random(nav.vessels[ORGANS.indexOf(from)], rng), TUBE);
+    const pilot = new Pilot(world);
+    pilot.travel(lungs);
+    const wait = 20 + Math.floor(rng() * 120);
+    let since = -1;
+    let pushing = 0;
+    for (let t = 0; t < 12 * TICK_HZ && b.where === TUBE && world.organAt(b.x, b.y, b.z) >= 0; t++) {
+      swim(space, b, pilot, { mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0 });
+      if (since < 0 && t > wait && pilot.offer?.do === "out") {
+        pilot.press();
+        since = t;
+        pressed++;
+      }
+      pushing = since >= 0 && pilot.going?.do === "out" && pilot.offer?.do !== "out" ? pushing + 1 : 0;
+      longest = Math.max(longest, pushing);
+    }
+    if (since >= 0 && b.where !== TUBE) out++;
+  }
+  console.log(`changed their mind on a journey: ${out} of ${pressed} got out, pushed in vain for ${(longest / TICK_HZ).toFixed(1)} s at most`);
+  expect(pressed).toBeGreaterThan(30);
+  expect(out / pressed).toBeGreaterThan(0.95);
+  expect(longest / TICK_HZ).toBeLessThan(0.7);
+});
+
 test("whoever does nothing but hold ahead gets out of the blood as well", () => {
   const space = new Space(world);
   const [x, y, z] = world.data.needle.to;

@@ -41,23 +41,22 @@ around and shoots. `shared/act.ts` decides and steers; the game, the tests and t
 
 | Where | The button | Without pressing anything |
 |---|---|---|
-| Needle | Leave the needle | it empties into a vein |
-| Vessel of an organ | Leave the blood | out after 2.5 s, or sooner if there is no room behind the wall further on. Only for those the stream has brought there |
-| Great vessels | Ride on (past the next organ) | gets off at the next organ that stays open for 45 s or more |
-| Between cells | Infect this cell; Go in and fight, if an enemy is in it; Into the blood, for whoever swims up to a vessel and stays there for 0.8 s | - |
-| Inside a cell | nothing, or Leave the cell while an enemy is in it or a killer T cell works on it | bursts after 3 s |
-| Organ that burns | Swim to the way out | - |
-| Outside the last circle | Swim to the safe zone | - |
-| Near a teammate's spore | Wake them | - |
+| Needle | Jump out | it empties into a vein |
+| Vessel of an organ | Get out | out after 2.5 s, or sooner if there is no room behind the wall further on. Only for those the stream has brought there |
+| Great vessels | Skip lungs, skip liver ... | gets off at the next organ that stays open for 45 s or more |
+| Between cells | Infect. Go in, if an enemy is in that cell. Hide, for whoever is hunted. Into blood, for whoever swims up to a vessel and stays there for 0.8 s | - |
+| Inside a cell | nothing, or Get out while an enemy is in it or a killer T cell works on it | bursts after 3 s |
+| Organ that burns | Way out | - |
+| Outside the last circle | To safety | - |
+| Near a teammate's spore | Wake | - |
 
 Which cell: near, and near to where the player looks, in a straight line. Where there is none (often in the lungs) the server sends a way,
-spot by spot, through a vessel if need be: an air sac is walled in by them. The cell glows and carries the key. A step through a wall goes
+spot by spot, through a vessel if need be: an air sac is walled in by them. The cell glows. A step through a wall goes
 on once it has begun, and only "back" stops it. On a longer way the player's own sideways keys win for as long as they are held, and the
 button says "Stop".
 
 People press a button twice to be sure, and they press it just as its words change. So a second press stops nothing at first, and a press in the
-quarter of a second after a change still means what the button said before. One player in eleven took the sign on the cell for a direction to steer
-in and left the button alone; whoever does that for 2.5 s and has never used it is told, once.
+quarter of a second after a change still means what the button said before.
 
 In the great vessels the germ keeps to the middle, where the stream is three times as quick as at the wall. At an opening the current pulls in
 whoever wants to get off (`Space.flow`), because nobody can swim across 150 units a second. From an organ that burns into the next one takes 15 to
@@ -78,11 +77,10 @@ loop. Organs are built by `assets-src/world/<organ>.ts` and dressed by `client/r
    from inside. Can be skipped; the countdown goes on.
 2. **The needle, 11 s.** It goes down through epidermis and dermis with all germs in it. Leave it when you like, with the button or
    Space; swimming does not count, or whoever tries the keys would fall out by accident. It ends in a vein, and who is still in it goes
-   into the blood. Nobody can be hurt for 4 s after leaving. Attacking, or a trait that hurts someone, ends that protection.
+   into the blood. Nobody can be hurt for 4 s after leaving (a bubble shows it). Attacking, or a trait that hurts someone, ends that protection.
 3. **Spread.** Ride the blood to other organs. The next stop has a lit ring and a sign, and one gets off there without doing anything.
-4. **Fever.** Organs close in pairs, with 22 s of warning: five are open, then three, then one. Before that the screen says what burns next,
-   but not when: a countdown that leads nowhere made players look for the way out instead of playing. The map has the time. Players are told
-   that they "burn", which says what happens to those who stay. A closed organ's vessels clamp shut, so the blood carries nobody into the
+4. **Fever.** Organs close in pairs, with 22 s of warning: five are open, then three, then one. Only whoever is in such an organ gets the
+   countdown and "Get out"; for everybody else it burns on the small body in the corner. A closed organ's vessels clamp shut, so the blood carries nobody into the
    fire. From the warning on, its vessel walls let germs in but not back out, blood runs 2.2 times faster there (fever widens vessels), and
    the view turns with the stream: whoever takes the "Way out" gets out. It goes to the next spot in plain sight on a way that exists
    (`Nav.guide`), and it also leads into the safe zone of the last organ. In the blood the fever does half its damage. With one organ left,
@@ -90,103 +88,152 @@ loop. Organs are built by `assets-src/world/<organ>.ts` and dressed by `client/r
 5. **Last organ.** Its fever closes in on one spot. Last team alive wins. About four minutes in all.
 
 **Infecting.** Be inside a cell for 3 s, a little less with every level. It bursts: health, progress to the next level (up to five: more
-damage, more health), two items. A ring on the cell shows everyone outside that somebody is busy in it. With two sides in one cell nothing
+damage, more health), two items. The cell glows in the colour of whoever is busy in it. With two sides in one cell nothing
 grows, and whoever is left gets it. Before, a cell was a trap door: who fled into one was healed when it burst, and who followed got hurt.
-The levels take 1, 3, 7, 13 and 21 cells: the first come fast, the last is for whoever keeps at it to the end. The screen says "Level";
-players did not know what a strain is.
+The levels take 1, 3, 7, 13 and 21 cells: the first come fast, the last is for whoever keeps at it to the end. Everybody begins at level 1 of 6.
 
 **Items.** Swim close by to take them. Weapons have a few charges, and then your own attack is back. Another weapon is only taken once two
 thirds of those are gone: before, people lost full ones by swimming past something. Sugar heals, membrane is armour. `takes` in
-`shared/items.ts` decides what is taken. What it refuses has no golden bubble and no sign for that player: when it had, simulated beginners
+`shared/items.ts` decides what is taken. What it refuses has no golden bubble for that player: when it had, simulated beginners
 circled such things until somebody killed them.
 
 **Fighting.** Hold attack. The target nearest the crosshair is marked and shots go for it (`shared/aim.ts`). While attack is held the view
 goes with the target, at up to 4.2 radians a second, because nobody can keep a crosshair by hand on something that swims in three
 dimensions. A sharp swing of the view lets go of it. Whoever holds nothing but Attack also swims after the target until it is well within
 reach, into a cell as well; any key or thumb of their own ends that. With nothing marked it turns to whoever has just hurt the player, or to
-the nearest germ; an arrow always points at that one. Out of a fight for 5 s, wounds close. The marker only lights when the attack will
+the nearest germ. Out of a fight for 5 s, wounds close. The marker only lights when the attack will
 reach. A germ in its coat gets no such help: it has to be hit straight on. An enemy who flees into a cell can be followed with the button.
 White cells do not get in the way of all this: a germ is marked before any of them, shots at it pass them, and one that hides the player or
-the target turns thin. Before, the largest thing in sight won the aim, and every macrophage was a shield. Who or what has just cost health
-is written in the health bar, beside the number, and what gives some back shows as a green number.
+the target turns thin. Before, the largest thing in sight won the aim, and every macrophage was a shield. There are no numbers of damage: the
+target flashes, and the piece it has lost stays white in its bar for a moment before it falls off.
 
 **How hard it is.** A kill takes about two seconds of hits. When it took four, most targets got away: into a cell, out of reach, or healed.
 For the same reason a bot that a person has just hit stays in the open and faces them, instead of slipping away with its last bit of health.
 On people bots begin gently and get dangerous until the last organ closes in (`BOT_HITS.people`). Those two numbers alone set how hard a
-match is. `bun run newcomer` plays clumsy made-up beginners (slow to react, half a circle a second, several degrees off, always holding
-"ahead"). They kill about four others a match, and win six of seven fights and a third of the matches. When bots hit equally hard all the
-time, one in five of them was out within the first minute; now it is one in thirty. Similar beginners under the rules before (1.7 times less
-damage, no button, no view that follows) killed 1.6 and won 43% of their fights.
+match is, and the way from the first to the last is slow at first. `bun run newcomer` plays clumsy made-up beginners (slow to react, half a circle
+a second, several degrees off, always holding "ahead"). They kill three or four others a match, and win four of five fights and four of ten
+matches. When bots hit equally hard all the time, one in five of them was out within the first minute; now it is one in fifty.
 
-**First-time players.** Thirteen AI players who had never seen the game played one match each in the real page, five of them on a phone. It
+**Duels.** Only one bot at a time goes for the same person while five organs are open, two with three open, three in the last one (`BOT_CROWD`).
+Whoever that person has hit may always hit back. An AI player lost 85 health within one second to three of them, and all three players of that
+round said they did not know where to look in a fight.
+
+**First-time players.** Twenty-one AI players who had never seen the game played one match each in the real page, ten of them on a phone. It
 stood still while they looked at a picture and decided what their hands do for the next second. They are no replacement for people, who have
 no time to think, but they press a button twice, get lost and get bored. After each round the game was changed by what they had said. Out of
 ten, 1 for very hard:
 
-| | Rules before | Round 1, with the button | Round 2 | Round 3 | Round 4 |
-|---|---|---|---|---|---|
-| Players | 2 | 2 | 4 | 3 | 2 |
-| Get out of the blood | 2, 3 | 8, 9 | 9, 9, 10, 9 | 9, 9 (one never got there) | nobody got there |
-| Infect a cell | 2, 9 | 9, 9 | 10, 10, 10, 10 | 8, 10, 10 | 10, 10 |
-| Fight and kill | 2, 3 | 4, 5 | 7, 8, 6, 7 | 3, 8, 8 | 7, 8 |
-| Kills | 0, 0 | 0, 0 | 3, 5, 2, 1 | 0, 4, 5 | 2, 3 |
+| | Rules before | Round 1, with the button | Round 2 | Round 3 | Round 4 | Round 5, screen cut down | Round 6 | Round 7 |
+|---|---|---|---|---|---|---|---|---|
+| Players | 2 | 2 | 4 | 3 | 2 | 3 | 3 | 2 |
+| Get out of the blood | 2, 3 | 8, 9 | 9, 9, 10, 9 | 9, 9 | - | 9, 6 | 6, 8, 8 | 7, 6 |
+| Infect a cell | 2, 9 | 9, 9 | 10, 10, 10, 10 | 8, 10, 10 | 10, 10 | 9, 9, 10 | 9, 10, 9 | 10, 10 |
+| Fight and kill | 2, 3 | 4, 5 | 7, 8, 6, 7 | 3, 8, 8 | 7, 8 | 3, 7, 6 | 7, 8, 8 | 7, 7 |
+| Kills | 0, 0 | 0, 0 | 3, 5, 2, 1 | 0, 4, 5 | 2, 3 | nobody could tell | 2, 2, 6 | 3, 1 |
+| Calm screen | | | | | | 5, 6, 5 | 5, 7, 5 | 7, 6 |
+| A game, not a website | | | | | | 8, 8, 8 | 8, 8, 8 | 8, 8 |
 
-The one with the 3 left the button alone at first and was dead after half a minute. Since then bots begin gently and there is a hint for the
-button. In round 4 somebody else played that very match. What bores them is waiting for cells to burst, from about the fifth on, and the
-ride in the great vessels.
+Round 5 showed that cutting can go too far: nobody saw that they had killed somebody, what an item does, what the white cells are, or where the
+enemies went. In rounds 5 to 7 all eight hid in a cell when they were hunted. What bores them is the same as before: waiting for cells to burst,
+from about the fifth on, the ride in the great vessels, and looking for the last few enemies. The small changes after round 7 were not replayed.
 
 **Visitors.** In a body this size people hardly meet anybody by chance. Whoever has seen no enemy for 8 s gets a visitor (`VISIT`): a bot that
 comes close and waits for them to come out of their cell. One at a time.
 
 **The quiet start.** Until 12 s after the needle is empty no bot attacks a person and no immune cell hunts anyone.
 
-**Immune system.** Attacking and infecting make you noticed (0-100). Noticed germs are searched for, hunted ones are chased through vessel
-walls. Nothing immune can get into a cell, but killer T cells spot sick cells and kill them with you inside. That takes them 2.4 s, in which
-the infection stands still and you are told to get out, which takes about one. The button never leads into a cell they are at work on. They
-come with the first organ that closes. The immune system is gentle until then. The spleen is its home: most guards, best loot.
+**Immune system.** It lets a germ be that keeps quiet. Attacking, wounding, killing, using a trait and bursting cells make noise (`NOISE`, 0 to 100).
+
+| | Begins | Is over | What the white cells do |
+|---|---|---|---|
+| Hidden | - | - | nothing, unless one is bumped into or hurt |
+| Noticed | at 25 | below 8 | those near look for the germ |
+| Hunted | at 60 | below 30 | every one in the organ comes, through vessel walls too |
+
+Noise dies down after 2.5 s without any, slowly in the open and seven times as fast in a cell or in the great vessels; nobody is found there. So
+whoever only infects stays hidden, a fight gets a germ noticed, a kill or two in a row get it hunted, and one cell washes all of it off. Begin and
+end lie apart because with one number for both the state came and went every two seconds, a third of the time in all, and nobody took notice.
+Simulated beginners are noticed for 11% of a match and hunted for 6%, once every two minutes for five seconds. White cells do about a tenth of all
+killing.
+
+Killer T cells spot sick cells and kill them with you inside. That takes them 2.4 s, in which the infection stands still and you are told to get
+out, which takes about one. The button never leads into a cell they are at work on. They come with the first organ that closes. Until 12 s after
+the needle is empty nobody immune hunts at all. The spleen is their home: most guards, best loot.
 
 **Dying in a team** leaves a spore. A teammate next to it for 2.4 s wakes you. In a vessel it drifts with the blood, as the teammate does.
 
 **Watching.** The dead watch a teammate while one is left, otherwise anyone; a tap goes on to the next. When only bots are left the match is
 played out at full speed.
 
+## The screen
+
+This is a game and not a website: no panels, no cards, no fields, no lists. A player said "there's so much going on that I'm getting overwhelmed",
+and the counting gave them right. What a player sees in a normal moment (and in the busiest tenth), measured in the real page:
+
+| | Words | Things drawn by the page | New texts in 10 s |
+|---|---|---|---|
+| Before, computer | 35 (51) | 15 (17) | 23 |
+| Now, computer | 3 (8) | 3 (3) | 5 |
+| Before, phone | 35 to 37 (41 to 42) | 16 (16) | 18 to 21 |
+| Now, phone | 5 to 6 (11) | 4 to 5 (5) | 6 to 7 |
+
+- **What lasts is on the germ.** Everybody carries the same tag, a level in a circle and a bar of health. The player always has it, others only
+  while they are being fought. The ring round the level fills up to the next one.
+- **What happens is in the world.** A cell that is being infected glows in the colour of who does it.
+- **The own tag hangs under the germ,** because whoever it fights is nearly always above it on the screen, with a tag of their own.
+- **One voice.** One line of text in the upper middle, never two (`Hud.say`). The higher kind wins, and the lower one is dropped, not kept for
+  later: out, it burns, kill, hunted, noticed, level, lesson, news, place. Only what the immune system thinks waits for a kill to be told, because
+  one leads to the other. Large words shrink after a second, or they would hide the fight they are about.
+- **One thing to press.** The button says one or two words. Trait and Dash come once the first cell has burst. A name stays under a thing until
+  its owner has used it once.
+- **Lessons** (`client/coach.ts`) are one short line each, once, and only while nothing else is being said: what to press, what the trait does, what
+  the first item of each kind is. The first white cell of each kind says itself what it is. Cutting these as well was one cut too many: all three
+  players of that round asked for them.
+- **Nobody in sight** for two and a half seconds, and a small magenta arrow points at the nearest enemy.
+- Everything else is on the body map (M, or a tap on the small body), with the settings.
+
+**Hidden, noticed, hunted** differ in light, motion and sound, so nobody has to read them. Hidden: nothing. Noticed: a yellow light goes round the
+border. Hunted: for a third of a second it is dark but for the own germ and the music stops; then the body is cold and grey, a dark red border
+beats, and the button turns red and says "Hide". For a while antibodies stuck to the germ as well, as they do in a real body. They went out again:
+"Antibody" is also a weapon, and none of three players could tell the Y shapes in four colours apart. Where it burns, that counts and not
+the hunt: one order at a time, one border at a time.
+
+**Start screen, lobby and results** are one place, a vein, with real germs in it (`client/stage.ts`). The style sheet says where each stands:
+every germ is drawn exactly where an element of the page is, so nothing can cover anything else, and each can be pressed, reached with the keyboard
+and read aloud. In the lobby others swim in, teams float in bubbles, and a free place is a ring with a plus.
+
+Everything that can be pressed is a round cell, everything that is said stands free with a thick outline.
+
+The scenery was calmed down as well. `restless` measures how much neighbouring parts of the picture differ, at nine fixed places: 2.0 before, 0.6
+now. In the same pictures the own germ stands out from what is around it half as much again as before.
+
 ## Telling things apart
 
-The body is dim and muted, one family of colours per organ. Only things that matter to the game are bright. Every category has its own
-colour, shape and marker; markers are drawn on top of everything at a fixed size on screen.
+The body is dim and muted, one family of colours per organ: if it is saturated, it matters. Every category has its own colour and shape.
 
-| Category | In the world | Marker |
+| Category | In the world | Sign |
 |---|---|---|
-| You | your germ, brightly lit, always in the middle | "You" for the first moments; signs keep off it |
-| Enemy germ | hot magenta rim light, glowing eyes | name and magenta health bar |
-| Teammate | cool blue rim light | name and blue bar; an arrow when far away |
-| Immune cell | big, white, violet nucleus, no eyes | shield: grey calm, yellow searching, red hunting you |
-| Item | same-size golden bubble with the thing in it | gold ring with a flat icon |
-| What the button means | that cell glows at its rim, or rings close in on the spot in the wall | white ring with the key in it |
-| Sick cell | glows lime for your team, magenta for an enemy | ring that fills, "Enemy inside" |
-| Next stop in the great vessels | a ring of light in the opening | sign with the organ's name and the seconds until there |
-| Way out of a burning organ | orange rings that close in on it | orange sign "Way out" |
-| Edge of the last safe zone | a wall of heat | "Safe zone" for whoever is outside |
+| You | your germ with a lime rim, always in the middle | level and health above it; "You" for the first moments |
+| Enemy germ | hot magenta rim light, glowing eyes | name, level and health while you fight it |
+| Teammate | cool blue rim light | name; health when hurt; an arrow when far away |
+| White cell | big, white, violet nucleus, no eyes | "?" when it looks for you, "!" when it comes; an arrow to the nearest one out of view |
+| Item | golden bubble with the thing in it | none |
+| What the button means | that cell glows at its rim, or rings close in on the spot in the wall | none |
+| Sick cell | glows lime for your team, magenta for an enemy | none |
+| Next stop in the great vessels | a ring of light in the opening | the organ's name |
+| Edge of the last safe zone | a wall of heat | none |
 
-A sign at the border of the screen has an arrow that points to where the thing is. Signs there make room for each other.
-Tested on AI viewers who knew nothing about the game and only saw pictures (no real people yet). Second round, two viewers, 14 pictures: you
-28 of 28, enemies 38 of 38, teammates 42 of 42, immune cells 8 of 8, items 16 of 16. Both misread the direction of a sign then, because of
-an arrow that pointed down at the spot. Signs in view now give a distance instead (micrometres, or seconds in the great vessels), and a third
-viewer went the right way in 10 of 10 pictures.
-
-Colours: you and healthy choices `#c4f22a` lime; enemies `#ff2e93` magenta (red would drown in blood); teammates `#39b6ff`; items `#ffc21a`;
-immune white with `#6b3cff`; danger `#ff2146`. Nothing in the scenery may come near these.
+Colours: you `#c4f22a` lime; enemies `#ff2e93` magenta (red would drown in blood); teammates `#39b6ff`; items `#ffc21a`; immune white with
+`#6b3cff`; orange `#ff8a3d` is what to press, and what burns; danger `#ff2146`. Nothing in the scenery may come near these.
 
 A hit or a status effect never repaints a body: hits flash the outline, effects add something to it. No scenery may look like
 something to pick up: no loose little balls or capsules at item size.
 
-Never more than one line of instruction on screen. No text that only decorates.
-
 ## Controls
 
-Swim where you look. Desktop: WASD and mouse, F for the action button, left button attack, right button or E trait, Shift dash, Space and C
+Swim where you look. In menus Enter presses the large button. Desktop: WASD and mouse, F for the action button, left button attack, right button or E trait, Shift dash, Space and C
 up and down, M map, Z marks a spot for the team. The first key catches the mouse; the map lets it go again. Phone: left thumb swims, right
-thumb looks, four buttons (attack, action, trait, dash); dragging from the attack button also looks. In a vessel the view turns with the
+thumb looks (the stick is only there while it is used), four buttons (attack, action, trait, dash); dragging from the attack button also looks. In a vessel the view turns with the
 stream, while the germ does something by itself it turns there, and in a fight it goes with the target. On a phone the germ's own attack
 fires by itself at what is marked (Settings); a found weapon never does, because nobody wants to lose its few charges without having pressed
 anything. Whoever looks around themselves is left alone, and Settings has a switch for all three, which starts off where the system asks for

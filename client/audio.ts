@@ -70,7 +70,7 @@ const STEADY: ReadonlySet<Sound> = new Set<Sound>([
   "macrophage_windup", "mosquito_fly", "intro_garden", "intro_dive", "intro_chatter",
 ]);
 /** Moments big enough that the music and ambience step back for them. */
-const DUCKS: Partial<Record<Sound, number>> = { lysis: 0.4, death: 0.5, organ_warning: 0.5, organ_closed: 0.45, hunted: 0.6, win: 0.35, lose: 0.35 };
+const DUCKS: Partial<Record<Sound, number>> = { lysis: 0.4, death: 0.5, organ_warning: 0.5, organ_closed: 0.45, noticed: 0.4, hunted: 0.08, win: 0.35, lose: 0.35 };
 
 /**
  * The opening film's cue sheet (client/intro/cues.ts), found by how each line starts.

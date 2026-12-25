@@ -210,11 +210,10 @@ void main() {
   vec3 V = normalize(uCam - vWorld); vec3 N = normalize(vN);
   bool inner = dot(N, V) < 0.0; if (inner) N = -N;
   float ndv = max(dot(N, V), 0.0); float key = 0.5 + 0.5 * dot(N, uKey);
-  // Outside the membrane keeps its colour; the torn-open side is the teal of what was inside.
-  vec3 base = inner ? vec3(0.06, 0.42, 0.4) : vColor;
+  vec3 base = inner ? vColor * vec3(0.5, 0.42, 0.56) : vColor;
   float grain = textureLod(uNoise, vec3(vUv * 1.1, vSeed * 5.0), 0.0).b;
   vec3 col = base * (0.22 + 1.05 * key * key) * (1.0 - 0.3 * smoothstep(0.5, 0.8, grain));
-  col += vec3(1.0, 0.62, 0.3) * smoothstep(0.66, 0.93, edge) * 0.6;
+  col += vColor * smoothstep(0.66, 0.93, edge) * 0.5;
   col += vec3(1.0) * pow(max(dot(N, normalize(uKey + V)), 0.0), 40.0) * 0.4 + base * pow(1.0 - ndv, 2.0) * 0.6;
   frag = vec4(tone(mix(col, foggy(col, vWorld), 0.7)), 1.0);
 }`;
@@ -371,7 +370,7 @@ type Colour = [number, number, number];
 const SIDE: Record<Side, Colour> = { me: rgb(SIDE_HEX.me), mate: rgb(SIDE_HEX.mate), foe: rgb(SIDE_HEX.foe) };
 const TINT = {
   warm: rgb("#ffa36b"),
-  white: rgb("#ffffff"), gold: rgb("#ffc21a"), teal: rgb("#21b3a8"), tealPale: rgb("#8fe6d6"), orange: rgb("#ff8a2e"), amber: rgb("#ffc06a"),
+  white: rgb("#ffffff"), gold: rgb("#ffc21a"),
   membrane: rgb("#d9a6b4"), pale: rgb("#efe6f4"), acid: rgb("#c9e52e"), acidDark: rgb("#8aa812"), hypha: rgb("#e6d7b0"), fibrin: rgb("#ffe9a6"), platelet: rgb("#e3a060"),
 };
 const mix = (a: Colour, b: Colour, k: number): Colour => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
@@ -563,18 +562,14 @@ export class Fx {
         break;
       }
       case "lysis": {
+        // It happens every few seconds somewhere, so it is one clear splash in the colour of whoever did it, and gone within a second.
         const s = b.size;
-        this.flash(b.at, TINT.amber, s * 2.1, 0.2);
-        this.flash(b.at, TINT.white, s * 1.1, 0.12);
-        this.shell(b.at, TINT.tealPale, s * 0.7, s * 2.5, 0.55, 1);
-        this.shell(b.at, TINT.white, s * 0.5, s * 1.9, 0.4, 0.6, 0.07);
-        this.ring(b.at, TINT.tealPale, s * 0.6, s * 2.6, 0.5, 0, 0.55);
-        this.flapsOf(b.at, s * 0.62, 34, s * 0.33, TINT.membrane, s * 2.6, 1.05);
-        this.spray(b.at, 22, SHAPE.puff, TINT.teal, [s * 0.15, s * 0.28], [s * 0.3, s * 1.2], [0.8, 1.3], 4.5, s * 0.35, 2.1, 0.75);
-        this.spray(b.at, 24, SHAPE.puff, TINT.orange, [s * 0.14, s * 0.26], [s * 0.6, s * 1.5], [0.7, 1.15], 4.5, s * 0.3, 2, 0.9);
-        this.spray(b.at, 34, SHAPE.drop, TINT.orange, [s * 0.025, s * 0.075], [s * 0.6, s * 1.9], [0.7, 1.25], 5, s * 0.4, 0.7);
-        this.spray(b.at, 30, SHAPE.drop, TINT.teal, [s * 0.02, s * 0.065], [s * 0.6, s * 2.1], [0.7, 1.25], 5, s * 0.4, 0.7);
-        this.spray(b.at, 20, SHAPE.spark, TINT.amber, [s * 0.04, s * 0.07], [s * 1, s * 2.2], [0.25, 0.45], 8, s * 0.5);
+        const c = b.side ? SIDE[b.side] : TINT.pale;
+        this.flash(b.at, c, s * 1.3, 0.18, 0, 0.7);
+        this.shell(b.at, c, s * 0.7, s * 1.9, 0.45, 0.8);
+        this.flapsOf(b.at, s * 0.62, 14, s * 0.3, TINT.membrane, s * 1.8, 0.85);
+        this.spray(b.at, 9, SHAPE.puff, mix(TINT.membrane, c, 0.25), [s * 0.12, s * 0.2], [s * 0.3, s * 0.8], [0.45, 0.75], 5, s * 0.3, 1.8, 0.32);
+        this.spray(b.at, 20, SHAPE.drop, c, [s * 0.025, s * 0.06], [s * 0.5, s * 1.4], [0.5, 0.9], 6, s * 0.4, 0.5);
         break;
       }
       case "acid": {
@@ -584,13 +579,13 @@ export class Fx {
         this.spray(b.at, 30, SHAPE.drop, TINT.acid, [0.18, 0.5], [r * 0.4, r * 1.05], [0.45, 0.85], 7);
         this.spray(b.at, 14, SHAPE.spark, TINT.acid, [0.3, 0.45], [r * 0.6, r], [0.2, 0.36], 10);
         // The caustic cloud stays as long as it hurts, fizzing.
-        for (let i = 0; i < this.count(22); i++) {
+        for (let i = 0; i < this.count(13); i++) {
           const d = this.way();
           const o = Math.cbrt(this.rnd()) * r * 0.72;
           const at = { x: b.at.x + d[0] * o, y: b.at.y + d[1] * o, z: b.at.z + d[2] * o };
-          this.sprite({ at, colour: i % 3 ? TINT.acid : TINT.acidDark, shape: SHAPE.puff, size: r * 0.14, to: r * 0.28, life: acidCloud * this.between(0.8, 1), vel: [d[0] * 2, d[1] * 2, d[2] * 2], drag: 1.2, delay: this.rnd() * 0.25, opacity: 0.26 });
+          this.sprite({ at, colour: i % 3 ? TINT.acid : TINT.acidDark, shape: SHAPE.puff, size: r * 0.14, to: r * 0.28, life: acidCloud * this.between(0.8, 1), vel: [d[0] * 2, d[1] * 2, d[2] * 2], drag: 1.2, delay: this.rnd() * 0.25, opacity: 0.2 });
         }
-        for (let i = 0; i < this.count(30); i++) {
+        for (let i = 0; i < this.count(14); i++) {
           const d = this.way();
           const o = Math.cbrt(this.rnd()) * r * 0.85;
           this.sprite({ at: { x: b.at.x + d[0] * o, y: b.at.y + d[1] * o, z: b.at.z + d[2] * o }, colour: TINT.acid, shape: SHAPE.spore, size: 0.08, to: this.between(0.22, 0.45), life: this.between(0.35, 0.7), vel: [0, 2, 0], drag: 2, delay: this.between(0.2, acidCloud - 0.6) });
@@ -613,8 +608,8 @@ export class Fx {
         const tie = (p: V3, q: V3, thick: number) => this.strand(p, this.bent(p, q, 0.16), q, thick, thick * 0.6, STRAND.fibrin, life, TINT.fibrin, 0, 1, this.rnd() * 0.05, b.at);
         knots.forEach((p, i) => {
           const near = knots.map((q, j) => ({ q, j, d: apart(p, q) })).filter((x) => x.j !== i).sort((x, y) => x.d - y.d);
-          for (const { q, j } of near.slice(0, 4)) if (j > i) tie(p, q, this.between(0.09, 0.17));
-          if (i % 3 === 0) tie(p, knots[Math.floor(this.rnd() * knots.length)], 0.07);
+          for (const { q, j } of near.slice(0, 3)) if (j > i) tie(p, q, this.between(0.05, 0.1));
+          if (i % 3 === 0) tie(p, knots[Math.floor(this.rnd() * knots.length)], 0.04);
         });
         this.spray(b.at, 14, SHAPE.drop, TINT.platelet, [0.35, 0.7], [r * 0.4, r * 0.8], [1.1, 1.5], 8, 0, 1);
         this.ring(b.at, TINT.fibrin, r * 1.4, r * 0.7, 0.22);
@@ -633,12 +628,12 @@ export class Fx {
           const l = r * this.between(0.75, 1.05);
           const tip = { x: b.at.x + d[0] * l, y: b.at.y + d[1] * l, z: b.at.z + d[2] * l };
           const mid = this.bent(b.at, tip, 0.2);
-          this.strand(b.at, mid, tip, 0.48, 0.1, STRAND.sprout, life, TINT.hypha);
+          this.strand(b.at, mid, tip, 0.27, 0.07, STRAND.sprout, life, TINT.hypha);
           // A side branch from half way.
           const fork = { x: (b.at.x + 2 * mid.x + tip.x) / 4, y: (b.at.y + 2 * mid.y + tip.y) / 4, z: (b.at.z + 2 * mid.z + tip.z) / 4 };
           const w = this.way();
           const end = { x: fork.x + (d[0] + w[0]) * l * 0.22, y: fork.y + (d[1] + w[1]) * l * 0.22, z: fork.z + (d[2] + w[2]) * l * 0.22 };
-          this.strand(fork, this.bent(fork, end, 0.15), end, 0.17, 0.05, STRAND.sprout, life - 0.1, TINT.hypha, 0, 1, 0.1);
+          this.strand(fork, this.bent(fork, end, 0.15), end, 0.1, 0.04, STRAND.sprout, life - 0.1, TINT.hypha, 0, 1, 0.1);
           this.sprite({ at: tip, colour: TINT.hypha, shape: SHAPE.spore, size: 0.1, to: 0.42, life: life - 0.2, delay: 0.18 });
         }
         this.ring(b.at, TINT.hypha, 1, r, 0.3, 0, 0.8);

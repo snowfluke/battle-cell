@@ -1,72 +1,51 @@
 import { DASH_COOLDOWN } from "../../shared/body.ts";
 import { WEAPONS } from "../../shared/items.ts";
 import { clamp } from "../../shared/math.ts";
-import type { DeathCause } from "../../shared/protocol.ts";
-import { ALERT_STEPS, GERM, IMMUNE, MAX_LEVEL, type ImmuneKind } from "../../shared/rules.ts";
+import { GERM } from "../../shared/rules.ts";
 import type { OrganId } from "../../shared/world.ts";
 import type { Controls } from "../input.ts";
-import type { HudState, Side } from "../state.ts";
-import { byId, clock, el, setText, show } from "./dom.ts";
-import { GERM_ICON, ICON, icon, ITEM_ICON, setIcon } from "./icons.ts";
-import { BodyMap, placeText } from "./map.ts";
-import { BLOW_SECONDS, MarkerLayer, numberSeconds, type Blow, type Numbers, type Rect } from "./markers.ts";
+import type { HudState } from "../state.ts";
+import { byId, el, setText, show } from "./dom.ts";
+import { TRAIT_ICON, ICON, icon, ITEM_ICON, setIcon } from "./icons.ts";
+import { BodyMap } from "./map.ts";
+import { BLOW_SECONDS, MarkerLayer, type Blow } from "./markers.ts";
 
-export interface FeedEntry {
-  by: string | null;
-  bySide: Side | null;
-  to: string;
-  toSide: Side;
-  /** A `DeathCause`, or words that finish the sentence "<name> ...". */
-  how: string;
-}
+/**
+ * There is one voice: one line in the upper middle, never two. The higher kind wins, the lower one is dropped and not kept for later: whatever is said
+ * late is only noise.
+ */
+export type Call = "out" | "danger" | "hunted" | "noticed" | "kill" | "level" | "lesson" | "news" | "place";
+const CALLS: Record<Call, { rank: number; seconds: number }> = {
+  out: { rank: 9, seconds: Infinity }, danger: { rank: 8, seconds: 1.8 }, kill: { rank: 7, seconds: 1.3 }, hunted: { rank: 6, seconds: 1.8 }, noticed: { rank: 5, seconds: 1.4 },
+  level: { rank: 4, seconds: 1.2 }, lesson: { rank: 3, seconds: 2.8 }, news: { rank: 2, seconds: 2.4 }, place: { rank: 1, seconds: 1.3 },
+};
+/** Seconds after which a large word gets out of the way of what it is about. */
+const LARGE: Partial<Record<Call, number>> = { out: 4, hunted: 0.8, danger: 1 };
+/** With a second line there is more to read. */
+const WITH_LINE = 1.2;
+/** Glows and shades at the border of the picture. Only the first that applies is there. */
+type Edge = "burning" | "medicine" | "hunted" | "noticed" | "none";
 
-const FEED_SECONDS = 6;
-const SAY_SECONDS = 3.8;
-const BLAME_SECONDS = 1.8;
-const WARNING = { fever: "The fever is burning here", circle: "The fever is burning here", medicine: "There is medicine in this vessel" } as const;
-
-interface Ability {
+interface Cell {
   root: HTMLButtonElement;
   svg: SVGSVGElement;
   name: HTMLElement;
   count: HTMLElement;
 }
-function ability(id: string, key: string, d: string): Ability {
+/** A round thing to press, with its drawing, and its name for whoever does not know it yet. */
+function cell(id: string, key: string, d: string): Cell {
   const root = byId<HTMLButtonElement>(id);
   const svg = icon(d);
   const name = el("span", { class: "name" });
   const count = el("b", { class: "count" });
-  root.append(el("span", { class: "face" }, svg, count), name, el("kbd", {}, key));
+  root.append(svg, count, name, el("kbd", {}, key));
   return { root, svg, name, count };
 }
 
-/** What of the body it was, as it reads after "by". Null for what a germ does. */
-export function culprit(w: DeathCause): string | null {
-  if (w === "fever" || w === "medicine") return `the ${w}`;
-  if (w === "burst") return "a bursting cell";
-  if (!(w in IMMUNE)) return null;
-  const { name } = IMMUNE[w as ImmuneKind];
-  return `a ${name === "Killer T cell" ? "killer T cell" : name.toLowerCase()}`;
-}
-/** How the feed says what happened. */
-function sentence(e: FeedEntry): [string, string] {
-  const how = e.how as DeathCause;
-  const body = culprit(how);
-  // A kill belongs to whoever hit the victim shortly before, whatever finished it. The banner says so, and this has to say the same.
-  if (body && how !== "twin" && e.by !== null) return [" killed ", ` with ${how === "burst" ? "" : "help from "}${body}`];
-  if (how === "fever") return ["", " burned up in the fever"];
-  if (how === "medicine") return ["", " was caught by the medicine"];
-  if (how === "burst") return ["", " was caught in a bursting cell"];
-  if (how === "twin" && e.by !== null) return [`'s twin killed `, ""];
-  if (body) return ["", ` was killed by ${body}`];
-  if (how in WEAPONS) return [" killed ", ` with ${WEAPONS[how as keyof typeof WEAPONS].name.toLowerCase()}`];
-  if (how === "attack" || how === "trait") return [" killed ", ""];
-  return ["", ` ${e.how}`];
-}
-
-/** Everything flat drawn over the match. Values are pushed in each frame; the DOM changes only when they do. */
+/** Everything flat drawn over the match, and that is little. Values are pushed in each frame; the page changes only when they do. */
 export class Hud {
-  /** Watching: play again. */
+  /** Watching: play again, or leave. */
+  onAgain: () => void = () => {};
   onLeave: () => void = () => {};
   /** An organ was picked on the body map, to go there. */
   onTravel: (organ: OrganId) => void = () => {};
@@ -74,73 +53,59 @@ export class Hud {
   private readonly root = byId("hud");
   private readonly marks = new MarkerLayer(byId<HTMLCanvasElement>("marks"));
   private readonly map: BodyMap;
-  private readonly vignette = byId("vignette");
-  private readonly temperature = byId("temperature");
-  private readonly next = byId("next");
-  private readonly alive = byId("alive");
-  private readonly warning = byId("warning");
-  private readonly bannerBox = byId("banner");
-  private readonly sayBox = byId("say");
-  private readonly feedList = byId("feed");
-  private readonly cardBox = byId<HTMLButtonElement>("card");
-  private readonly place = byId("place");
-  private readonly progress = byId("progress");
-  private readonly hint = byId("hint");
-  private readonly top = byId("top");
-  private readonly bottom = byId("bottom");
-  private readonly act = byId<HTMLButtonElement>("btn-act");
-  private readonly actIcon = icon(ICON.enter);
-  private readonly strain = byId("strain");
-  private readonly pips = byId("pips");
-  private readonly alert = byId("alert");
-  private readonly health = byId("health");
-  private readonly healthFill = byId("health-fill");
-  private readonly armourFill = byId("armour-fill");
-  private readonly healthText = byId("health-text");
-  private readonly watch = byId("watch");
-  private readonly watchName = byId("watch-name");
-  private readonly attack: Ability;
-  private readonly trait: Ability;
-  private readonly dash: Ability;
+  private readonly flash = byId("flash");
+  private readonly edge = byId("edge");
+  private readonly left = byId("left");
+  private readonly leftCount: HTMLElement;
+  private readonly voice = byId("voice");
+  private readonly said = this.voice.children[0] as HTMLElement;
+  private readonly line = this.voice.children[1] as HTMLElement;
+  private readonly timer = byId("timer");
+  private readonly outBox = byId("out");
+  private readonly act: Cell;
+  private readonly attack: Cell;
+  private readonly trait: Cell;
+  private readonly dash: Cell;
 
-  private bannerLeft = 0;
-  private sayLeft = 0;
-  private cardLeft = 0;
-  private readonly cards: { title: string; text: string; now: boolean }[] = [];
-  private feedLines: { node: HTMLElement; left: number }[] = [];
-  private numbers: Numbers[] = [];
-  /** A lesson is on the screen. Its time only runs then. */
-  private reading = false;
+  private call: { kind: Call; left: number; age: number } | null = null;
   private blows: Blow[] = [];
   private shock = 0;
-  private avoid: Rect[] = [];
-  private measureIn = 0;
+  private alive = 0;
+  private weapon: string | null = null;
+  private hurrying = 0;
 
   constructor(private readonly controls: Controls) {
-    const minimap = byId<HTMLButtonElement>("minimap");
-    const small = minimap.querySelector("canvas");
-    if (!small) throw new Error("The corner map has no canvas");
+    const body = byId<HTMLButtonElement>("body");
+    const small = body.querySelector("canvas");
+    if (!small) throw new Error("The small body has no canvas");
     this.map = new BodyMap(small, byId("bodymap"));
     this.map.onPick = (organ) => this.onTravel(organ);
+    this.leftCount = el("b", {});
+    this.left.append(icon(ICON.germ), this.leftCount);
 
-    this.attack = ability("btn-attack", "Click", ICON.attack);
-    this.trait = ability("btn-trait", "E", GERM_ICON.virus);
-    this.dash = ability("btn-dash", "Shift", ICON.dash);
+    this.act = cell("btn-act", "F", ICON.enter);
+    this.attack = cell("btn-attack", "Click", ICON.attack);
+    this.trait = cell("btn-trait", "E", TRAIT_ICON.virus);
+    this.dash = cell("btn-dash", "Shift", ICON.dash);
+    setText(this.attack.name, "Attack");
     setText(this.dash.name, "Dash");
     controls.bind(this.attack.root, "attack");
     controls.bind(this.trait.root, "trait");
     controls.bind(this.dash.root, "dash");
-    this.act.prepend(this.actIcon);
-    controls.tap(this.act, () => controls.act());
+    controls.tap(this.act.root, () => controls.act());
     controls.onMap = () => this.toggleMap();
 
-    for (let i = 0; i < MAX_LEVEL; i++) this.pips.append(el("i"));
-    byId("btn-menu").append(icon(ICON.menu));
-    byId("btn-menu").addEventListener("click", () => controls.onMenu());
-    minimap.addEventListener("click", () => this.toggleMap());
+    body.addEventListener("click", () => this.toggleMap());
     byId("bodymap").addEventListener("click", () => this.toggleMap());
-    byId("watch-again").addEventListener("click", () => this.onLeave());
-    this.cardBox.addEventListener("click", () => this.nextCard());
+    byId("btn-menu").append(icon(ICON.gear));
+    byId("btn-menu").addEventListener("click", (e) => {
+      e.stopPropagation();
+      // Not the usual way to close it: that would catch the mouse again, which the settings need.
+      this.showMap(false);
+      controls.onMenu();
+    });
+    byId("again").addEventListener("click", () => this.onAgain());
+    byId("leave").addEventListener("click", () => this.onLeave());
     // A focused button would take the next Space, which is "swim up".
     this.root.addEventListener("click", (e) => (e.target as HTMLElement).closest("button")?.blur());
   }
@@ -148,12 +113,15 @@ export class Hud {
   get mapOpen(): boolean {
     return this.map.open;
   }
+  private showMap(on: boolean): void {
+    this.map.setOpen(on);
+    this.root.classList.toggle("map-open", on);
+    // An organ is picked with the mouse, so the map needs it free.
+    this.controls.reading = on;
+  }
   toggleMap(): void {
     if (this.root.hidden) return;
-    this.map.setOpen(!this.map.open);
-    this.root.classList.toggle("map-open", this.map.open);
-    // An organ is picked with the mouse, so the map needs it free.
-    this.controls.reading = this.map.open;
+    this.showMap(!this.map.open);
     if (this.map.open) {
       if (document.pointerLockElement) document.exitPointerLock();
     } else if (!this.controls.watching) this.controls.lock();
@@ -165,20 +133,52 @@ export class Hud {
     // Nothing from one match may show up in the next.
     this.controls.watching = this.controls.reading = false;
     this.map.setOpen(false);
-    this.root.classList.remove("map-open");
-    this.marks.clear();
-    this.feedList.replaceChildren();
-    this.feedLines = [];
-    this.numbers = [];
-    this.blame.left = 0;
+    this.root.className = "";
+    this.marks.reset();
     this.blows = [];
-    this.cards.length = 0;
-    this.shock = this.bannerLeft = this.sayLeft = this.cardLeft = this.measureIn = 0;
-    this.vignette.style.opacity = "0";
-    for (const e of [this.bannerBox, this.sayBox, this.cardBox, this.warning, this.hint, this.progress, this.watch]) show(e, false);
-    this.act.classList.add("off");
-    this.root.classList.remove("has-card");
+    this.call = null;
+    this.weapon = null;
+    this.shock = this.alive = this.hurrying = 0;
+    this.flash.style.opacity = "0";
+    this.voice.hidden = this.timer.hidden = this.outBox.hidden = true;
+    this.act.root.classList.add("off");
   }
+
+  // ---------- The voice ----------
+
+  /** Nobody is being told anything. Lessons wait for that. */
+  get silent(): boolean {
+    return this.call === null;
+  }
+  telling(kind: Call): boolean {
+    return this.call?.kind === kind;
+  }
+  /** Says something, unless something more important is being said. `line` explains it, once. */
+  say(kind: Call, text: string, line: string | null = null): boolean {
+    const now = this.call;
+    if (now && now.kind !== kind && CALLS[now.kind].rank > CALLS[kind].rank) return false;
+    // Whoever watches goes from one germ to the next. That is no news, and the place reached stays small.
+    const goesOn = kind === "out" && now?.kind === "out";
+    this.call = { kind, left: CALLS[kind].seconds + (line ? WITH_LINE : 0), age: goesOn ? now.age : 0 };
+    setText(this.said, text);
+    setText(this.line, line ?? "");
+    this.voice.dataset.kind = kind;
+    show(this.voice, true);
+    if (goesOn) return true;
+    // Starts the entrance again when one line follows another.
+    this.voice.style.animation = "none";
+    void this.voice.offsetWidth;
+    this.voice.style.animation = "";
+    return true;
+  }
+  /** Takes a line back that is no longer true. */
+  hush(kind: Call): void {
+    if (this.call?.kind !== kind) return;
+    this.call = null;
+    show(this.voice, false);
+  }
+
+  // ---------- Every frame ----------
 
   update(s: HudState, dt: number): void {
     const me = s.self;
@@ -187,244 +187,129 @@ export class Hud {
     c.toggle("watching", me === null);
     c.toggle("needle", needle && me !== null);
     c.toggle("locked", s.locked && me !== null && !needle);
-    c.toggle("hunted", me?.hunted === true);
-    c.toggle("burning", (s.burning === "fever" || s.burning === "circle") && me !== null);
-    c.toggle("medicated", s.burning === "medicine" && me !== null);
+    // What burns is the more urgent of the two, and two at once is one too many.
+    const edge: Edge = me === null ? "none" : s.burning === "fever" ? "burning" : s.burning === "medicine" ? "medicine" : s.hurry ? "none" : me.wanted === 2 ? "hunted" : me.wanted === 1 ? "noticed" : "none";
+    if (this.edge.dataset.edge !== edge) this.edge.dataset.edge = edge;
 
-    this.status(s);
-    show(this.warning, me !== null && s.burning !== null);
-    if (s.burning) setText(this.warning, WARNING[s.burning]);
-    setText(this.place, me === null ? "" : placeText(s.place));
-    if (me) this.bars(me);
-
-    // It keeps its place when there is nothing to do, or the line above it would jump up and down.
-    this.act.classList.toggle("off", s.act === null || me === null);
-    if (s.act) {
-      setText(this.act.querySelector(".long") as HTMLElement, s.act.label);
-      setText(this.act.querySelector(".short") as HTMLElement, s.act.short);
-      setIcon(this.actIcon, ICON[s.act.icon]);
-      this.act.dataset.tone = s.act.tone;
-      this.act.classList.toggle("busy", s.act.busy);
+    if (s.alive !== this.alive) {
+      setText(this.leftCount, String(s.alive));
+      if (this.alive > 0) this.left.animate([{ transform: "scale(1.35)" }, { transform: "scale(1)" }], { duration: 260, easing: "ease-out" });
+      this.alive = s.alive;
     }
-    // Nothing to click for while the mouse is caught, and "Play again" needs the mouse back.
-    const watching = me === null && s.out?.again === true;
-    if (watching && !this.controls.watching && document.pointerLockElement) document.exitPointerLock();
-    this.controls.watching = watching;
-    // One thing to read at a time: on a phone a lesson waits until there is nothing to be told.
-    this.reading = this.cards.length > 0 && s.burning === null && !(this.controls.touch && s.hint !== null);
-    show(this.cardBox, this.reading);
-    c.toggle("has-card", this.reading);
-    show(this.hint, s.hint !== null && !this.map.open);
-    if (s.hint !== null) setText(this.hint, s.hint);
-    // Under the thumbs' half of a phone it would sit on your own germ, so there it lives at the top.
-    const home = this.controls.touch ? this.top : this.bottom;
-    if (this.hint.parentElement !== home) {
-      if (this.controls.touch) this.top.insertBefore(this.hint, this.sayBox);
-      else this.bottom.prepend(this.hint);
+    this.hurry(s, dt);
+    if (me) this.cells(me);
+
+    const act = me ? s.act : null;
+    this.act.root.classList.toggle("off", act === null);
+    if (act) {
+      setText(this.act.name, act.word);
+      setIcon(this.act.svg, ICON[act.icon]);
+      this.act.root.dataset.tone = act.tone;
+      this.act.root.classList.toggle("busy", act.busy);
     }
-    // Upright phones have one column for everything that is said. Side by side, a card would cover the help.
-    const upright = innerWidth < innerHeight && innerWidth <= 760;
-    if ((this.cardBox.parentElement === this.top) !== upright) {
-      if (upright) this.top.append(this.cardBox, this.feedList);
-      else byId("corner-right").append(this.feedList, this.cardBox);
+    // Whoever is out for good gets the mouse back, to press "Again" or to click on to the next germ. A spore keeps it and looks around.
+    const over = me === null && s.out?.over === true;
+    if (over && !this.controls.watching && document.pointerLockElement) document.exitPointerLock();
+    this.controls.watching = over;
+    show(this.outBox, over);
+    show(byId("again"), s.out?.again === true);
+    if (s.out && (this.call?.kind !== "out" || this.said.textContent !== s.out.title || this.line.textContent !== s.out.text)) this.say("out", s.out.title, s.out.text);
+    if (!s.out) this.hush("out");
+
+    if (this.call) {
+      this.call.age += dt;
+      this.call.left -= dt;
+      this.voice.classList.toggle("settled", this.call.age > (LARGE[this.call.kind] ?? Infinity));
+      if (this.call.left <= 0) {
+        this.call = null;
+        show(this.voice, false);
+      }
     }
-    const working = me !== null && me.progress > 0;
-    show(this.progress, working);
-    if (working) {
-      this.progress.style.setProperty("--p", String(clamp(me.progress, 0, 1)));
-      setText(this.progress.lastElementChild as HTMLElement, me.progressText);
-    }
-    show(this.watch, me === null);
-    if (s.out) {
-      setText(byId("watch-note"), s.out.title);
-      setText(this.watchName, s.out.text);
-      show(byId("watch-again"), s.out.again);
-    }
-
-    this.age(dt);
-    this.measure(dt);
-    this.marks.draw(s.markers, { dt, next: s.next?.seconds ?? null, avoid: this.avoid, body: s.body, numbers: this.numbers, blows: this.blows });
-    this.map.update(s, dt);
-  }
-
-  private status(s: HudState): void {
-    setText(this.temperature, `${s.temperature.toFixed(1)} °C`);
-    this.temperature.classList.toggle("fevered", s.temperature >= 38);
-    show(this.next, s.next !== null);
-    if (s.next) {
-      setText(this.next, s.next.told ? `${s.next.text} ${clock(s.next.seconds)}` : s.next.text);
-      this.next.classList.toggle("urgent", s.next.urgent);
-    }
-    setText(this.alive, s.mode === "solo" ? `${s.alive} alive` : `${s.alive} alive, ${s.teams === 1 ? "1 team" : `${s.teams} teams`}`);
-  }
-
-  private bars(me: NonNullable<HudState["self"]>): void {
-    const health = Math.max(0, Math.ceil(me.health));
-    const armour = Math.ceil(me.membrane);
-    this.healthFill.style.transform = `scaleX(${clamp(me.health / me.maxHealth, 0, 1)})`;
-    this.armourFill.style.transform = `scaleX(${clamp(me.membrane / me.maxHealth, 0, 1)})`;
-    setText(this.healthText, me.safe ? "Nobody can hurt you yet" : this.blame.left > 0 ? `${health} health, −${this.blame.dmg} from ${this.blame.what}` : armour > 0 ? `${health} + ${armour} armour` : `${health} health`);
-    this.health.setAttribute("aria-label", `Health ${health} of ${me.maxHealth}${armour > 0 ? `, armour ${armour}` : ""}`);
-    this.health.classList.toggle("low", me.health <= me.maxHealth * 0.3);
-
-    const pips = this.pips.children;
-    for (let i = 0; i < pips.length; i++) (pips[i] as HTMLElement).style.setProperty("--full", String(Math.max(0, Math.min(1, me.strain - i))));
-    this.strain.setAttribute("aria-label", `Level ${Math.floor(me.strain)} of ${MAX_LEVEL}`);
-
-    const state = me.hunted || me.alert >= ALERT_STEPS.hunted ? "hunted" : me.alert >= ALERT_STEPS.noticed ? "noticed" : "hidden";
-    if (this.alert.dataset.state !== state) {
-      this.alert.dataset.state = state;
-      this.alert.setAttribute("aria-label", `Immune system: ${state}`);
-    }
-    this.alert.style.setProperty("--p", String(clamp(me.alert / 100, 0, 1)));
-
-    const germ = GERM[me.germ];
-    const weapon = me.weapon;
-    setIcon(this.attack.svg, weapon ? ITEM_ICON[weapon.id] : ICON.attack);
-    setText(this.attack.name, weapon ? WEAPONS[weapon.id].name : "Attack");
-    setText(this.attack.count, weapon ? String(weapon.charges) : "");
-    this.attack.root.classList.toggle("loaded", weapon !== null);
-    this.attack.root.setAttribute("aria-label", weapon ? `Attack with ${WEAPONS[weapon.id].name}, ${weapon.charges} left` : `Attack with ${germ.attack.name}`);
-    setIcon(this.trait.svg, GERM_ICON[me.germ]);
-    setText(this.trait.name, germ.trait.name);
-    this.cooldown(this.trait, me.traitIn, germ.trait.cooldown);
-    this.cooldown(this.dash, me.dashIn, DASH_COOLDOWN);
-  }
-
-  private cooldown(a: Ability, left: number, full: number): void {
-    a.root.classList.toggle("waiting", left > 0.05);
-    a.root.style.setProperty("--p", String(clamp(left / full, 0, 1)));
-    // A number is only worth reading when the wait is long enough to plan around.
-    setText(a.count, left > 0.05 && full > 3 ? String(Math.ceil(left)) : "");
-  }
-
-  private age(dt: number): void {
-    if (this.bannerLeft > 0 && (this.bannerLeft -= dt) <= 0) show(this.bannerBox, false);
-    if (this.sayLeft > 0 && (this.sayLeft -= dt) <= 0) show(this.sayBox, false);
-    if (this.reading && this.cardLeft > 0 && (this.cardLeft -= dt) <= 0) this.nextCard();
-    for (const line of this.feedLines) if ((line.left -= dt) <= 0) line.node.remove();
-    this.feedLines = this.feedLines.filter((l) => l.left > 0);
-    this.blame.left -= dt;
-    for (const n of this.numbers) n.age += dt;
-    this.numbers = this.numbers.filter((n) => n.age < numberSeconds(n));
     for (const b of this.blows) b.age += dt;
     this.blows = this.blows.filter((b) => b.age < BLOW_SECONDS);
     if (this.shock > 0) {
-      this.shock = Math.max(0, this.shock - dt * 2.2);
-      this.vignette.style.opacity = this.shock.toFixed(2);
+      this.shock = Math.max(0, this.shock - dt * 2.6);
+      this.flash.style.opacity = this.shock.toFixed(2);
     }
+    const at = s.body ?? { x: innerWidth / 2, y: innerHeight * 0.86, r: 0 };
+    const own = me && !needle ? { ...at, health: me.health / me.maxHealth, armour: me.membrane / me.maxHealth, strain: me.strain, busy: me.progress } : null;
+    this.marks.draw(s.markers, own, this.blows, dt);
+    this.map.update(s, dt);
   }
 
-  /** Where signs pushed to the border may not go. Read twice a second: the layout rarely changes. */
-  private measure(dt: number): void {
-    this.measureIn -= dt;
-    if (this.measureIn > 0) return;
-    this.measureIn = 0.5;
-    this.avoid = [...document.querySelectorAll("#corner-left, #top, #corner-right, #hint, #vitals, #btn-attack, #btn-trait, #btn-dash, #btn-act:not(.off), #stick, #watch, #progress, #progress span")]
-      .map((e) => e.getBoundingClientRect())
-      .filter((r) => r.width > 0 && r.height > 0);
-  }
-
-  /** Damage numbers drift up from where the hit landed. Screen position is in CSS pixels. */
-  damage(x: number, y: number, amount: number, kind: Numbers["kind"]): void {
-    if (amount <= 0) return;
-    const value = Math.max(1, Math.round(amount));
-    // A ray hits ten times a second; one growing number says more than a heap of small ones.
-    const old = this.numbers.find((n) => n.kind === kind && n.age < 0.25 && Math.hypot(n.x - x, n.y - y) < 44);
-    const sum = value + (old ? Number(old.text.replace("+", "")) : 0);
-    const text = kind === "heal" ? `+${sum}` : String(sum);
-    if (old) {
-      old.text = text;
-      old.age = 0.1;
+  /** The countdown for whoever is in the wrong place. It is large at first and then only a number. */
+  private hurry(s: HudState, dt: number): void {
+    const h = s.self ? s.hurry : null;
+    show(this.timer, h !== null);
+    if (!h) {
+      this.hurrying = 0;
       return;
     }
-    if (this.numbers.length >= 14) this.numbers.shift();
-    // To one side of what was hit: above it stands its name.
-    const side = Math.random() < 0.5 ? -1 : 1;
-    this.numbers.push({ x: x + side * (30 + Math.random() * 12), y: y + 26, text, kind, age: 0, drift: side * 22 });
+    this.hurrying += dt;
+    const left = Math.max(0, Math.ceil(h.seconds));
+    if (this.timer.textContent !== String(left)) {
+      setText(this.timer, String(left));
+      if (left <= 5) this.timer.animate([{ transform: "scale(1.5)" }, { transform: "scale(1)" }], { duration: 300, easing: "ease-out" });
+    }
+    this.timer.classList.toggle("large", this.hurrying < 3 || left <= 5);
   }
 
-  /** Who or what has just cost health. What comes in one volley is one number. */
-  private blame = { what: "", dmg: 0, left: 0 };
-  felt(dmg: number, what: string): void {
-    const same = this.blame.left > BLAME_SECONDS - 0.5 && this.blame.what === what;
-    this.blame = { what, dmg: Math.round(dmg) + (same ? this.blame.dmg : 0), left: BLAME_SECONDS };
+  private cells(me: NonNullable<HudState["self"]>): void {
+    const { weapon } = me;
+    const germ = GERM[me.germ];
+    this.attack.root.classList.toggle("loaded", weapon !== null);
+    setIcon(this.attack.svg, weapon ? ITEM_ICON[weapon.id] : ICON.attack);
+    setText(this.attack.name, weapon ? WEAPONS[weapon.id].name : "Attack");
+    this.attack.root.style.setProperty("--p", weapon ? String(weapon.charges / WEAPONS[weapon.id].charges) : "0");
+    this.attack.root.setAttribute("aria-label", weapon ? `Attack with ${WEAPONS[weapon.id].name}, ${weapon.charges} left` : `Attack with ${germ.attack.name}`);
+    if ((weapon?.id ?? null) !== this.weapon) {
+      this.weapon = weapon?.id ?? null;
+      // Its name shows once, on the thing itself.
+      this.attack.root.classList.remove("fresh");
+      void this.attack.root.offsetWidth;
+      if (weapon) this.attack.root.classList.add("fresh");
+    }
+    setIcon(this.trait.svg, TRAIT_ICON[me.germ]);
+    setText(this.trait.name, germ.trait.name);
+    this.trait.root.setAttribute("aria-label", germ.trait.name);
+    this.cooldown(this.trait, me.traitIn, germ.trait.cooldown);
+    this.cooldown(this.dash, me.dashIn, DASH_COOLDOWN);
+  }
+  private cooldown(a: Cell, left: number, full: number): void {
+    a.root.classList.toggle("waiting", left > 0.05);
+    a.root.style.setProperty("--p", String(clamp(1 - left / full, 0, 1)));
   }
 
-  /** Names what was picked up, where it was. */
-  took(x: number, y: number, text: string): void {
-    this.numbers.push({ x, y, text, kind: "took", age: 0, drift: 0 });
+  /** Something is about to happen on the small body: it swells for a moment, so that one looks. */
+  alarm(): void {
+    byId("body").animate([{ transform: "scale(1)" }, { transform: "scale(1.45)", offset: 0.12 }, { transform: "scale(1.45)", offset: 0.85 }, { transform: "scale(1)" }], { duration: 3200, easing: "ease-out" });
   }
 
-  /** Where a hit came from, radians clockwise from straight ahead; null when it came from nowhere in particular. */
+  /** Points out something to press: its name and its key show, and it pulses. Null ends that. */
+  point(id: "btn-act" | "btn-attack" | "btn-trait" | "btn-dash" | "body" | null): void {
+    for (const e of [this.act.root, this.attack.root, this.trait.root, this.dash.root, byId("body")]) e.classList.toggle("pointed", e.id === id);
+  }
+  /** What a player has used needs no name any more, and what they have never needed does not have to be there yet. */
+  known(what: { attack: boolean; trait: boolean; dash: boolean; map: boolean; showTrait: boolean; showDash: boolean }): void {
+    this.attack.root.classList.toggle("known", what.attack);
+    this.trait.root.classList.toggle("known", what.trait);
+    this.dash.root.classList.toggle("known", what.dash);
+    byId("body").classList.toggle("known", what.map);
+    this.trait.root.classList.toggle("later", !what.showTrait);
+    this.dash.root.classList.toggle("later", !what.showDash);
+  }
+
+  /** A hit: where it came from, radians clockwise from straight ahead; null when it came from nowhere in particular. */
   hurt(from: number | null, strength: number): void {
     const k = clamp(strength, 0, 1);
-    this.shock = Math.max(this.shock, 0.35 + 0.65 * k);
-    this.vignette.style.opacity = this.shock.toFixed(2);
+    this.shock = Math.max(this.shock, 0.3 + 0.6 * k);
+    this.flash.style.opacity = this.shock.toFixed(2);
     if (from === null) return;
     const near = this.blows.find((b) => Math.abs(Math.atan2(Math.sin(b.from - from), Math.cos(b.from - from))) < 0.5);
-    if (near) {
-      near.age = 0;
-      near.from = from;
-      near.strength = Math.max(near.strength, k);
-    } else {
-      if (this.blows.length >= 4) this.blows.shift();
+    if (near) Object.assign(near, { age: 0, from, strength: Math.max(near.strength, k) });
+    else {
+      if (this.blows.length >= 3) this.blows.shift();
       this.blows.push({ from, strength: k, age: 0 });
     }
-  }
-
-  feed(e: FeedEntry): void {
-    const name = (text: string, side: Side | null) => el("b", { class: side ?? "body" }, text);
-    const [mid, end] = sentence(e);
-    const line = el("li", { class: e.bySide === "me" || e.toSide === "me" ? "about-me" : "" });
-    // Causes without a doer read "<victim> burned up"; the rest read "<doer> killed <victim>".
-    if (mid === "") line.append(name(e.to, e.toSide), end);
-    else if (e.by !== null) line.append(name(e.by, e.bySide), mid, name(e.to, e.toSide), end);
-    else line.append(name(e.to, e.toSide), " died");
-    this.feedList.append(line);
-    this.feedLines.push({ node: line, left: FEED_SECONDS });
-    while (this.feedLines.length > 4) this.feedLines.shift()?.node.remove();
-  }
-
-  banner(text: string, tone: "good" | "bad" | "plain", seconds = 2.6): void {
-    setText(this.bannerBox, text);
-    this.bannerBox.dataset.tone = tone;
-    show(this.bannerBox, true);
-    this.bannerLeft = seconds;
-  }
-
-  /** The patient's voice. */
-  say(text: string): void {
-    setText(this.sayBox, `Patient: “${text}”`);
-    show(this.sayBox, true);
-    this.sayLeft = SAY_SECONDS;
-  }
-
-  /** First meeting with something. One at a time, at the side, never over the middle. */
-  /** `now`: about the weapon that has just changed the button under the thumb. It goes first, and one about the weapon before is out of date. */
-  card(title: string, text: string, now = false): void {
-    if (this.cards.some((c) => c.title === title)) return;
-    if (now) {
-      const rest = this.cards.filter((c) => !c.now);
-      this.cards.splice(0, this.cards.length, { title, text, now }, ...rest.slice(0, 2));
-      this.showCard();
-      return;
-    }
-    this.cards.push({ title, text, now });
-    // A backlog of lessons is noise; keep the one showing and the two after it.
-    if (this.cards.length > 3) this.cards.splice(1, this.cards.length - 3);
-    if (this.cards.length === 1) this.showCard();
-  }
-  private showCard(): void {
-    const card = this.cards[0];
-    this.cardLeft = 0;
-    if (!card) return;
-    setText(this.cardBox.children[0] as HTMLElement, card.title);
-    setText(this.cardBox.children[1] as HTMLElement, card.text);
-    this.cardLeft = clamp(2.5 + card.text.length * 0.06, 4.5, 10);
-  }
-  private nextCard(): void {
-    this.cards.shift();
-    this.showCard();
   }
 }

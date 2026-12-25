@@ -1,28 +1,63 @@
 import * as THREE from "three";
-import { ORGANS, TUBE, type Space } from "../shared/world.ts";
+import { clamp, lookDir, yawOf } from "../shared/math.ts";
+import { FLAG } from "../shared/protocol.ts";
 import type { Germ } from "../shared/rules.ts";
+import { ORGANS, TUBE, type Space } from "../shared/world.ts";
+import { redCell } from "./render/blood-view.ts";
 import type { GermsView } from "./render/germs-view.ts";
-import { env } from "./render/shaders.ts";
+import { RED_FRAG, env, lin, shader } from "./render/shaders.ts";
 import type { WorldView } from "./render/world-view.ts";
 import type { GermState, Side } from "./state.ts";
 
-export interface Guest {
+/** A germ on the stage. Where it stands is a place in the page, so the style sheet alone decides what goes where, and nothing ever covers anything else. */
+export interface Actor {
   id: number;
-  name: string;
   germ: Germ;
   tint: number;
   side: Side;
+  /** Middle and radius on the screen, in CSS pixels. */
+  x: number;
+  y: number;
+  r: number;
+  /** 0..1, how strong its rim is. */
+  rim: number;
+  /** Shows what it can do every few seconds. */
+  performs?: boolean;
+  /** Swims in from beside the picture. Without it, it grows where it is. */
+  swims?: boolean;
+  /** Has a red blood cell to stand on. */
+  stands?: boolean;
+}
+interface Pose {
+  x: number;
+  y: number;
+  r: number;
+  germ: Germ;
+  age: number;
+  frame: number;
 }
 
-/** The picture behind the menu and the lobby: your germs in a real vein of the map, holding still while the blood goes by. */
+/** Middle of each body along its length, and how far it reaches from there. Tails and arms may stick out. */
+const BODY: Record<Germ, { z: number; r: number }> = {
+  virus: { z: 0, r: 1.6 }, bacterium: { z: 0.35, r: 1.75 }, fungus: { z: 0.5, r: 1.8 }, amoeba: { z: 0, r: 1.8 }, parasite: { z: 0.1, r: 2 }, prion: { z: 0, r: 1.65 },
+};
+/** Units between the lens and the germs. The first one is in the middle of the stream, which parts round it. The others are close to the lens, where no blood gets between. */
+const DEPTH = { first: 10, others: 4.4 };
+const CELL_VERT = /* glsl */ `out vec3 vWorld; out vec3 vN; out float vR; out float vShade;
+void main() { vR = length(position.xz); vShade = 1.0; vec4 w = modelMatrix * vec4(position, 1.0); vWorld = w.xyz; vN = normalize(mat3(modelMatrix) * normal); gl_Position = projectionMatrix * viewMatrix * w; }`;
+
+/** The place behind the start screen, the lobby and the results: a real vein of the map, with the blood going by. */
 export class MenuScene {
-  private guests: Guest[] = [];
+  /** Goes into the same scene as the world. */
+  readonly group = new THREE.Group();
   private readonly at = new THREE.Vector3();
   private readonly dir = new THREE.Vector3(0, 0, -1);
   private readonly right = new THREE.Vector3();
   private readonly up = new THREE.Vector3(0, 1, 0);
   private readonly camera = new THREE.PerspectiveCamera(42, 1, 0.25, 900);
-  private turn = 0;
+  private readonly poses = new Map<number, Pose>();
+  private readonly stands: THREE.Mesh[] = [];
+  private frame = 0;
 
   constructor(space: Space, private readonly world: WorldView, private readonly germs: GermsView) {
     // The widest straight stretch of vein in the skin.
@@ -33,46 +68,82 @@ export class MenuScene {
     this.at.set(t.pts[i], t.pts[i + 1], t.pts[i + 2]);
     this.dir.set(t.pts[i + 4] - t.pts[i], t.pts[i + 5] - t.pts[i + 1], t.pts[i + 6] - t.pts[i + 2]).normalize();
     this.right.crossVectors(this.dir, this.up).normalize();
+    const cell = redCell(40, 12);
+    const material = shader(CELL_VERT, RED_FRAG, { uVeil: { value: lin("#000") }, uVeiled: { value: 0 } }, { side: THREE.DoubleSide, defines: { STAND: 1 } });
+    for (let k = 0; k < 3; k++) this.stands.push(new THREE.Mesh(cell, material));
+    this.group.add(...this.stands);
+    this.group.visible = false;
   }
 
-  setGuests(list: Guest[]): void {
-    this.guests = list;
+  /** Somebody leaves the stage for a match: next time everyone comes in again. */
+  rest(): void {
+    env.uStage.value = 0;
+    this.poses.clear();
+    this.group.visible = false;
   }
 
-  /** `covered` is the part of the screen a panel hides, in CSS pixels. The germs stay in the middle of what is left. */
-  update(dt: number, now: number, covered: { left: number; bottom: number }): THREE.PerspectiveCamera {
-    this.turn += dt;
+  update(dt: number, now: number, cast: readonly Actor[]): THREE.PerspectiveCamera {
+    this.frame++;
     const w = innerWidth;
     const h = innerHeight;
     const cam = this.camera;
-    const free = { w: w - covered.left, h: h - covered.bottom };
     cam.aspect = w / h;
-    cam.setViewOffset(w, h, -covered.left / 2, covered.bottom / 2, w, h);
-    // Close enough to fill the free part, whatever its shape.
-    const n = Math.min(this.guests.length, 8);
-    const wide = n > 1 ? 3.4 * Math.min(n, 4) : 4.2;
-    const tall = n > 4 ? 7.4 : 4.4;
-    const t = Math.tan((cam.fov * Math.PI) / 360);
-    const dist = Math.max(tall / (2 * t * (free.h / h)), wide / (2 * t * cam.aspect * (free.w / w)));
-    const a = Math.sin(this.turn * 0.22) * 0.55 + 0.35;
-    // From the front and a little to the side: you look your own germ in the eyes.
-    cam.position.copy(this.at).addScaledVector(this.dir, Math.cos(a) * dist).addScaledVector(this.right, Math.sin(a) * dist).addScaledVector(this.up, dist * 0.12);
+    // The picture hardly moves. What moves in it is the blood, and the germs.
+    const a = 0.42 + Math.sin(now * 0.11) * 0.05;
+    cam.position.copy(this.at).addScaledVector(this.dir, Math.cos(a) * DEPTH.first).addScaledVector(this.right, Math.sin(a) * DEPTH.first).addScaledVector(this.up, 1.2);
     cam.lookAt(this.at);
     cam.updateProjectionMatrix();
+    cam.updateMatrixWorld();
+    const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0);
+    const up = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 1);
+    const ahead = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 2).negate();
+    /** Units per pixel, one unit from the lens. */
+    const unit = (2 * Math.tan((cam.fov * Math.PI) / 360)) / h;
+    const spot = (x: number, y: number, depth: number) => cam.position.clone().addScaledVector(ahead, depth).addScaledVector(right, (x - w / 2) * unit * depth).addScaledVector(up, (h / 2 - y) * unit * depth);
+
     env.uTime.value = now % 3600;
+    env.uStage.value = 1;
     env.uMe.value.copy(this.at);
-    this.world.update(cam, TUBE, 0, () => 0, dt);
-    const yaw = Math.atan2(-this.dir.x, -this.dir.z);
-    const states: GermState[] = this.guests.slice(0, 8).map((g, i) => {
-      const row = Math.floor(i / 4);
-      const col = (i % 4) - (Math.min(n - row * 4, 4) - 1) / 2;
-      const p = this.at.clone().addScaledVector(this.right, col * 3.3).addScaledVector(this.up, (n > 4 ? 1.6 - row * 3.2 : 0) + Math.sin(now * 0.9 + i * 1.7) * 0.18);
+    let stands = 0;
+    const states = cast.map((c, i): GermState => {
+      let p = this.poses.get(c.id);
+      if (!p) this.poses.set(c.id, (p = { x: c.swims ? (c.x < w / 2 ? -c.r * 2 : w + c.r * 2) : c.x, y: c.y, r: c.swims ? c.r : 0, germ: c.germ, age: 0, frame: 0 }));
+      // A new shape springs up out of the old one.
+      if (p.germ !== c.germ) Object.assign(p, { germ: c.germ, r: c.r * 0.45 });
+      p.frame = this.frame;
+      p.age += dt;
+      const ease = 1 - Math.exp(-dt * 7);
+      p.x += (c.x - p.x) * ease;
+      p.y += (c.y - p.y) * ease;
+      p.r += (c.r - p.r) * ease;
+      const depth = i === 0 ? DEPTH.first : DEPTH.others;
+      const frame = BODY[c.germ];
+      const size = (p.r * unit * depth) / frame.r;
+      const at = spot(p.x, p.y + Math.sin(now * 0.9 + c.id * 1.7) * p.r * 0.035, depth);
+      if (i === 0) env.uMe.value.copy(at);
+      // From the front and a little to the side: one looks one's own germ in the eyes, and everybody else looks towards the middle.
+      const side = c.id === 0 || Math.abs(c.x - w / 2) < w * 0.04 ? 1 : c.x < w / 2 ? 1 : -1;
+      const yaw = yawOf(cam.position.x - at.x, cam.position.z - at.z) + side * (0.85 + Math.sin(now * 0.4 + c.id) * 0.12);
+      const pitch = Math.sin(now * 0.5 + c.id) * 0.06;
+      const f = lookDir(yaw, pitch);
+      if (c.stands && stands < this.stands.length) {
+        const m = this.stands[stands++];
+        m.position.copy(spot(p.x, p.y + p.r * 1.12, depth));
+        m.scale.setScalar(p.r * unit * depth * 1.12);
+        m.quaternion.setFromEuler(new THREE.Euler(0.1, now * 0.12 + c.id, 0.04 * Math.sin(now * 0.6 + c.id)));
+      }
+      // Its attack every few seconds, and its trait now and then in between.
+      const beat = c.performs ? p.age % 6.4 : 0;
       return {
-        id: g.id, germ: g.germ, tint: g.tint, name: g.name, side: g.side, life: "alive", where: TUBE, x: p.x, y: p.y, z: p.z, yaw: yaw + Math.sin(now * 0.4 + i) * 0.18, pitch: Math.sin(now * 0.5 + i) * 0.08, speed: 9,
-        health: 100, maxHealth: 100, membrane: 0, level: 2, weapon: null, flags: 0, attacks: 0, ray: null,
+        id: c.id, germ: c.germ, tint: c.tint, name: "", side: c.side, life: "alive", where: TUBE, x: at.x + f.x * frame.z * size, y: at.y + f.y * frame.z * size, z: at.z + f.z * frame.z * size, yaw, pitch, speed: 9,
+        health: 100, maxHealth: 100, membrane: 0, level: 0, weapon: null, flags: beat > 4.2 && beat < 5.3 ? FLAG.trait : 0, attacks: c.performs ? Math.floor(p.age / 1.6) & 255 : 0, ray: null, size, rim: c.rim,
       };
     });
-    this.germs.update(states, dt, now);
+    for (const [id, p] of this.poses) if (p.frame !== this.frame) this.poses.delete(id);
+    this.stands.forEach((m, i) => (m.visible = i < stands));
+    this.group.visible = stands > 0;
+    this.world.update(cam, TUBE, 0, () => 0, dt);
+    this.germs.update(states, clamp(dt, 0, 0.1), now);
     return cam;
   }
 }

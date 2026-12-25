@@ -45,8 +45,8 @@ or stay until it breaks into a vein and let the blood take you.
 | Malaria | **Drill**, straight at the target | **New Coat**: nearly invisible, and the immune system forgets you |
 | Prion | **Misfold ray**, stronger the longer it stays on | **Convert**: turns the nearest immune cell |
 
-- **One button does the rest.** `F`, or the orange button on a phone, always says what it does right now: infect this cell, leave the
-  blood, swim to the way out. Your germ then does it by itself while you look around and shoot.
+- **One button does the rest.** `F`, or the orange button on a phone, always says what it does right now: infect this cell, get out of
+  the blood, hide. Your germ then does it by itself while you look around and shoot.
 - **Infect cells.** One bursts after three seconds. That heals you, makes you stronger and spills two items. Inside, only killer T
   cells can get at you, and enemies who come in after you. With both of you in there nothing grows, and whoever is left gets the cell.
 - **Ride the blood.** The great vessels pass the heart, lungs, brain, skin, liver and spleen. You get off at the next organ that is
@@ -55,10 +55,11 @@ or stay until it breaks into a vein and let the blood take you.
   membrane is armour.
 - **Hold attack.** The germ nearest your crosshair is marked, your shots and your view go for it, and as long as you press no other key you
   swim after it, into a cell too. A sharp swing of the view lets go. With nobody in sight it turns you towards the nearest one.
-- **Stay quiet, or don't.** Fighting and infecting make the immune system notice you. Neutrophils follow you through walls, macrophages
-  swallow what they reach, killer T cells kill the cell you hide in. Their home is the spleen, and so is the best loot.
+- **Stay quiet, or don't.** The immune system leaves you alone until you make noise, and fights are loud. Noticed, antibodies stick to you and
+  white cells look for you. Hunted, the light goes out and all of them come. A few seconds in a cell wash it off. Neutrophils follow you
+  through walls, macrophages swallow what they reach, killer T cells kill the cell you hide in. Their home is the spleen, and so is the best loot.
 - **The fever** closes the organs in pairs, then shrinks what is left. The button takes you to the way out, and the blood carries you
-  off. The patient complains.
+  off. You can hear the patient complain.
 - **Spores.** In a team, a dead germ leaves a spore. Stay with it for a moment to wake it.
 - **Late friends** who open the link during a match take over a living bot, on your team if there is one.
 

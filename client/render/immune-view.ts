@@ -876,7 +876,7 @@ class Cell {
     u.uCore.value = rule.core;
     u.uVeil.value = 1 - smoothstep(R * 1.05, R * 1.6, at.distanceTo(env.uCam.value));
     this.hides += (this.covers(see, R) - this.hides) * smooth(8);
-    u.uHides.value = this.hides * 0.7;
+    u.uHides.value = this.hides * 0.88;
     u.uPol.value = this.pol;
     u.uPhase.value = this.phase;
     u.uCup.value = this.cup;

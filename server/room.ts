@@ -23,7 +23,7 @@ interface Client {
   fighter: Fighter | null;
   /** Whose eyes this client looks through once its own germ is gone. */
   watch: number | null;
-  /** Wants the opening to end. */
+  /** Has seen enough of the opening, or of the results. */
   skip: boolean;
   /** Clock of the last spot it marked for its team. */
   pingAt: number;
@@ -182,9 +182,11 @@ export class Room {
     this.countSkips();
     this.changed = true;
   }
-  /** The opening ends early once everyone who is there has seen enough. */
+  /** The opening ends early once everyone who is there has seen enough, and so do the results. */
   private countSkips(): void {
-    if (this.phase.name === "match" && this.size > 0 && this.people.every((p) => p.skip || !p.fighter)) this.phase.match.skipIntro();
+    if (this.size === 0) return;
+    if (this.phase.name === "match" && this.people.every((p) => p.skip || !p.fighter)) this.phase.match.skipIntro();
+    if (this.phase.name === "results" && this.people.every((p) => p.skip)) this.openLobby();
   }
 
   private freeName(name: string): string {
@@ -345,6 +347,7 @@ export class Room {
   }
   private finish(match: Match): void {
     const standings = match.standings();
+    for (const c of this.clients.values()) c.skip = false;
     this.phase = { name: "results", endTick: this.clock + RESULT_SECONDS * TICK_HZ, standings };
     this.broadcast({ t: "results", standings });
     this.sendRoom();

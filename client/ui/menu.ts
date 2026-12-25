@@ -1,60 +1,131 @@
 import { CODE_LENGTH, ROOM_CODE, type RoomMsg, type Standing } from "../../shared/protocol.ts";
 import { GERM, GERM_TEXT, GERMS, MODES, SLOTS, type Germ, type Mode } from "../../shared/rules.ts";
 import type { Settings } from "../settings.ts";
-import { button, byId, choice, el, ordinal, setText, show } from "./dom.ts";
-import { GERM_ICON, icon } from "./icons.ts";
+import type { Actor } from "../stage.ts";
+import type { Side } from "../state.ts";
 import { TINTS } from "../tints.ts";
+import { button, byId, choice, el, ordinal, setText, show } from "./dom.ts";
+import { ICON, TRAIT_ICON, icon } from "./icons.ts";
+import { unit } from "./markers.ts";
 
-const MODE_OPTIONS: { value: Mode; text: string }[] = [
-  { value: "solo", text: "Solo" }, { value: "duo", text: "Duo" }, { value: "squad", text: "Squad of 4" },
-];
+/**
+ * Start screen, lobby and results are one stage. The germs on it are real; each stands where an element of the page is, so all of them can be
+ * pressed, reached with the keyboard and read aloud.
+ */
 
-/** Germ, colour, and in plain words what that germ does. Used by the start screen and by the lobby. */
-function germPicker(germ: Germ, tint: number, onPick: (germ: Germ, tint: number) => void): { root: HTMLElement; set(germ: Germ, tint: number): void } {
-  let picked = germ;
-  let colour = tint;
-  const germs = el("div", { class: "germs", role: "radiogroup", "aria-label": "Disease" });
-  const germButtons = GERMS.map((g) => {
-    const b = button(GERM[g].name, () => {
-      set(g, colour);
-      onPick(picked, colour);
-    }, { role: "radio" });
-    b.prepend(icon(GERM_ICON[g]));
-    germs.append(b);
-    return b;
-  });
-  const tints = el("div", { class: "tints", role: "radiogroup", "aria-label": "Colour" });
-  const tintButtons = TINTS[germ].map((_, i) => {
-    const b = button("", () => {
-      set(picked, i);
-      onPick(picked, colour);
-    }, { role: "radio", "aria-label": `Colour ${i + 1}` });
-    tints.append(b);
-    return b;
-  });
-  // All six lie on the same spot and only the picked one shows, so the longest sets the height and nothing below ever moves.
-  const facts = GERMS.map((g) => {
-    const row = (label: string, ...body: (Node | string)[]) => el("div", {}, el("dt", {}, label), el("dd", {}, ...body));
-    return el("dl", {},
-      row("Attack", el("b", {}, `${GERM[g].attack.name}. `), GERM_TEXT[g].attack),
-      row("Trait", el("b", {}, `${GERM[g].trait.name}. `), GERM_TEXT[g].trait),
-      row("True size", GERM_TEXT[g].size),
-    );
-  });
-  function set(g: Germ, i: number): void {
-    picked = g;
-    colour = i;
-    germButtons.forEach((b, k) => b.setAttribute("aria-checked", String(GERMS[k] === picked)));
-    facts.forEach((f, k) => f.classList.toggle("on", GERMS[k] === picked));
+/** Numbers of the actors: the own germ is 0 on every screen, so it stays where it is from one to the next. */
+const ID = { own: 0, row: 1, mates: 10, others: 100 };
+const MODE_TEXT: Record<Mode, string> = { solo: "Solo", duo: "Duo", squad: "Squad" };
+const MODE_LIST: readonly Mode[] = ["solo", "duo", "squad"];
+
+/** A germ in the middle of an element. */
+function stand(e: Element, a: Pick<Actor, "id" | "germ" | "tint" | "side"> & Partial<Actor>): Actor | null {
+  const r = e.getBoundingClientRect();
+  if (r.width === 0) return null;
+  return { rim: 0.6, ...a, x: r.left + r.width / 2, y: r.top + r.height / 2, r: Math.min(r.width, r.height) / 2 };
+}
+const present = (list: (Actor | null)[]): Actor[] => list.filter((a) => a !== null);
+
+/** Something round to press: a drawing, and its word. */
+function blob(name: string, word: string, d: string | null, onClick: () => void): HTMLButtonElement {
+  const b = el("button", { type: "button", class: `cell ${name}` }, d ? icon(d) : null, el("span", {}, word));
+  b.addEventListener("click", onClick);
+  return b;
+}
+
+/** The six diseases in a row, their colours, and what the picked one does. */
+class Picker {
+  readonly about: HTMLElement;
+  readonly tints: HTMLElement;
+  readonly row: HTMLElement;
+  private readonly germs: HTMLButtonElement[];
+  private readonly colours: HTMLButtonElement[];
+
+  constructor(public germ: Germ, public tint: number, onPick: (germ: Germ, tint: number) => void) {
+    const pick = (g: Germ, i: number) => {
+      this.set(g, i);
+      onPick(g, i);
+    };
+    this.germs = GERMS.map((g) => {
+      const b = el("button", { type: "button", role: "radio", "aria-label": GERM[g].name }, el("span", {}, GERM[g].name));
+      b.addEventListener("click", () => pick(g, this.tint));
+      return b;
+    });
+    this.row = el("div", { class: "row", role: "radiogroup", "aria-label": "Disease" }, ...this.germs);
+    this.colours = TINTS[germ].map((_, i) => {
+      const b = el("button", { type: "button", role: "radio", "aria-label": `Colour ${i + 1}` });
+      b.addEventListener("click", () => pick(this.germ, i));
+      return b;
+    });
+    this.tints = el("div", { class: "tints", role: "radiogroup", "aria-label": "Colour" }, ...this.colours);
+    // All six lie on the same spot and only the picked one shows, so nothing moves when another is picked.
+    this.about = el("div", { class: "about" }, ...GERMS.map((g) => el("div", {}, el("h2", {}, GERM[g].name), el("p", {}, icon(ICON.attack), GERM_TEXT[g].attack), el("p", {}, icon(TRAIT_ICON[g]), GERM_TEXT[g].trait))));
+    // Left and right go through them, as with any row of choices.
+    for (const list of [this.germs, this.colours]) list.forEach((b, i) => b.addEventListener("keydown", (e) => {
+      const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+      if (step === 0) return;
+      const next = list[(i + step + list.length) % list.length];
+      next.focus();
+      next.click();
+    }));
+    this.set(germ, tint);
+  }
+  set(g: Germ, i: number): void {
+    this.germ = g;
+    this.tint = i;
+    this.germs.forEach((b, k) => {
+      b.setAttribute("aria-checked", String(GERMS[k] === g));
+      b.tabIndex = GERMS[k] === g ? 0 : -1;
+    });
+    [...this.about.children].forEach((e, k) => e.classList.toggle("on", GERMS[k] === g));
     // Each germ has its own six colours.
-    tintButtons.forEach((b, k) => {
-      b.setAttribute("aria-checked", String(k === colour));
-      b.style.setProperty("--tint", TINTS[picked][k][0]);
-      b.style.setProperty("--accent", TINTS[picked][k][1]);
+    this.colours.forEach((b, k) => {
+      b.setAttribute("aria-checked", String(k === i));
+      b.tabIndex = k === i ? 0 : -1;
+      b.style.setProperty("--tint", TINTS[g][k][0]);
+      b.style.setProperty("--accent", TINTS[g][k][1]);
     });
   }
-  set(germ, tint);
-  return { root: el("div", { class: "pick" }, germs, tints, el("div", { class: "about" }, ...facts)), set };
+  /** To the next or the previous one, for a swipe across the germ. */
+  turn(step: number): void {
+    this.germs[(GERMS.indexOf(this.germ) + step + GERMS.length) % GERMS.length].click();
+  }
+  cast(): Actor[] {
+    return present(this.germs.map((b, k) => stand(b, { id: ID.row + k, germ: GERMS[k], tint: GERMS[k] === this.germ ? this.tint : 0, side: "me", rim: GERMS[k] === this.germ ? 0.9 : 0.06 })));
+  }
+}
+
+/** How many play together, as one button that goes through the three. */
+class TeamSize {
+  readonly root: HTMLButtonElement;
+  private readonly word = el("span", {});
+  private readonly dots = el("i", { class: "heads", "aria-hidden": "true" });
+  constructor(public mode: Mode, onPick: (m: Mode) => void) {
+    this.root = el("button", { type: "button", class: "cell size" }, this.dots, this.word);
+    this.root.addEventListener("click", () => {
+      this.set(MODE_LIST[(MODE_LIST.indexOf(this.mode) + 1) % MODE_LIST.length]);
+      onPick(this.mode);
+    });
+    this.set(mode);
+  }
+  set(m: Mode): void {
+    this.mode = m;
+    setText(this.word, MODE_TEXT[m]);
+    this.dots.replaceChildren(...Array.from({ length: MODES[m] }, () => icon(ICON.germ)));
+    this.root.setAttribute("aria-label", `Team size: ${MODE_TEXT[m]}`);
+  }
+}
+
+/** Swiping across the large germ goes on to the next one; a tap is something else. */
+function swipes(e: HTMLElement, turn: (step: number) => void, tap: () => void): void {
+  let from: number | null = null;
+  e.addEventListener("pointerdown", (p) => (from = p.clientX));
+  e.addEventListener("click", (p) => {
+    const by = from === null ? 0 : p.clientX - from;
+    from = null;
+    if (Math.abs(by) > 40) turn(by < 0 ? 1 : -1);
+    else tap();
+  });
 }
 
 export interface MenuActions {
@@ -63,75 +134,81 @@ export interface MenuActions {
   settings(): void;
 }
 
-/** The start screen: a panel of choices beside the germ in the live picture. */
 export class Menu {
   private readonly root = byId("menu");
-  private readonly picker: ReturnType<typeof germPicker>;
+  private readonly picker: Picker;
+  private readonly hero = el("button", { type: "button", class: "hero", "aria-label": "Next disease" });
+  private readonly mates = [0, 1, 2].map((i) => el("i", { class: `mate m${i}`, "aria-hidden": "true" }));
+  private readonly code: HTMLInputElement;
 
   constructor(private readonly settings: Settings, invited: string | null, act: MenuActions) {
-    const sheet = byId<HTMLFormElement>("strip");
-    const picker = this.picker = germPicker(settings.germ, settings.tint, (germ, tint) => {
-      settings.germ = germ;
-      settings.tint = tint;
+    this.picker = new Picker(settings.germ, settings.tint, (germ, tint) => {
+      Object.assign(settings, { germ, tint });
       act.changed();
     });
+    swipes(this.hero, (step) => this.picker.turn(step), () => this.picker.turn(1));
 
-    const name = el("input", { id: "name", type: "text", maxlength: "16", autocomplete: "nickname", spellcheck: "false", enterkeyhint: "done" });
+    const name = el("input", { id: "name", class: "tag", type: "text", maxlength: "16", autocomplete: "nickname", spellcheck: "false", enterkeyhint: "done", "aria-label": "Your name", placeholder: "Your name" });
     name.value = settings.name;
     name.addEventListener("input", () => {
       settings.name = name.value;
       act.changed();
     });
-    const mode = choice("Team size", MODE_OPTIONS, settings.mode, (m) => {
+    name.addEventListener("keydown", (e) => e.key === "Enter" && name.blur());
+
+    const size = new TeamSize(settings.mode, (m) => {
       settings.mode = m;
       act.changed();
     });
-
-    const code = el("input", { id: "code", type: "text", maxlength: String(CODE_LENGTH), autocomplete: "off", autocapitalize: "characters", spellcheck: "false", enterkeyhint: "go" });
-    const join = () => {
-      if (ROOM_CODE.test(code.value.toUpperCase())) act.play({ code: code.value.toUpperCase(), private: false });
-      else {
-        code.setCustomValidity(`A room code has ${CODE_LENGTH} letters`);
-        code.reportValidity();
-      }
-    };
-    code.addEventListener("input", () => code.setCustomValidity(""));
-    code.addEventListener("keydown", (e) => {
-      if (e.key !== "Enter") return;
-      e.preventDefault();
-      join();
+    const together = (on: boolean) => this.root.classList.toggle("together", on);
+    window.addEventListener("keydown", (e) => e.key === "Escape" && !this.root.hidden && together(false));
+    const friends = blob("side", "Friends", ICON.friends, () => {
+      together(true);
+      this.code.focus({ preventScroll: true });
     });
+    this.root.classList.toggle("invited", invited !== null);
 
-    const go = invited
-      ? [
-          button(`Join room ${invited}`, () => act.play({ code: invited, private: false }), { class: "primary big" }),
-          button("Play without friends", () => act.play({ code: null, private: false })),
-        ]
-      : [
-          button("Play", () => act.play({ code: null, private: false }), { class: "primary big" }),
-          button("Private room for friends", () => act.play({ code: null, private: true })),
-        ];
-    sheet.replaceChildren(
-      el("h1", {}, "Battle Cell"),
-      picker.root,
-      el(
-        "div",
-        { class: "go" },
-        el("div", { class: "field name" }, el("label", { class: "label", for: "name" }, "Name"), name),
-        mode.root,
-        ...go,
-        invited ? null : el("div", { class: "join" }, el("label", { class: "label", for: "code" }, "Room code"), code, button("Join", join)),
-      ),
+    // Five bubbles. A real field lies over them and takes what is typed or pasted; the fifth letter opens the door.
+    const bubbles = Array.from({ length: CODE_LENGTH }, () => el("i", {}));
+    this.code = el("input", { id: "code", type: "text", maxlength: String(CODE_LENGTH), autocomplete: "off", autocapitalize: "characters", spellcheck: "false", enterkeyhint: "go", "aria-label": `Room code, ${CODE_LENGTH} letters` });
+    this.code.addEventListener("input", () => {
+      const text = this.code.value.toUpperCase();
+      bubbles.forEach((b, i) => setText(b, text[i] ?? ""));
+      if (!ROOM_CODE.test(text)) return;
+      act.play({ code: text, private: false });
+      this.code.value = "";
+      for (const b of bubbles) setText(b, "");
+    });
+    const door = el("div", { class: "door" }, el("h2", {}, "Room code"), el("div", { class: "bubbles" }, ...bubbles, this.code));
+
+    this.root.append(
+      el("h1", { class: "logo" }, "Battle Cell"), blob("corner", "Settings", ICON.gear, () => act.settings()),
+      ...this.mates, this.hero, name, this.picker.about, this.picker.tints, this.picker.row, door,
+      el("div", { class: "keys alone" }, size.root, friends, blob("go", "Play", null, () => act.play({ code: null, private: false }))),
+      el("div", { class: "keys guest-of" }, blob("side", "Alone", ICON.back, () => this.uninvite()), blob("go", "Join", null, () => act.play({ code: invited, private: false }))),
+      el("div", { class: "keys with" }, blob("side", "Back", ICON.back, () => together(false)), blob("go", "New room", null, () => act.play({ code: null, private: true }))),
     );
-    this.root.append(button("Settings", () => act.settings(), { class: "corner" }));
-    sheet.addEventListener("submit", (e) => e.preventDefault());
+  }
+  /** The link has been used, or leads nowhere, or is not wanted. */
+  uninvite(): void {
+    this.root.classList.remove("invited");
   }
   visible(on: boolean): void {
     // The lobby has a picker too.
     if (on) this.picker.set(this.settings.germ, this.settings.tint);
+    this.root.classList.remove("together");
     show(this.root, on);
   }
+  cast(): Actor[] {
+    const { germ, tint, mode } = this.settings;
+    const own = stand(this.hero, { id: ID.own, germ, tint, side: "me", performs: true });
+    // Whoever picks a team sees how many that are.
+    const mates = this.mates.slice(0, MODES[mode] - 1).map((e, i) => stand(e, { id: ID.mates + i, germ: GERMS[(GERMS.indexOf(germ) + 1 + i * 2) % GERMS.length], tint: i + 1, side: "mate", rim: 0.9, swims: true }));
+    return present([own, ...mates, ...this.picker.cast()]);
+  }
 }
+
+// ---------- Lobby ----------
 
 export interface LobbyActions {
   start(): void;
@@ -141,140 +218,231 @@ export interface LobbyActions {
   invite(): void;
   germ(g: Germ, tint: number): void;
 }
+type Player = RoomMsg["players"][number];
+interface Spot {
+  x: number;
+  y: number;
+}
+/** Pixels that a name takes under its germ. */
+const NAME = 20;
+const box = (at: Spot, wide: number) => `left:${at.x}px;top:${at.y}px;width:calc(${wide}*var(--h));height:calc(${wide}*var(--h))`;
 
-/** The room before a match. */
+/** The same place, and whoever else is coming swims in. */
 export class LobbyView {
   private readonly root = byId("lobby");
-  private readonly countdown = el("p", { class: "countdown", role: "timer" });
+  private readonly count = el("p", { class: "count", role: "timer" });
+  private readonly code = el("p", { class: "code" });
+  private readonly hero = el("button", { type: "button", class: "hero", "aria-label": "Change your disease" });
+  private readonly name = el("p", { class: "tag" });
+  private readonly mates = [0, 1, 2].map((i) => el("p", { class: `mate m${i}` }, el("span", {})));
+  private readonly invite: HTMLButtonElement;
+  private readonly crowd = el("div", { class: "crowd" });
+  private readonly start: HTMLButtonElement;
+  private readonly wait = el("p", { class: "wait" });
+  private readonly size: TeamSize;
+  private readonly picker: Picker;
+  private room: RoomMsg | null = null;
   private endsAt: number | null = null;
-  /** Kept from one message to the next: the room is sent again on every change, and the picker must not go away under the finger. */
-  private picker: ReturnType<typeof germPicker> | null = null;
+  private second = -1;
+  /** Which actor stands in which element. */
+  private standing: { e: Element; p: Player; side: Side }[] = [];
+  onSecond: (left: number) => void = () => {};
 
-  constructor(private readonly act: LobbyActions) {
-    setInterval(() => this.tick(), 250);
+  constructor(act: LobbyActions) {
+    this.invite = blob("invite", "Invite", ICON.plus, () => act.invite());
+    this.start = blob("go", "Start", null, () => act.start());
+    this.size = new TeamSize("solo", (m) => act.setup(m));
+    this.picker = new Picker("virus", 0, (g, tint) => act.germ(g, tint));
+    swipes(this.hero, (step) => this.picker.turn(step), () => this.root.classList.toggle("picking"));
+    this.root.append(
+      blob("corner back", "Leave", ICON.back, () => act.leave()), this.code, this.count, this.crowd, ...this.mates, this.invite, this.hero, this.name, this.picker.tints, this.picker.row,
+      el("div", { class: "keys" }, this.size.root, this.wait, this.start),
+    );
+    this.crowd.addEventListener("click", (e) => {
+      const team = (e.target as HTMLElement).closest<HTMLElement>("[data-team]")?.dataset.team;
+      if (team !== undefined) act.team(Number(team));
+    });
+    setInterval(() => this.tick(), 100);
+    window.addEventListener("resize", () => this.room && this.place(this.room));
   }
   visible(on: boolean): void {
+    if (on && this.root.hidden) this.root.classList.remove("picking");
     show(this.root, on);
   }
-
+  get shown(): boolean {
+    return !this.root.hidden;
+  }
   private tick(): void {
+    show(this.count, this.endsAt !== null);
     if (this.endsAt === null || this.root.hidden) return;
-    setText(this.countdown, `Starts in ${Math.max(0, Math.ceil((this.endsAt - performance.now()) / 1000))}`);
+    const left = Math.max(0, Math.ceil((this.endsAt - performance.now()) / 1000));
+    if (left === this.second) return;
+    this.second = left;
+    setText(this.count, String(left));
+    this.count.classList.toggle("soon", left <= 5);
+    if (left <= 5) this.count.animate([{ transform: "translateX(-50%) scale(1.45)" }, { transform: "translateX(-50%) scale(1)" }], { duration: 320, easing: "cubic-bezier(.16,1,.3,1)" });
+    this.onSecond(left);
   }
 
   render(room: RoomMsg): void {
-    const { act } = this;
+    this.room = room;
     const host = room.you === room.host;
-    const size = MODES[room.mode];
     this.endsAt = room.endsIn === null ? null : performance.now() + room.endsIn * 1000;
-    const hostName = room.players.find((p) => p.id === room.host)?.name ?? "the host";
     const me = room.players.find((p) => p.id === room.you);
-
-    if (me && this.picker) this.picker.set(me.germ, me.tint);
-    else this.picker = me ? germPicker(me.germ, me.tint, (g, tint) => act.germ(g, tint)) : null;
-    const parts: (Node | null)[] = [
-      el("div", { class: "head" }, el("h1", {}, `Room ${room.code}`), button("Invite friends", () => act.invite())),
-      el("p", { class: "count" }, `${room.players.length} of ${SLOTS} places taken. Bots fill the rest.`),
-      this.picker?.root ?? null,
-      room.private && host ? choice("Team size", MODE_OPTIONS, room.mode, (m) => act.setup(m)).root : null,
-      size === 1 ? this.names(room) : this.teams(room, size),
-      el(
-        "div",
-        { class: "foot" },
-        this.endsAt !== null ? this.countdown : null,
-        host ? button("Start now", () => act.start(), { class: "primary big" }) : el("p", { class: "wait" }, this.endsAt === null ? `Waiting for ${hostName} to start` : ""),
-        button("Leave", () => act.leave(), { class: "quiet" }),
-      ),
-    ];
-    const scroll = this.root.scrollTop;
-    this.root.replaceChildren(...parts.filter((p) => p !== null));
-    this.root.scrollTop = scroll;
+    if (me) this.picker.set(me.germ, me.tint);
+    setText(this.name, me?.name ?? "");
+    setText(this.code, room.private ? room.code : "");
+    this.size.set(room.mode);
+    show(this.size.root, room.private && host);
+    show(this.start, host);
+    show(this.wait, !host && this.endsAt === null);
+    setText(this.wait, `Waiting for ${room.players.find((p) => p.id === room.host)?.name ?? "the host"}`);
+    // The countdown first, so that nobody is put where it will be.
     this.tick();
+    this.place(room);
   }
 
-  private names(room: RoomMsg): HTMLElement {
-    return el("ul", { class: "names" }, ...room.players.map((p) => this.person(p, room)));
+  /** Everyone gets a fixed place, the nearest to the middle first, so nobody jumps when somebody comes. */
+  private place(room: RoomMsg): void {
+    const me = room.players.find((p) => p.id === room.you);
+    const size = MODES[room.mode];
+    const mine = room.players.filter((p) => p !== me && size > 1 && p.team === me?.team);
+    this.standing = me ? [{ e: this.hero, p: me, side: "me" }] : [];
+    this.mates.forEach((e, i) => {
+      setText(e.firstElementChild as HTMLElement, mine[i]?.name ?? "");
+      if (mine[i]) this.standing.push({ e, p: mine[i], side: "mate" });
+    });
+    // Friends go to the first free place beside the own germ. In a full team they still get into the room.
+    this.invite.className = `cell invite m${Math.min(2, mine.length)}`;
+    show(this.invite, room.players.length < SLOTS && mine.length < Math.max(1, size - 1));
+
+    const others = room.players.filter((p) => p !== me && !mine.includes(p));
+    if (size === 1) {
+      const { spots, wide } = this.spots(others.length, others.length > 7 ? 13 : 19);
+      this.crowd.replaceChildren(...others.map((p, i) => this.guest(p, spots[i], wide * 0.68)));
+      return;
+    }
+    // Teams float in one bubble each. One more bubble is empty, for whoever would rather start a team.
+    const teams = [...new Set(others.map((p) => p.team))].sort((a, b) => a - b);
+    const free = Array.from({ length: SLOTS / size }, (_, i) => i).find((t) => !room.players.some((p) => p.team === t));
+    const all = [...teams, ...(free !== undefined && mine.length > 0 ? [free] : [])];
+    const { spots, wide } = this.spots(all.length, size === 2 ? 26 : 30);
+    this.crowd.replaceChildren(...all.map((t, i) => this.bubble(t, others.filter((p) => p.team === t), size, spots[i], wide * 0.84)));
   }
-  private person(p: RoomMsg["players"][number], room: RoomMsg): HTMLElement {
-    const you = p.id === room.you;
-    const li = el("li", { class: you ? "you" : "" }, icon(GERM_ICON[p.germ]), el("span", {}, you ? `${p.name} (you)` : p.name));
-    li.style.setProperty("--tint", TINTS[p.germ][p.tint]?.[0] ?? "");
-    return li;
+  private guest(p: Player, at: Spot, wide: number): HTMLElement {
+    const e = el("p", { class: "guest" }, el("span", {}, p.name));
+    e.style.cssText = box(at, wide);
+    this.standing.push({ e, p, side: "foe" });
+    return e;
   }
-  private teams(room: RoomMsg, size: number): HTMLElement {
-    const used = [...new Set(room.players.map((p) => p.team))].sort((a, b) => a - b);
-    const mine = room.players.find((p) => p.id === room.you)?.team;
-    const all = SLOTS / size;
-    const free = Array.from({ length: all }, (_, i) => i).find((i) => !used.includes(i));
-    const alone = room.players.filter((p) => p.team === mine).length === 1;
-    const box = (team: number) => {
-      const members = room.players.filter((p) => p.team === team);
-      const open = size - members.length;
-      return el(
-        "section",
-        { class: team === mine ? "team mine" : "team" },
-        el("h3", {}, team === mine ? `Team ${team + 1} (yours)` : `Team ${team + 1}`),
-        el("ul", { class: "names" }, ...members.map((p) => this.person(p, room))),
-        team !== mine && open > 0 ? button("Join team", () => this.act.team(team)) : null,
-      );
-    };
-    return el("div", { class: "teams" }, ...used.map(box), free !== undefined && !alone ? button("New team", () => this.act.team(free), { class: "new" }) : null);
+  /** A free place in it is a ring with a plus, as with the invitation: press the bubble and swim in. */
+  private bubble(team: number, members: Player[], size: number, at: Spot, wide: number): HTMLElement {
+    const places = Array.from({ length: size }, (_, i) => el("i", { class: `in i${i} of${size}` }, i === members.length ? icon(ICON.plus) : null));
+    members.forEach((p, i) => this.standing.push({ e: places[i], p, side: "foe" }));
+    // In a small bubble there is room for one name. Which friend is in which is read aloud in full.
+    const shown = members.slice(0, wide > 20 ? 2 : 1);
+    const rest = members.length - shown.length;
+    const names = shown.map((p, i) => el("span", {}, el("em", {}, p.name), i === shown.length - 1 && rest > 0 ? ` +${rest}` : null));
+    const b = el("button", { type: "button", class: "bubble", "data-team": String(team), "aria-label": members.length > 0 ? `Join ${members.map((p) => p.name).join(", ")}` : "New team" }, ...places, el("div", {}, ...names));
+    b.disabled = members.length >= size;
+    b.style.cssText = box(at, wide);
+    return b;
+  }
+  /** Middles of round places, all over the free part of the screen, nearest to the own germ first. On a small screen with many people they get smaller. */
+  private spots(count: number, wide: number): { spots: Spot[]; wide: number } {
+    const own = this.hero.getBoundingClientRect();
+    const middle = { x: innerWidth / 2, y: own.top + own.height / 2 };
+    const mates = this.mates.filter((e) => e.textContent).flatMap((e) => [e, e.firstElementChild]);
+    const keep = [this.hero, this.name, this.invite, ...mates, this.code, this.root.querySelector(".back"), this.root.querySelector(".keys"), this.count].flatMap((e) => (e ? [e.getBoundingClientRect()] : [])).filter((r) => r.width > 0);
+    const step = wide * unit();
+    const r = step / 2;
+    const spots: Spot[] = [];
+    for (let row = 0; row * step * 0.9 < innerHeight; row++) for (let col = -20; col <= 20; col++) {
+      const x = middle.x + (col + (row % 2 ? 0.5 : 0)) * step;
+      const y = step * 0.62 + row * step * 0.9;
+      if (x < r || x > innerWidth - r || y > innerHeight - r) continue;
+      if (keep.some((k) => x + r * 0.85 > k.left && x - r * 0.85 < k.right && y + r * 0.85 + NAME > k.top && y - r * 0.85 < k.bottom)) continue;
+      spots.push({ x, y });
+    }
+    if (spots.length < count && wide > 5) return this.spots(count, wide * 0.86);
+    return { spots: spots.sort((a, b) => Math.hypot(a.x - middle.x, a.y - middle.y) - Math.hypot(b.x - middle.x, b.y - middle.y)), wide };
+  }
+
+  cast(): Actor[] {
+    // While one picks a disease the others make room for it.
+    const picking = this.root.classList.contains("picking");
+    const people = this.standing.filter((s) => !picking || s.side !== "foe").map(({ e, p, side }) => stand(e, { id: side === "me" ? ID.own : ID.others + p.id, germ: p.germ, tint: p.tint, side, rim: side === "me" ? 0.6 : 0.8, swims: true }));
+    return present([...people, ...this.picker.cast()]);
   }
 }
 
-/** Who came where. */
+// ---------- Results ----------
+
+/** The best three on their blood cells, how far one got, and the next match. */
 export class ResultsView {
   private readonly root = byId("results");
-  private readonly next = el("p", { class: "countdown", role: "timer" });
+  private readonly place = el("h1", { class: "place" });
+  private readonly steps = [1, 2, 3].map((n) => el("p", { class: `step s${n}` }));
+  private readonly own = el("p", { class: "step own" }, "You");
+  private readonly tally = el("p", { class: "tally" });
+  private readonly again: HTMLButtonElement;
+  private cast_: { e: Element; a: Pick<Actor, "id" | "germ" | "tint" | "side"> }[] = [];
   private endsAt = 0;
+  private seconds = 1;
 
-  constructor(private readonly act: { leave(): void }) {
+  constructor(act: { leave(): void; again(): void }) {
+    this.again = blob("go", "Again", null, () => {
+      this.again.classList.add("done");
+      act.again();
+    });
+    this.root.append(this.place, ...this.steps, this.own, this.tally, blob("corner back", "Leave", ICON.back, () => act.leave()), el("div", { class: "keys" }, this.again));
     setInterval(() => {
-      if (!this.root.hidden) setText(this.next, `Back to the lobby in ${Math.max(0, Math.ceil((this.endsAt - performance.now()) / 1000))}`);
-    }, 250);
+      if (!this.root.hidden) this.again.style.setProperty("--p", String(Math.max(0, (this.endsAt - performance.now()) / 1000 / this.seconds)));
+    }, 100);
   }
   visible(on: boolean): void {
     show(this.root, on);
   }
+  get shown(): boolean {
+    return !this.root.hidden;
+  }
   endsIn(seconds: number): void {
     this.endsAt = performance.now() + seconds * 1000;
+    this.seconds = Math.max(1, seconds);
   }
-  render(standings: Standing[], me: number | null): void {
+  /** `tintOf`: the colour somebody had in the match. */
+  render(standings: Standing[], me: number | null, tintOf: (id: number) => number): void {
+    this.again.classList.remove("done");
     const mine = standings.find((s) => s.members.some((m) => m.id === me));
-    // The best three and the own team: that fits on a small phone without scrolling.
-    const top = standings.filter((s, i) => i < 3 || s === mine);
-    const winner = standings[0]?.members.map((m) => m.name).join(", ") ?? "";
-    this.root.replaceChildren(
-      el("h1", {}, mine ? (mine.place === 1 ? "The body is yours" : `You came ${ordinal(mine.place)}`) : `${winner} won`),
-      el(
-        "ol",
-        {},
-        ...top.map((s) => {
-          const kills = s.members.reduce((n, m) => n + m.kills, 0);
-          const infected = s.members.reduce((n, m) => n + m.infected, 0);
-          return el(
-            "li",
-            { class: s === mine ? "you" : "" },
-            el("b", {}, String(s.place)),
-            el("span", { class: "who" }, s.members.map((m) => (m.bot ? `${m.name} (bot)` : m.name)).join(", ")),
-            el("span", { class: "k" }, `${kills === 1 ? "1 kill" : `${kills} kills`}, ${infected === 1 ? "1 cell" : `${infected} cells`} infected`),
-          );
-        }),
-      ),
-      el("div", { class: "foot" }, this.next, button("Leave", () => this.act.leave())),
-    );
+    const myself = mine?.members.find((m) => m.id === me);
+    setText(this.place, mine ? (mine.place === 1 ? "You won" : ordinal(mine.place)) : "The end");
+    this.cast_ = [];
+    const actor = (m: Standing["members"][number], s: Standing): Pick<Actor, "id" | "germ" | "tint" | "side"> => ({ id: m.id === me ? ID.own : ID.others + m.id, germ: m.germ, tint: tintOf(m.id), side: m.id === me ? "me" : s === mine ? "mate" : "foe" });
+    // Of a team, whoever did most stands on the cell. The others are named with them.
+    this.steps.forEach((e, i) => {
+      const s = standings[i];
+      const best = s?.members.toSorted((a, b) => Number(b.id === me) - Number(a.id === me) || b.kills - a.kills)[0];
+      setText(e, s ? s.members.map((m) => m.name).join(", ") : "");
+      e.classList.toggle("you", s !== undefined && s === mine);
+      if (s && best) this.cast_.push({ e, a: actor(best, s) });
+    });
+    const below = mine !== undefined && standings.indexOf(mine) > 2;
+    show(this.own, below);
+    if (below && mine && myself) this.cast_.push({ e: this.own, a: actor(myself, mine) });
+    const n = (count: number, one: string, many: string) => [el("b", {}, String(count)), count === 1 ? one : many];
+    this.tally.replaceChildren(...(myself ? [...n(myself.kills, " kill", " kills"), ...n(myself.infected, " cell", " cells")] : []));
+  }
+  cast(): Actor[] {
+    return present(this.cast_.map(({ e, a }) => stand(e, { ...a, rim: a.side === "me" ? 0.6 : 0.4, stands: e !== this.own, performs: e === this.steps[0] })));
   }
 }
 
-const KEYS_HELP: [string, string][] = [
-  ["W A S D", "Swim where you look"], ["Mouse", "Look around"], ["F", "Do what the button at the bottom says"], ["Left button", "Attack. Hold it, and your germ goes after the target"],
-  ["E or right button", "Use your trait"], ["Shift", "Dash"], ["Space, C", "Swim up and down"], ["M", "Body map. Pick an organ to go there, with 1 to 5 or a click"], ["Z", "Mark a spot for your team"],
-];
-const TOUCH_HELP: [string, string][] = [
-  ["Left thumb", "Swim"], ["Right thumb", "Look around"], ["Orange button", "Does what it says"], ["Attack", "Hold it, and your germ goes after the target"], ["Trait, Dash", "Tap them"], ["The small body", "Tap for the map. Tap an organ there to go to it"],
-];
+// ---------- Settings ----------
+
+const KEYS_HELP: [string, string][] = [["W A S D", "Swim"], ["Mouse", "Look"], ["F", "Go in, get out"], ["Left button", "Attack"], ["E", "Trait"], ["Shift", "Dash"], ["Space, C", "Up, down"], ["M", "Map"], ["Z", "Mark a spot"]];
 export class SettingsView {
   private readonly root = byId<HTMLDialogElement>("settings");
+  private readonly leave: HTMLButtonElement;
   constructor(settings: Settings, touch: boolean, act: { changed(): void; leave(): void }) {
     const range = (label: string, key: "volume" | "look", min: string, max: string) => {
       const input = el("input", { type: "range", min, max, step: "0.05", id: `set-${key}` });
@@ -283,50 +451,39 @@ export class SettingsView {
         settings[key] = Number(input.value);
         act.changed();
       });
-      return el("div", { class: "field" }, el("label", { class: "label", for: `set-${key}` }, label), input);
+      return el("div", { class: "field" }, el("label", { for: `set-${key}` }, label), input);
     };
-    const graphics = choice("Graphics", [{ value: "auto", text: "Auto" }, { value: "low", text: "Low" }, { value: "high", text: "High" }] as const, settings.graphics, (g) => {
-      settings.graphics = g;
+    const pick = <T extends string>(label: string, options: readonly { value: T; text: string }[], value: T, set: (v: T) => void) => choice(label, options, value, (v) => {
+      set(v);
       act.changed();
-    });
-    // Only thumbs get this: with a mouse, attacking is the player's own job.
-    const auto = choice("Attack the marked target by itself", [{ value: "on", text: "On" }, { value: "off", text: "Off" }] as const, settings.auto ? "on" : "off", (v) => {
-      settings.auto = v === "on";
-      act.changed();
-    });
-    const turns = choice("Turn the view by itself", [{ value: "on", text: "On" }, { value: "off", text: "Off" }] as const, settings.turns ? "on" : "off", (v) => {
-      settings.turns = v === "on";
-      act.changed();
-    });
-    const leave = button("Leave match", () => {
+    }).root;
+    const onOff = [{ value: "on", text: "On" }, { value: "off", text: "Off" }] as const;
+    this.leave = button("Leave match", () => {
       this.root.close();
       act.leave();
-    }, { id: "set-leave" });
+    }, { class: "word" });
     this.root.replaceChildren(
-      el("h2", {}, "Settings"),
-      range("Volume", "volume", "0", "1"),
-      range("Look speed", "look", "0.3", "2.5"),
-      graphics.root,
-      turns.root,
-      ...(touch ? [auto.root] : []),
-      el("h3", {}, "How to play"),
-      el("p", {}, "Infect cells to grow stronger. Kill the others, and be the last one alive. When an organ burns, get out of it. Stay away from the white immune cells."),
-      el("dl", {}, ...(touch ? TOUCH_HELP : KEYS_HELP).flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])),
-      el("div", { class: "row" }, button("Done", () => this.root.close(), { class: "primary" }), leave),
+      el("div", { class: "fields" },
+        range("Volume", "volume", "0", "1"),
+        range("Look speed", "look", "0.3", "2.5"),
+        pick("Graphics", [{ value: "auto", text: "Auto" }, { value: "low", text: "Low" }, { value: "high", text: "High" }] as const, settings.graphics, (g) => (settings.graphics = g)),
+        pick("Turn the view for me", onOff, settings.turns ? "on" : "off", (v) => (settings.turns = v === "on")),
+        // Only thumbs get this: with a mouse, attacking is the player's own job.
+        touch ? pick("Attack for me", onOff, settings.auto ? "on" : "off", (v) => (settings.auto = v === "on")) : null,
+      ),
+      touch ? el("span", {}) : el("dl", {}, ...KEYS_HELP.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])),
+      el("div", { class: "keys" }, this.leave, blob("go", "Done", null, () => this.root.close())),
     );
-    // Beside the window: that puts it away too. Not when a slider is only let go of out there.
+    // Beside the controls: that puts it away too. Not when a slider is only let go of out there.
     let beside = false;
-    this.root.addEventListener("pointerdown", (e) => {
-      const r = this.root.getBoundingClientRect();
-      beside = e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
-    });
-    this.root.addEventListener("click", () => {
-      if (beside) this.root.close();
+    this.root.addEventListener("pointerdown", (e) => (beside = e.target === this.root));
+    this.root.addEventListener("click", (e) => {
+      if (beside && e.target === this.root) this.root.close();
       beside = false;
     });
   }
   open(inMatch: boolean): void {
-    show(byId("set-leave"), inMatch);
+    show(this.leave, inMatch);
     if (!this.root.open) this.root.showModal();
   }
 }

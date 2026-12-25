@@ -2,7 +2,7 @@ import { canSee } from "../shared/aim.ts";
 import { organStatus } from "../shared/fever.ts";
 import { gap, len3, yawOf, type V3 } from "../shared/math.ts";
 import type { DeathCause, ImmuneSnap, Mood } from "../shared/protocol.ts";
-import { ALERT_SENSE, ALERT_STEPS, DT, EXECUTE, IMMUNE, TICK_HZ, TRAIT, type ImmuneKind, type ImmuneRule } from "../shared/rules.ts";
+import { ALERT_SENSE, DT, EXECUTE, IMMUNE, TICK_HZ, TRAIT, type ImmuneKind, type ImmuneRule } from "../shared/rules.ts";
 import { ORGANS, TISSUE, TUBE, type OrganId, type Where } from "../shared/world.ts";
 import type { Fighter } from "./fighter.ts";
 import type { Match } from "./match.ts";
@@ -53,6 +53,8 @@ const START: Record<OrganId, Partial<Record<ImmuneKind, number>>> = {
 /** Most the body sends to one organ. */
 const CROWD = 13;
 const SQUEEZE_SECONDS = 0.8;
+/** Units from its surface at which even a quiet germ is felt. */
+const BUMP = 1.5;
 /** Noise in an organ that calls for one more neutrophil. */
 const CALL = 40;
 
@@ -228,8 +230,10 @@ export class Immune {
     if (f.life !== "alive" || f.cloaked || (f.where >= 0 && f.where !== c.where) || match.tickNo < f.safeUntil) return false;
     if (match.quiet && !c.angry && c.team === null) return false;
     const d = gap(c, f.body) - c.rule.r;
+    // It lets a germ be that keeps quiet, unless that one bumps into it or has hurt it.
+    if (c.team === null && f.wanted === 0 && d > BUMP && !(c.angry && c.target === f)) return false;
     if (d > c.rule.sense + (ALERT_SENSE * f.alert) / 100) return false;
-    if (f.alert >= ALERT_STEPS.hunted && match.organOf(f.body) === c.organ) return true;
+    if (f.wanted === 2 && match.organOf(f.body) === c.organ) return true;
     return canSee(c, { ...at(f), where: f.where, r: 1 }, match.space);
   }
 
@@ -278,9 +282,9 @@ export class Immune {
       else c.path = [];
     } else if (c.path.length === 0 && c.organ >= 0) {
       const list = c.where === TUBE ? match.nav.vessels[c.organ] : match.nav.tissue[c.organ];
-      // White cells drift towards trouble long before they find it: of a few places to go, take the one nearest to a germ.
+      // White cells drift towards trouble long before they find it: of a few places to go, take the one nearest to a germ that has been heard.
       const near = Array.from({ length: 14 }, () => match.nav.random(list, match.rng)).filter((s) => gap(s, c) < 80);
-      const trouble = (s: V3) => Math.min(...match.fighters.map((f) => (f.life === "alive" && !f.cloaked ? gap(f.body, s) : 1e9)));
+      const trouble = (s: V3) => Math.min(...match.fighters.map((f) => (f.life === "alive" && !f.cloaked && f.wanted > 0 ? gap(f.body, s) : 1e9)));
       const goal = near.sort((a, b) => trouble(a) - trouble(b))[0];
       if (goal) this.route(c, goal, goal.where);
     }

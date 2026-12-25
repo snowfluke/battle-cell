@@ -7,9 +7,8 @@ import { clamp, gap, lerp, lookDir, makeRng, type Rng, type V3 } from "../shared
 import { NEEDLE_R, needleTip, riderAt } from "../shared/needle.ts";
 import { FLAG, type DeathCause, type FeverState, type FighterSnap, type GameEvent, type SelfSnap, type Snapshot, type Standing } from "../shared/protocol.ts";
 import {
-  BITE, BOT_HITS, BURST_DMG, BURST_RADIUS, DT, EXECUTE, FEVER, INFECT_HEAL, INFECT_SECONDS, LEVEL, MAX_MEMBRANE, MEDICINE, MODES, PATIENT_LINES, REGEN_AFTER, REGEN_PER_SEC,
-  REVIVED_HEALTH, REVIVE_REACH, REVIVE_SECONDS, SLOTS, SPORE_HEALTH, SPORE_SECONDS, TICK_HZ, TRAIT, count, strain, type Germ, type Mode,
-} from "../shared/rules.ts";
+  BITE, BOT_HITS, BURST_DMG, BURST_RADIUS, DT, EXECUTE, FEVER, INFECT_HEAL, INFECT_SECONDS, LEVEL, MAX_MEMBRANE, MEDICINE, MODES, NOISE, PATIENT_LINES, REGEN_AFTER, REGEN_PER_SEC,
+  REVIVED_HEALTH, REVIVE_REACH, REVIVE_SECONDS, SLOTS, SPORE_HEALTH, SPORE_SECONDS, TICK_HZ, TRAIT, count, strain, type Germ, type Mode, wantedAt } from "../shared/rules.ts";
 import { ORGANS, Space, TISSUE, TUBE, type Where, type World } from "../shared/world.ts";
 import { BOT_NAMES, BotMind } from "./bots.ts";
 import { fight } from "./combat.ts";
@@ -37,7 +36,6 @@ const KEEP_QUEUED = 2;
 const TAPS = BTN.dash | BTN.trait | BTN.leave;
 const STILL: Input = { seq: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0, seenTick: 0 };
 const NO_INPUT_GRACE = 6;
-const CALM_PER_SEC = 7;
 /** Seconds after the needle is empty in which no bot attacks a person and no immune cell hunts. */
 const QUIET_SECONDS = 12;
 /** How far a client sees. The haze hides everything beyond. */
@@ -232,7 +230,12 @@ export class Match {
       tickTrait(this, f);
       f.quietT += DT;
       f.calmT += DT;
-      if (f.quietT > 1.5) f.alert = Math.max(0, f.alert - CALM_PER_SEC * DT);
+      // In a cell nobody sees it, and in the great vessels it is gone before anybody comes.
+      const inside = f.where >= 0 || this.organOf(f.body) < 0;
+      if (inside || f.quietT > NOISE.after) f.alert = Math.max(0, f.alert - (inside ? NOISE.cell : NOISE.calm) * DT);
+      // Nobody is found there: it can only get better.
+      const wanted = wantedAt(f.alert, f.wanted);
+      if (!inside || wanted < f.wanted) f.wanted = wanted;
       if (f.calmT > REGEN_AFTER && f.health < f.maxHealth) this.heal(f, REGEN_PER_SEC * DT);
     }
     this.infect();
@@ -440,7 +443,7 @@ export class Match {
     this.emit({ e: "burst", cell, by: by.id, count: by.infected });
     for (const t of this.foesNear(by, p, BURST_RADIUS + 3, TISSUE)) this.strike(t, BURST_DMG, by, "burst", this.away(p, t), 16);
     this.spill([{ kind: this.rollItem() }, { kind: this.rng() < 0.5 ? "sugar" : this.rollItem() }], p, TISSUE);
-    this.notice(by, 20);
+    this.notice(by, NOISE.burst);
   }
   /** A killer T cell has put a sick cell down, with whoever is in it. */
   execute(cell: number): void {
@@ -489,7 +492,7 @@ export class Match {
       return;
     }
     if (t.life !== "alive") return;
-    if (by?.mind) amount *= t.mind ? BOT_HITS.bots : lerp(BOT_HITS.people.first, BOT_HITS.people.last, clamp((this.tickNo - this.emptyTick) / (this.fever.at[4] - this.emptyTick), 0, 1));
+    if (by?.mind) amount *= t.mind ? BOT_HITS.bots : lerp(BOT_HITS.people.first, BOT_HITS.people.last, clamp((this.tickNo - this.emptyTick) / (this.fever.at[4] - this.emptyTick), 0, 1) ** 2);
     if (!ambient && this.tickNo < t.safeUntil) return;
     if (t.engulfing && !ambient) {
       t.absorbed += amount;
@@ -504,6 +507,7 @@ export class Match {
     if (by) {
       t.lastHit = { by: by.id, w, tick: this.tickNo };
       t.mind?.wasHit(this, by);
+      this.notice(by, amount * NOISE.hurt);
     }
     tell();
     if (t.health <= 0) this.fall(t, w);
@@ -515,7 +519,7 @@ export class Match {
     const credit = o.lastHit && this.tickNo - o.lastHit.tick < 10 * TICK_HZ ? o.lastHit.by : null;
     if (credit !== null) {
       this.fighters[credit].kills++;
-      this.notice(this.fighters[credit], 12);
+      this.notice(this.fighters[credit], NOISE.kill);
     }
     const spore = this.fighters.some((m) => m !== o && m.team === o.team && m.inPlay);
     this.emit({ e: "kill", by: credit, to: o.id, w, spore });
@@ -682,7 +686,7 @@ export class Match {
   self(f: Fighter): SelfSnap {
     const lim = this.limits(f);
     return {
-      ack: f.ack, body: f.body, speed: lim.speed, rooted: lim.rooted, weapon: f.weapon, alert: f.alert, traitIn: f.traitCd,
+      ack: f.ack, body: f.body, speed: lim.speed, rooted: lim.rooted, weapon: f.weapon, wanted: f.wanted, traitIn: f.traitCd,
       progress: f.where >= 0 ? (this.sick.get(f.where)?.progress ?? 0) : f.reviveT / REVIVE_SECONDS, way: f.life === "alive" ? f.way : null,
     };
   }

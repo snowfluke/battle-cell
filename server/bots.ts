@@ -3,7 +3,7 @@ import { BTN, swimKeys, type Input } from "../shared/body.ts";
 import { feverDps, organStatus } from "../shared/fever.ts";
 import { WEAPONS, isWeapon, takes, type Item } from "../shared/items.ts";
 import { angleDelta, clamp, gap, len3, pitchOf, yawOf, type Rng, type V3 } from "../shared/math.ts";
-import { DT, FEVER, MAX_MEMBRANE, TICK_HZ, TRAIT, VISIT } from "../shared/rules.ts";
+import { BOT_CROWD, DT, FEVER, MAX_MEMBRANE, TICK_HZ, TRAIT, VISIT } from "../shared/rules.ts";
 import { ORGANS, TISSUE, TUBE, type Where } from "../shared/world.ts";
 import type { Fighter } from "./fighter.ts";
 import type { Match } from "./match.ts";
@@ -62,6 +62,10 @@ export class BotMind {
     this.yaw = rng() * 6.28;
   }
 
+  /** Whom it is fighting. */
+  get after(): Fighter | null {
+    return this.foe;
+  }
   wasHit(match: Match, by: Fighter): void {
     if (this.foe || match.quiet) return;
     this.foe = by;
@@ -148,7 +152,9 @@ export class BotMind {
       if (o.team === f.team || o.where !== f.where || !match.canBeHit(o) || o.life !== "alive" || o.cloaked) continue;
       // People are not picked out of a crowd: bots prefer each other a little.
       const d = gap(o.body, f.body) * (o.mind ? 1 : 1.25);
-      if (d < bestD && canSee(f.body, { x: o.body.x, y: o.body.y, z: o.body.z, where: o.where, r: 1 }, match.space)) {
+      // A person who has their hands full is left to those who are already at it.
+      const full = !o.mind && o !== this.foe && match.fighters.filter((x) => x.mind?.after === o && x.life === "alive").length >= BOT_CROWD[Math.min(2, match.closed >> 1)];
+      if (d < bestD && !full && canSee(f.body, { x: o.body.x, y: o.body.y, z: o.body.z, where: o.where, r: 1 }, match.space)) {
         best = o;
         bestD = d;
       }

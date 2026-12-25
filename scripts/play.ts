@@ -42,8 +42,8 @@ async function run(plan: string): Promise<void> {
   await page.waitForSelector("#menu:not([hidden])", { timeout: 20000 });
   await page.evaluate(() => {
     // A private room of our own, started at once.
-    const buttons = [...document.querySelectorAll("button")];
-    const own = buttons.find((b) => /private/i.test(b.textContent ?? ""));
+    const buttons = [...document.querySelectorAll<HTMLButtonElement>("#menu button")];
+    const own = buttons.find((b) => /new room/i.test(b.textContent ?? ""));
     if (!own) throw new Error(`No button for a private room among: ${buttons.map((b) => b.textContent).join(" | ")}`);
     own.click();
   });
@@ -79,8 +79,8 @@ interface Handle {
 function autopilot({ stay, pointer }: { stay: boolean; pointer: string }): void {
   type Sign = { kind: string; x: number; y: number; dist: number; edge: boolean; walled?: boolean };
   type State = {
-    self: { health: number; strain: number } | null; place: { in: string; organ?: string }; markers: Sign[]; kills: number; alive: number; hint: string | null;
-    act: { label: string; tone: string; busy: boolean } | null;
+    self: { health: number; strain: number } | null; place: { in: string; organ?: string }; markers: Sign[]; alive: number;
+    act: { word: string; tone: string; busy: boolean } | null;
   };
   const w = window as never as { battlecell: { stage: { hud: { update(s: State, dt: number): void } }; game(): { at: { x: number; y: number; z: number } } | null }; pilot: { report(): string; truth(): unknown } };
   const { hud } = w.battlecell.stage;
@@ -91,7 +91,6 @@ function autopilot({ stay, pointer }: { stay: boolean; pointer: string }): void 
   const start = performance.now();
   let frames = 0;
   let level = 0;
-  let kills = 0;
   const held = new Set<string>();
   const hold = (code: string, on: boolean) => {
     if (on === held.has(code)) return;
@@ -131,10 +130,9 @@ function autopilot({ stay, pointer }: { stay: boolean; pointer: string }): void 
       trail.push([at.x, at.y, at.z].map(Math.round).join(","));
     }
     if (s.self && Math.floor(s.self.strain) > level) note(`level ${(level = Math.floor(s.self.strain))}`);
-    if (s.kills > kills) note(`kill ${(kills = s.kills)}`);
     hold("KeyW", s.self !== null && s.place.in !== "needle");
-    attack(s.self !== null && s.markers.some((m) => m.kind === "foe" && !m.edge && !m.walled && m.dist < 45));
-    const button = s.self && s.act && !s.act.busy && s.act.tone !== "quiet" && !(stay && s.place.in === "needle") ? s.act.label : "";
+    attack(s.self !== null && s.markers.some((m) => m.kind === "foe" && !m.edge && m.dist < 45));
+    const button = s.self && s.act && !s.act.busy && s.act.tone !== "quiet" && !(stay && s.place.in === "needle") ? s.act.word : "";
     if (button !== lit) {
       lit = button;
       litAt = now;
@@ -146,7 +144,7 @@ function autopilot({ stay, pointer }: { stay: boolean; pointer: string }): void 
   };
   w.pilot = {
     truth: () => seen && {
-      trail, place: seen.place, health: seen.self?.health ?? null, act: seen.act, hint: seen.hint, screen: [innerWidth, innerHeight],
+      trail, place: seen.place, health: seen.self?.health ?? null, act: seen.act, screen: [innerWidth, innerHeight],
       signs: seen.markers.map((m) => ({ ...m, x: Math.round(m.x), y: Math.round(m.y), dist: Math.round(m.dist) })),
     },
     report: () => `${Math.round((frames / (performance.now() - start)) * 1000)} fps; ${log.join(", ")}`,

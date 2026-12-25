@@ -4,7 +4,7 @@ import { circleAt, organStatus, shutOrgans } from "../shared/fever.ts";
 import { WEAPONS, takes, type Carried, type Item } from "../shared/items.ts";
 import { gap, yawOf, pitchOf, type V3 } from "../shared/math.ts";
 import { decodeInput, decodeSnapshot, encodeInput, encodeSnapshot } from "../shared/protocol.ts";
-import { FEVER, GERM, GERMS, INFECT_SECONDS, MAX_MEMBRANE, REVIVE_SECONDS, TICK_HZ, type Germ, type Mode } from "../shared/rules.ts";
+import { ALERT_STEPS, FEVER, GERM, GERMS, IMMUNE, INFECT_SECONDS, MAX_MEMBRANE, REVIVE_SECONDS, TICK_HZ, type Germ, type Mode } from "../shared/rules.ts";
 import { ORGANS, TISSUE, TUBE, type World } from "../shared/world.ts";
 import { loadBody } from "../server/body-file.ts";
 import type { Fighter } from "../server/fighter.ts";
@@ -459,6 +459,99 @@ test("nobody immune hunts during the quiet start", () => {
   run(m, 6, () => m.receive(me, still()), () => false);
   expect(me.health).toBe(me.maxHealth);
   expect(m.immune.cells[0].mood).toBe("calm");
+});
+
+test("only one bot at a time goes for a person while the body is still large, but whoever is hit hits back", () => {
+  const m = new Match("solo", [{ name: "P0", germ: "virus", tint: 0, team: 0, touch: false }], 5, world, nav);
+  const [me, ...bots] = m.fighters;
+  const [a] = pair(m, 12);
+  // Five of them in plain sight, and nobody else to fight.
+  const ring = nav.tissue[0].map((i) => nav.spots[i]).filter((p) => gap(p, a) > 8 && gap(p, a) < 22 && m.space.reach(TISSUE, p, a, 1.2) >= 1).slice(0, 5);
+  expect(ring).toHaveLength(5);
+  for (const f of bots.slice(5)) {
+    f.setLife("alive");
+    f.setLife("dead");
+  }
+  for (const f of bots) Object.assign(f, { team: 1 });
+  m.immune.cells.length = 0;
+  m.tickNo = m.emptyTick + 13 * TICK_HZ;
+  const after = () => bots.filter((f) => f.mind?.after === me).length;
+  const hold = () => {
+    put(me, a);
+    me.health = me.maxHealth;
+    bots.slice(0, 5).forEach((f, i) => {
+      if (f.life === "riding") f.setLife("alive");
+      f.body = newBody(ring[i].x, ring[i].y, ring[i].z, TISSUE);
+    });
+    m.receive(me, still());
+  };
+  let most = 0;
+  run(m, 5, () => {
+    hold();
+    most = Math.max(most, after());
+  }, () => false);
+  expect(most).toBe(1);
+  const idle = bots.slice(0, 5).find((f) => f.mind?.after !== me) as Fighter;
+  m.strike(idle, 5, me, "attack", null, 0);
+  expect(idle.mind?.after).toBe(me);
+});
+
+test("a germ's own white cells and twins do not care how quiet the enemy is", () => {
+  for (const kind of ["twin", "neutrophil"] as const) {
+    const m = quiet(["bacterium", "virus"]);
+    const [me, foe] = m.fighters;
+    const [a, b] = pair(m, 12);
+    m.tickNo = m.emptyTick + 30 * TICK_HZ;
+    const c = make(m, "neutrophil", { x: a.x, y: a.y, z: a.z });
+    Object.assign(c, { kind, rule: IMMUNE[kind], health: 1000, team: me.team, owner: me, left: 30 });
+    const at = run(m, 6, () => {
+      put(me, a);
+      put(foe, b);
+      m.receive(me, still());
+      m.receive(foe, still());
+    }, () => foe.health < foe.maxHealth);
+    expect(at, kind).not.toBeNull();
+    expect(foe.wanted).toBe(0);
+  }
+});
+
+test("whoever keeps quiet is let be, noise brings every white cell, and a cell washes it off", () => {
+  const m = quiet(["virus", "virus"]);
+  const [me, other] = m.fighters;
+  const [a, b] = pair(m, 14);
+  put(other, nav.spots[nav.tissue[1][0]]);
+  m.tickNo = m.emptyTick + 30 * TICK_HZ;
+  const white = make(m, "neutrophil", b);
+  /** Seconds like this, with the germ held in place. */
+  const wait = (seconds: number, where = TISSUE) => run(m, seconds, () => {
+    put(me, a);
+    me.body.where = where;
+    m.receive(me, still());
+  }, () => false);
+
+  // In plain sight, but it has done nothing.
+  wait(3);
+  expect(me.health).toBe(me.maxHealth);
+  expect(white.mood).toBe("calm");
+
+  me.alert = ALERT_STEPS.hunted + 1;
+  me.quietT = 0;
+  wait(1.5);
+  expect(me.wanted).toBe(2);
+  expect(white.target).toBe(me);
+  // It goes on for a while after the noise has died down, or it would come and go every other second.
+  me.alert = ALERT_STEPS.hunted - 10;
+  me.quietT = 0;
+  wait(0.2);
+  expect(me.wanted).toBe(2);
+
+  const cell = world.data.cells.findIndex((c, i) => c.enter && c.organ === 0 && nav.cellSpot.has(i));
+  wait(4, cell);
+  expect(me.wanted).toBe(0);
+  // Whatever noise it makes in there, nobody finds it.
+  me.alert = 100;
+  wait(0.2, cell);
+  expect(me.wanted).toBe(0);
 });
 
 test("leaving the needle early lands in the tissue, staying to the end in the blood", () => {

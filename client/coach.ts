@@ -1,14 +1,36 @@
-import { GERM, GERM_TEXT, IMMUNE, type Germ, type ImmuneKind } from "../shared/rules.ts";
-import type { Place } from "./state.ts";
+import { GERM, GERM_TEXT, type Germ, type ImmuneKind } from "../shared/rules.ts";
+import { WEAPONS, isWeapon, itemName, type ItemKind } from "../shared/items.ts";
+import type { HudState } from "./state.ts";
 
 const KEY = "battlecell.learned";
+
+/** What to point at while a lesson is told. */
+export type Thing = "btn-act" | "btn-attack" | "btn-trait" | "btn-dash" | "body";
+export interface Lesson {
+  id: string;
+  text: string;
+  line: string | null;
+  point: Thing | null;
+}
+export interface Moment {
+  place: HudState["place"];
+  act: HudState["act"];
+  /** An enemy is marked. */
+  foe: boolean;
+  /** The immune system is looking for the player. */
+  wanted: boolean;
+  /** The player's disease, while its trait is ready. */
+  trait: Germ | null;
+  /** The first of its kind that was picked up a moment ago. */
+  found: ItemKind | null;
+  touch: boolean;
+}
 
 /** What a player has done or met before, so nothing is explained twice. */
 export class Coach {
   private readonly known: Set<string>;
-  /** Seconds each hint has been on screen. After its share it gives up, or it would only be in the way. */
-  private readonly shown = new Map<string, number>();
-  private last = 0;
+  /** When each lesson was last told. One that goes unheeded comes once more, after a while. */
+  private readonly told = new Map<string, number>();
   constructor() {
     let list: unknown = [];
     try {
@@ -33,38 +55,35 @@ export class Coach {
     return this.known.has(what);
   }
 
-  /** The one line of help that fits right now, or null. What to do is on the action button; this is for what a button cannot say. */
-  hint(s: { place: Place; /** A killer T cell is putting down the cell the player is in. */ condemned: boolean; /** An enemy is in the same cell, so nothing grows. */ contested: boolean; /** Little health left. */ weak: boolean; /** Hit by somebody out of view. */ struck: boolean; /** The view turns by itself (Settings). */ turns: boolean; /** What is written on the action button, if it has been lit for a while and nobody has pressed it. */ lit: string | null; foeMarked: boolean; touch: boolean; /** Set while the trait is ready and there is someone to use it on. */ trait: Germ | null }): string | null {
-    const now = performance.now() / 1000;
-    const dt = Math.min(0.1, now - this.last);
-    this.last = now;
-    const text = this.advice(s);
-    if (text === null || s.condemned) return text;
-    const spent = this.shown.get(text) ?? 0;
-    if (spent > 9) return null;
-    this.shown.set(text, spent + dt);
-    return text;
+  /** The one thing to teach right now, or null. In the order in which a first match needs them, and never two at a time. */
+  lesson(m: Moment, now: number): Lesson | null {
+    const { touch } = m;
+    const next = ((): Lesson | null => {
+      if (!this.knows("goal")) return { id: "goal", text: "Last germ wins", line: touch ? null : "W A S D and the mouse to swim", point: null };
+      if (!this.knows("act") && m.act && m.place.in === "needle") return { id: "act", text: "Jump out", line: touch ? null : "Press F", point: "btn-act" };
+      if (m.place.in === "needle") return null;
+      if (!this.knows("attack") && m.foe) return { id: "attack", text: "Hold to attack", line: touch ? null : "Left mouse button", point: "btn-attack" };
+      // Whoever is being looked for has been told to hide. A second order would only confuse.
+      if (m.wanted) return null;
+      if (!this.knows("infect") && m.place.in === "tissue" && m.act?.icon === "enter") return { id: "infect", text: "Infect cells to grow", line: touch ? null : "Press F", point: "btn-act" };
+      if (!this.knows("map") && m.place.in === "trunk") return { id: "map", text: "Pick an organ", line: touch ? "Tap the body" : "Press M", point: "body" };
+      if (!this.knows("infect")) return null;
+      if (m.trait && !this.knows(`about-${m.trait}`)) return { id: `about-${m.trait}`, text: GERM[m.trait].trait.name, line: GERM_TEXT[m.trait].trait, point: "btn-trait" };
+      if (m.found) return { id: `item-${m.found}`, text: itemName(m.found), line: isWeapon(m.found) ? WEAPONS[m.found].does : m.found === "sugar" ? "Closes wounds" : "Armour. It is hit before you are", point: isWeapon(m.found) ? "btn-attack" : null };
+      return null;
+    })();
+    if (!next || now - (this.told.get(next.id) ?? -1e9) < 9) return null;
+    return next;
   }
-  private advice(s: Parameters<Coach["hint"]>[0]): string | null {
-    const { place } = s;
-    if (place.in === "needle") return "Infect cells to grow stronger. The last germ alive wins.";
-    // Some take the sign on a cell for a direction to steer in, and never try the button.
-    if (s.lit && !this.knows("act")) return `${s.touch ? `Tap ${s.lit}` : "Press F"}. Your germ does it by itself.`;
-    if (s.condemned) return "A killer T cell has found this cell and kills it.";
-    if (s.foeMarked && !this.knows("attack")) return `Hold ${s.touch ? "Attack" : "the left button"}. Your germ goes after the marked one.`;
-    if (s.contested) return "Kill the enemy in here, and the cell is yours.";
-    if (s.weak && place.in === "tissue") return "Little health left. A cell that bursts heals you.";
-    if (s.struck) return s.turns ? `Hold ${s.touch ? "Attack" : "the left button"}. You turn to whoever hit you.` : "You are hit from out of view. The red arc shows from where.";
-    if (place.in === "cell" && !this.knows("infect")) return "The cell bursts in a moment. That makes you stronger.";
-    // One thing after the other: first how to grow.
-    if (s.trait && this.knows("infect") && !this.knows(`trait-${s.trait}`)) return `${s.touch ? "Tap" : "Press E for"} ${GERM[s.trait].trait.name}. ${GERM_TEXT[s.trait].trait}`;
-    return null;
+  /** It is on the screen now. Those that ask for nothing are learned by that alone. */
+  tell(l: Lesson, now: number): void {
+    // Whoever has been told twice and does not do it does not want to.
+    if (l.id === "goal" || l.id.startsWith("about-") || l.id.startsWith("item-") || this.told.has(l.id)) this.learn(l.id);
+    this.told.set(l.id, now);
   }
 }
 
-export const IMMUNE_CARDS: Record<Exclude<ImmuneKind, "twin">, string> = {
-  neutrophil: "Comes when you make noise. Hide in a cell.",
-  macrophage: "Slow, but it eats you. Dash away when it opens up.",
-  tcell: "Kills the cell you are in. Get out in time.",
+/** Said at the first white cell of each kind that comes by: what it is, and when to fear it. */
+export const IMMUNE_WORD: Record<Exclude<ImmuneKind, "twin">, readonly [string, string]> = {
+  neutrophil: ["White cell", "Hunts whoever is loud"], macrophage: ["White cell", "Eats whoever is loud"], tcell: ["Killer T cell", "Kills the cell you hide in"],
 };
-export const immuneCard = (kind: Exclude<ImmuneKind, "twin">): [string, string] => [IMMUNE[kind].name, IMMUNE_CARDS[kind]];

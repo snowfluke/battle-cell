@@ -1,7 +1,7 @@
 import { clamp, TAU } from "../../shared/math.ts";
 import { FEVER, ORGAN_TEXT } from "../../shared/rules.ts";
 import { ORGANS, type OrganId } from "../../shared/world.ts";
-import type { HudState, MapSpot, OrganStatus, Place } from "../state.ts";
+import type { HudState, MapSpot, OrganStatus } from "../state.ts";
 import { clock, el, setText, show } from "./dom.ts";
 import { COLOR, FONT } from "./markers.ts";
 import { ARTERIES, FIGURE, HEART, LOOP, LUNG_LEFT, ORGAN_AT, VEINS } from "./vessels.ts";
@@ -13,7 +13,6 @@ const REACH: Record<OrganId, number> = { skin: 0.02, brain: 0.045, liver: 0.045,
 
 /** Head to hips, as they sit on the figure. */
 const LISTED = ["brain", "lungs", "spleen", "liver", "skin"] as const;
-const STATE_TEXT: Record<OrganStatus, string> = { open: "Open", closing: "Burns", closed: "Burning", last: "Last one left" };
 
 /** MapSpot.loop (and a wave of medicine) as a place on the figure's vessels. */
 export function loopPoint(at: number): [number, number] {
@@ -45,16 +44,8 @@ function spotPoint(s: MapSpot): [number, number] {
   return [x + clamp(s.u, -1, 1) * r, y - clamp(s.v, -1, 1) * r];
 }
 
-/** Where the player is, in plain words. */
-export function placeText(place: Place): string {
-  switch (place.in) {
-    case "needle": return "In the needle";
-    case "trunk": return place.name;
-    case "blood": return `${ORGAN_TEXT[place.organ].name}, in the blood`;
-    case "tissue": return `${ORGAN_TEXT[place.organ].name}, between cells`;
-    case "cell": return `${ORGAN_TEXT[place.organ].name}, inside a cell`;
-  }
-}
+/** Where the names of the organs stand, beside the figure, in metres. */
+const LABEL_AT: Record<OrganId, readonly [number, number]> = { brain: [0.2, 1.71], lungs: [-0.27, 1.42], spleen: [0.27, 1.3], liver: [-0.27, 1.16], skin: [0.33, 1.04] };
 
 /** Part of the figure a canvas shows, in metres. */
 interface Window {
@@ -193,44 +184,36 @@ function organSign(g: CanvasRenderingContext2D, x: number, y: number, r: number,
   }
 }
 
-/** The person: small in a corner, large when asked for. */
+/** The person: small in a corner, large when asked for. On the large one an organ is a place to go to. */
 export class BodyMap {
   private readonly figure = new Image();
   private readonly small: Sheet;
   private readonly large: Sheet;
-  private readonly rows = new Map<OrganId, { row: HTMLElement; state: HTMLElement }>();
-  private readonly you: HTMLElement;
+  private readonly organs = new Map<OrganId, { root: HTMLButtonElement; state: HTMLElement }>();
   private wait = 0;
   private time = 0;
-  private readonly tip = el("p", { class: "tip" }, "Pick an organ to go there. The great vessels are drawn far too narrow, so a ride takes seconds.");
   open = false;
-  /** An organ was picked in the list. */
   onPick: (organ: OrganId) => void = () => {};
 
   constructor(smallCanvas: HTMLCanvasElement, private readonly panel: HTMLElement) {
     this.figure.src = FIGURE.src;
     this.small = new Sheet(smallCanvas, CORNER);
     const canvas = panel.querySelector("canvas");
-    const list = panel.querySelector("ul");
-    const you = panel.querySelector<HTMLElement>(".you-are");
-    if (!canvas || !list || !you) throw new Error("The body map is missing a part");
+    if (!canvas) throw new Error("The body map has no canvas");
     this.large = new Sheet(canvas, FIGURE);
-    this.you = you;
     for (const [i, organ] of LISTED.entries()) {
-      const state = el("span", { class: "organ-state" });
-      const row = el("li", { role: "button" }, el("i", { "aria-hidden": "true" }), el("b", {}, organ === "skin" ? "Skin (the bite)" : ORGAN_TEXT[organ].name, el("kbd", {}, String(i + 1))), state, el("small", {}, ORGAN_TEXT[organ].fact));
+      const state = el("small", {});
       // The click goes on to the panel, which closes.
-      row.addEventListener("click", () => this.onPick(organ));
-      this.rows.set(organ, { row, state });
-      list.append(row);
+      const root = el("button", { type: "button", class: "organ" }, el("kbd", {}, String(i + 1)), el("b", {}, ORGAN_TEXT[organ].name), state);
+      root.addEventListener("click", () => this.onPick(organ));
+      this.organs.set(organ, { root, state });
+      panel.append(root);
     }
-    list.after(this.tip);
-    // The number keys do the same as a click on a line.
+    // The number keys do the same as a click on an organ.
     window.addEventListener("keydown", (e) => {
       const n = /^Digit([1-5])$/.exec(e.code);
-      if (n && this.open && !e.repeat) this.rows.get(LISTED[Number(n[1]) - 1])?.row.click();
+      if (n && this.open && !e.repeat) this.organs.get(LISTED[Number(n[1]) - 1])?.root.click();
     });
-    // An organ on the figure does the same as its line in the list.
     canvas.addEventListener("click", (e) => {
       const box = canvas.getBoundingClientRect();
       const away = (x: number, y: number) => Math.hypot(e.clientX - box.left - x, e.clientY - box.top - y);
@@ -254,18 +237,21 @@ export class BodyMap {
     this.wait = 1 / 15;
     this.draw(this.small, s, false);
     if (!this.open) return;
+    this.draw(this.large, s, true);
+    const box = this.large.canvas.getBoundingClientRect();
     for (const organ of ORGANS) {
-      const row = this.rows.get(organ);
+      const row = this.organs.get(organ);
       if (!row) continue;
       const state = s.organs[organ];
-      row.row.dataset.state = state;
       const soon = s.next?.organs.includes(organ) ? s.next : null;
-      setText(row.state, soon ? `Burns in ${clock(soon.seconds)}` : STATE_TEXT[state]);
+      setText(row.state, state === "closing" && soon ? `Burns in ${clock(soon.seconds)}` : state === "closed" ? "Burning" : "");
+      row.root.dataset.state = state;
+      const [x, y] = this.large.at(...LABEL_AT[organ]);
+      const wide = row.root.offsetWidth;
+      // On a narrow screen the names move in over the body rather than out of the picture.
+      const left = clamp(box.left + x - (LABEL_AT[organ][0] < 0 ? wide : 0), 6, innerWidth - wide - 6);
+      row.root.style.transform = `translate(${Math.round(left)}px, ${Math.round(box.top + y)}px) translateY(-50%)`;
     }
-    setText(this.you, `You are here: ${placeText(s.place)}`);
-    show(this.you, s.self !== null);
-    show(this.tip, s.self !== null);
-    this.draw(this.large, s, true);
   }
 
   private draw(sheet: Sheet, s: HudState, large: boolean): void {
@@ -295,29 +281,27 @@ export class BodyMap {
       const [x, y] = sheet.at(...ORGAN_AT[organ]);
       organSign(g, x, y, r, state, share);
       if (organ === "lungs") organSign(g, ...sheet.at(...LUNG_LEFT), r, state, share);
-      if (!large) continue;
-      // Names beside the figure, each on the side its organ is on. The bite is out on the forearm, so its name sits under it.
-      const under = organ === "skin";
-      const right = organ !== "lungs" && organ !== "liver";
-      // The forearm with the bite lies right beside the spleen, so that name goes above it.
-      const up = organ === "spleen" ? 26 * unit : 0;
-      const [tx, ty] = under ? [x, y + r * 2.6 + 6 * unit] : [sheet.at(right ? 0.19 : -0.19, 0)[0] + (right ? 4 : -4), y - up];
-      if (!under) {
-        g.strokeStyle = "rgba(255,255,255,0.45)";
-        g.lineWidth = 1;
+      if (large) {
+        // A thread from the organ to its name beside the figure.
+        const [tx, ty] = sheet.at(...LABEL_AT[organ]);
         g.beginPath();
-        g.moveTo(x + (right ? r * 1.9 : -r * 1.9), y - up * 0.3);
-        g.lineTo(tx + (right ? -4 : 4), ty);
+        g.moveTo(x + Math.sign(tx - x) * r * 1.9, y);
+        g.lineTo(tx - Math.sign(tx - x) * 4, ty);
+        g.strokeStyle = "rgba(255,255,255,0.45)";
+        g.lineWidth = 1.5;
         g.stroke();
       }
-      g.font = `700 ${Math.round(13 * unit)}px ${FONT}`;
-      g.textAlign = under ? "center" : right ? "left" : "right";
-      g.textBaseline = "middle";
-      g.lineWidth = 4;
-      g.strokeStyle = COLOR.ink;
-      g.strokeText(ORGAN_TEXT[organ].name, tx, ty);
-      g.fillStyle = state === "closed" ? "#ff9aa8" : state === "closing" ? COLOR.warm : COLOR.white;
-      g.fillText(ORGAN_TEXT[organ].name, tx, ty);
+      // Where the germ is on its way to.
+      if (s.map.goal === organ) {
+        const beat = (this.time * 1.2) % 1;
+        g.beginPath();
+        g.arc(x, y, r * (1.6 + beat), 0, TAU);
+        g.globalAlpha = 1 - beat;
+        g.strokeStyle = COLOR.you;
+        g.lineWidth = 2.4 * unit;
+        g.stroke();
+        g.globalAlpha = 1;
+      }
     }
 
     const dot = (at: [number, number], radius: number, fill: string, ring: string) => {

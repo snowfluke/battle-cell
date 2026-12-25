@@ -88,9 +88,15 @@ export const TRAIT = {
 /**
  * Bots hit softer than people, because they never miss a beat. The first number sets how long bots fight each other, and with it how long a
  * match lasts. The others are what makes a match hard or easy, without making anything harder to do: on people bots begin gently, because nobody
- * wants to be out before they have understood anything, and they get dangerous until the last organ closes in.
+ * wants to be out before they have understood anything, and they get dangerous until the last organ closes in, slowly at first.
  */
-export const BOT_HITS = { bots: 0.28, people: { first: 0.28, last: 0.7 } };
+export const BOT_HITS = { bots: 0.28, people: { first: 0.28, last: 0.75 } };
+
+/**
+ * How many bots go for the same person at once: with five organs open, with three, and in the last one. Whoever that person has hit may always hit
+ * back. Without this, three of them took somebody from full health to nothing within a second, before there was anything to understand.
+ */
+export const BOT_CROWD = [1, 2, 3] as const;
 
 /**
  * In a body this size people would hardly meet anybody by chance. Whoever has seen no enemy for `after` seconds gets a visitor: a bot that comes
@@ -184,8 +190,20 @@ export const IMMUNE: Record<ImmuneKind, ImmuneRule> = {
 };
 /** Extra notice distance at full alert. */
 export const ALERT_SENSE = 34;
-/** Below the first the immune system does not know you; above the second it hunts you. */
+/** 0: the immune system does not know this germ and lets it be. 1: it looks for it. 2: every white cell of the organ comes for it. */
+export type Wanted = 0 | 1 | 2;
+/** The noise at which each begins, and the lower one at which it is over. With one number for both it came and went every two seconds, and nobody took notice. */
 export const ALERT_STEPS = { noticed: 25, hunted: 60 } as const;
+const ALERT_OVER = { noticed: 8, hunted: 30 } as const;
+export function wantedAt(alert: number, before: Wanted): Wanted {
+  if (alert >= ALERT_STEPS.hunted || (before === 2 && alert > ALERT_OVER.hunted)) return 2;
+  return alert >= ALERT_STEPS.noticed || (before > 0 && alert > ALERT_OVER.noticed) ? 1 : 0;
+}
+/**
+ * What makes noise. Fights do, and cells are the way out of it: whoever only infects stays hidden, a fight gets a germ noticed, a kill or two in a row
+ * get it hunted, and a few seconds in a cell wash all of it off. For beginners that comes to being hunted once every two minutes, for seven seconds.
+ */
+export const NOISE = { /** Per second of attacking. */ attack: 5, /** Per point of damage done to a germ. */ hurt: 0.25, kill: 25, burst: 8, trait: 6, /** Quiet, per second: out in the open after `after` seconds, and in a cell or the great vessels. */ calm: 5, after: 2.5, cell: 34 } as const;
 /** Killer T cells do not see germs in cells. They see sick cells, and kill those. Seconds it takes. */
 export const EXECUTE = { seconds: 2.4, dmg: 34 } as const;
 

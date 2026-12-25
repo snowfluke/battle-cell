@@ -5,9 +5,10 @@ import type { CellLook } from "./cells-view.ts";
 import type { OrganLook } from "./looks/look.ts";
 import { CELL_FRAG, CELL_VERT, INNER_FRAG, INNER_VERT, RAIL_VERT, env, lin, shader } from "./shaders.ts";
 
-const MITO = 34;
-const VESICLES = 70;
-const RAILS = 26;
+// A real cell is packed. This is as much as one can look past.
+const MITO = 14;
+const VESICLES = 22;
+const RAILS = 9;
 type Triple = [number, number, number];
 interface Blob {
   p: Triple;
@@ -47,7 +48,7 @@ class Blobs {
     u.uGloss.value = look.gloss ?? 1;
     u.uNucleolus.value = look.nucleolus === false ? 0 : 1;
     u.uFibre.value = look.fibre ?? 0;
-    u.uSpots.value = look.spots ?? 1;
+    u.uSpots.value = (look.spots ?? 1) * 0.45;
     const m = new THREE.Matrix4();
     list.forEach((b, i) => {
       this.mesh.setMatrixAt(i, m.compose(new THREE.Vector3(...b.p), b.q, new THREE.Vector3(...b.r)));
@@ -134,7 +135,7 @@ export class CellRoom {
       }
     };
     // Mitochondria are 2 micrometres long, as big as the player.
-    this.mito.set(Array.from({ length: Math.min(MITO, Math.round((rx * ry * rz) / 42)) }, () => ({
+    this.mito.set(Array.from({ length: Math.min(MITO, Math.round((rx * ry * rz) / 90)) }, () => ({
       p: place(0.1), r: [0.42, 0.42, 0.95 + rnd() * 0.75], q: new THREE.Quaternion().setFromEuler(new THREE.Euler(rnd() * 6, rnd() * 6, 0)),
     })), look.cell.mito, [0, 0, 0, 0], rnd);
     this.vesicles.set(Array.from({ length: VESICLES }, () => {
@@ -144,7 +145,7 @@ export class CellRoom {
 
     const rail = this.rails.material.uniforms;
     rail.uWallA.value = lin(look.cell.a);
-    rail.uWallB.value = lin("#cfeee6");
+    rail.uWallB.value = lin("#7fb9b8");
     const up = new THREE.Vector3(0, 1, 0);
     const size = new THREE.Vector3(rx, ry, rz);
     for (let i = 0; i < RAILS; i++) {

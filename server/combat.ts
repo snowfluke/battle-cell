@@ -2,7 +2,7 @@ import { canSee, pickTarget, type Target } from "../shared/aim.ts";
 import { DASH_SECONDS } from "../shared/body.ts";
 import { WEAPONS } from "../shared/items.ts";
 import { clamp, gap, len3, lerp, lookDir, type V3 } from "../shared/math.ts";
-import { ASSIST, DT, type AttackDef } from "../shared/rules.ts";
+import { ASSIST, DT, NOISE, type AttackDef } from "../shared/rules.ts";
 import type { Fighter } from "./fighter.ts";
 import { TUBE } from "../shared/world.ts";
 import type { Match } from "./match.ts";
@@ -66,11 +66,11 @@ export function fight(match: Match, f: Fighter, held: boolean): void {
   ownAttack(match, f, attack);
 }
 
-function used(match: Match, f: Fighter, every: number, noise: number): void {
+function used(match: Match, f: Fighter, every: number): void {
   f.cooldown = every;
   f.attacks = (f.attacks + 1) & 255;
   if (f.cloaked) f.traitT = 0;
-  match.notice(f, noise);
+  match.notice(f, every * NOISE.attack);
 }
 
 function ownAttack(match: Match, f: Fighter, a: AttackDef): void {
@@ -87,7 +87,7 @@ function ownAttack(match: Match, f: Fighter, a: AttackDef): void {
         const d = { x: to.x / l + (match.rng() - 0.5) * wide, y: to.y / l + (match.rng() - 0.5) * wide, z: to.z / l + (match.rng() - 0.5) * wide };
         match.shots.add(a.count > 1 ? "virion" : "toxin", f, d, a.speed, dmg, a.range * 1.15, scent(target), a.homing);
       }
-      used(match, f, a.every, 1.4);
+      used(match, f, a.every);
       return;
     }
     case "cloud": {
@@ -101,19 +101,19 @@ function ownAttack(match: Match, f: Fighter, a: AttackDef): void {
         if (d - t.r > a.range || (d > 3 && (v.x * aim.x + v.y * aim.y + v.z * aim.z) / (d * l) < Math.cos(a.arc)) || !canSee(f.body, t, match.space)) continue;
         match.strike(t.prey, dmg * lerp(1, 0.65, d / a.range), f, "attack", { x: v.x / d, y: v.y / d, z: v.z / d }, 3);
       }
-      used(match, f, a.every, 1.6);
+      used(match, f, a.every);
       return;
     }
     case "lash": {
       const end = target ?? { x: f.body.x + dir.x * a.range, y: f.body.y + dir.y * a.range, z: f.body.z + dir.z * a.range };
       match.emit({ e: "strike", by: f.id, kind: "lash", pts: flat([f.body, end]) });
       if (target) match.strike(target.prey, dmg, f, "attack", match.away(target, f.body), a.pull);
-      used(match, f, a.every, 2);
+      used(match, f, a.every);
       return;
     }
     case "lunge":
       startLunge(match, f, target?.prey ?? null, a.seconds, dmg, "attack", false);
-      used(match, f, a.every, 2);
+      used(match, f, a.every);
       return;
     case "beam":
       return;
@@ -169,7 +169,7 @@ function ray(match: Match, f: Fighter, a: Extract<AttackDef, { kind: "beam" }>):
       if (f.cooldown <= 0) {
         match.strike(t.prey, (a.dmg + a.top) * 0.5 * a.every * f.power, f, "attack", null, 0);
         match.emit({ e: "strike", by: f.id, kind: "arc", pts: flat([f.body, t]) });
-        used(match, f, a.every * 3, 0.5);
+        used(match, f, a.every * 3);
       }
       return;
     }
@@ -179,7 +179,7 @@ function ray(match: Match, f: Fighter, a: Extract<AttackDef, { kind: "beam" }>):
   f.rayT += DT;
   if (f.cooldown > 0) return;
   match.strike(f.rayOn, lerp(a.dmg, a.top, Math.min(1, f.rayT / a.ramp)) * a.every * f.power, f, "attack", null, 0);
-  used(match, f, a.every, 0.35);
+  used(match, f, a.every);
 }
 
 function useWeapon(match: Match, f: Fighter): void {
@@ -218,7 +218,7 @@ function useWeapon(match: Match, f: Fighter): void {
     const kind = def.kind === "boomerang" ? "antibody" : def.kind === "blob" ? "acid" : "clot";
     match.shots.add(kind, f, to, def.speed, dmg, target && def.kind !== "boomerang" ? gap(target, f.body) + 1.5 : def.range, scent(target), 2.5);
   }
-  used(match, f, def.every, 2.5);
+  used(match, f, def.every);
   w.charges--;
   if (w.charges <= 0) f.weapon = null;
 }

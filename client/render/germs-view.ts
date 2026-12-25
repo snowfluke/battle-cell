@@ -661,7 +661,8 @@ export class GermsView {
       const distance = Math.hypot(s.x - env.uCam.value.x, s.y - env.uCam.value.y, s.z - env.uCam.value.z);
       const far = 1 + FAR_GROWTH * smoothstep(22, 75, distance);
       const colours = this.colours[s.germ][s.tint] ?? this.colours[s.germ][0];
-      const side = SIDE_COLOR[s.side];
+      // On the stage, one that is only on offer belongs to nobody yet.
+      const side = s.rim !== undefined && s.rim < 0.1 ? IVORY : SIDE_COLOR[s.side];
       const seed = (s.id * 0.6180339) % 1;
       const m = this.memo(this.memos, s.id, s.yaw, s.health + s.membrane, s.attacks);
       m.frame = this.frame;
@@ -698,13 +699,14 @@ export class GermsView {
       m.spin += dt * (0.9 + speed * 0.12);
 
       // Shape: grown by strain and distance, squeezed through walls, stretched by a lunge, swollen around a meal.
-      const grown = far * (1 + 0.035 * s.level);
+      const drawn = s.size ?? 1;
+      const grown = far * (1 + 0.035 * s.level) * drawn;
       const lunge = s.germ === "virus" ? m.trait : s.germ === "parasite" ? attack : 0;
       const engulf = s.germ === "amoeba" ? m.trait : 0;
       const across = grown * (1 + 0.35 * engulf) * (1 - 0.2 * lunge) * (1 - 0.5 * m.squeeze);
       const along = grown * (1 + 0.35 * engulf) * (1 + 0.5 * lunge) * (1 + 0.55 * m.squeeze);
       const forward = lookDir(s.yaw, s.pitch);
-      const push = s.germ === "parasite" ? 0.6 * attack : s.germ === "amoeba" || s.germ === "prion" ? 0 : -0.28 * attack;
+      const push = drawn * (s.germ === "parasite" ? 0.6 * attack : s.germ === "amoeba" || s.germ === "prion" ? 0 : -0.28 * attack);
       euler.set(s.pitch, s.yaw, m.roll + (s.germ === "parasite" ? m.spin : 0));
       turnBy.setFromEuler(euler);
       matrix.compose(at.set(s.x + forward.x * push, s.y + forward.y * push, s.z + forward.z * push), turnBy, size.set(across, across, along));
@@ -712,18 +714,19 @@ export class GermsView {
       const cloaked = s.germ === "parasite" && (s.flags & FLAG.trait) !== 0;
       const o: Instance = {
         matrix, level: s.level, phase: m.phase, seed, attack, flash, trait: m.trait,
-        opacity: cloaked ? (s.side === "foe" ? 0.1 : 0.45) : s.side === "me" ? this.mineRim : 1, side, base: colours.base, accent: colours.accent,
+        opacity: cloaked ? (s.side === "foe" ? 0.1 : 0.45) : s.rim ?? (s.side === "me" ? this.mineRim : 1), side, base: colours.base, accent: colours.accent,
       };
       if (cloaked) this.ghosts.add(o);
       else {
         const layer = this.bodies.get(s.germ) as { near: Layer; far: Layer };
-        (distance < this.detail ? layer.near : layer.far).add(o);
+        // A phone draws the small ones on the stage with fewer triangles too.
+        (distance < this.detail && (drawn > 0.3 || this.detail > 20) ? layer.near : layer.far).add(o);
       }
 
       if (!cloaked) {
         const wide = (s.germ === "parasite" || s.germ === "bacterium" ? 2.9 : 2.5) * grown * (1 + 0.35 * engulf);
         matrix.makeScale(wide, wide, wide).setPosition(s.x, s.y, s.z);
-        this.halos.add({ ...o, opacity: s.side === "me" ? 0.3 : 0.45 });
+        this.halos.add({ ...o, opacity: (s.side === "me" ? 0.3 : 0.45) * (s.rim ?? 1) });
       }
       if (s.flags & FLAG.rooted) {
         matrix.makeScale(grown, grown, grown).setPosition(s.x, s.y, s.z);

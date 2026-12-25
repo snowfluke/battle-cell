@@ -531,7 +531,7 @@ export class Pilot {
       this.stop = (this.goal >= 0 ? this.loop.next(s.p, (organ) => organ === this.goal && open(organ), chosen) : null)
         ?? this.loop.next(s.p, (organ) => open(organ) && s.worth(organ), chosen) ?? this.loop.next(s.p, open, chosen);
       // Too close to an opening it draws the germ in whatever one does.
-      this.offer = this.stop && this.stop.far > TOO_LATE ? { do: "ride", organ: this.stop.organ, at: this.stop.mouth } : null;
+      this.offer = this.stop && this.stop.organ !== this.goal && this.stop.far > TOO_LATE ? { do: "ride", organ: this.stop.organ, at: this.stop.mouth } : null;
       this.before = null;
       return;
     }
@@ -541,7 +541,14 @@ export class Pilot {
     const wall = s.where === TISSUE && (next === null || next.do === "enter" || (next.do === "way" && next.to === "cell")) && !s.space.leaving[this.wasAt] ? vessel(s) : null;
     this.gaze = wall ? this.gaze + 1 : 0;
     if (wall && this.outFor > 90 && this.gaze >= GAZE) next = wall;
-    if (next?.do === "out" && s.where === TUBE && this.broughtFor !== null && this.goal < 0 && !this.lasts(s, next)) this.broughtFor = OUT_BY_ITSELF;
+    if (next?.do === "out" && s.where === TUBE && !this.going && (this.broughtFor !== null || this.goal >= 0) && !this.lasts(s, next)) {
+      // Whoever wants to be here is let out while there is time. On a journey the last stretch of a vessel is no place to get out any more.
+      if (this.goal >= 0) next = null;
+      else this.broughtFor = OUT_BY_ITSELF;
+    }
+    // There was something behind the wall, and there is not any more: no use pushing.
+    this.lost = this.going?.do === "out" && next?.do !== "out" ? this.lost + 1 : 0;
+    if (this.lost > 3) this.going = null;
     // The place on the wall moves along with the stream, and a way goes on from spot to spot. A cell that comes in sight ends the search for one.
     if (this.going && next && this.going.do !== "enter" && this.going.do !== "blood" && (same(this.going, next) || (this.going.do === "way" && this.going.to === "cell" && next.do === "enter"))) {
       if (this.going.do !== next.do) this.since = 0;
@@ -558,6 +565,9 @@ export class Pilot {
       this.offer = next;
     }
   }
+
+  /** Looks in a row in which the way out that the germ is on was not there any more. */
+  private lost = 0;
 
   /** Whether one could still get out a moment later, further down the stream. */
   private lasts(s: Scene, now: Act): boolean {

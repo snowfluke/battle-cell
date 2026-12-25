@@ -5,7 +5,7 @@ import { RED_FRAG, RED_VERT, env, lin, shader } from "./shaders.ts";
 const COLS = 64;
 
 /** Half of a red cell's outline: thick at the rim, thin in the middle. */
-function redCell(around: number, across: number): THREE.LatheGeometry {
+export function redCell(around: number, across: number): THREE.LatheGeometry {
   const top: THREE.Vector2[] = [];
   for (let i = 0; i <= across; i++) {
     const x = Math.sin((i / across) * (Math.PI / 2));

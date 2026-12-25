@@ -13,6 +13,14 @@ export const env = {
   uMe: { value: new THREE.Vector3(1e4, 0, 0) },
   /** How much of that germ dissolves, 0..1, while it stands before the one the player fights. */
   uMyVeil: { value: 0 },
+  /** 0..1: white cells hunt the player. The colour goes out of the whole body then, and only what lives keeps its own. */
+  uDread: { value: 0 },
+  /** 0..1: lights out, in the moment the hunt begins. Germs and white cells keep theirs. */
+  uNight: { value: 0 },
+  /** 0..1: the start screen and the lobby. The scenery is lit in the middle only, so that what stands round it can be read. */
+  uStage: { value: 0 },
+  /** Size of the picture in pixels. */
+  uScreen: { value: new THREE.Vector2(1, 1) },
   uNoise: { value: null as THREE.Data3DTexture | null },
   /** From the world into the cell the player is in, whose surface is at 1 there. Kind 0: in no cell, 1: a round one, 2: a packed one, -1: in no cell, and the lens is beyond the edge of the organ. */
   uRoom: { value: new THREE.Matrix4() },
@@ -20,12 +28,16 @@ export const env = {
 };
 
 export const COMMON = /* glsl */ `
-uniform float uTime; uniform vec3 uFogA; uniform vec3 uFogB; uniform float uFogDensity; uniform vec3 uKey; uniform vec3 uCam; uniform vec3 uMe; uniform float uMyVeil;
+uniform float uTime; uniform vec3 uFogA; uniform vec3 uFogB; uniform float uFogDensity; uniform vec3 uKey; uniform vec3 uCam; uniform vec3 uMe; uniform float uMyVeil; uniform float uDread; uniform float uNight; uniform float uStage; uniform vec2 uScreen;
+float lamp() { vec2 q = gl_FragCoord.xy / uScreen - vec2(0.5, 0.58); return (1.0 - 0.95 * uNight) * (1.0 - uStage * 0.84 * smoothstep(0.08, 0.6, length(q * vec2(0.95, 1.1)))); }
 uniform highp sampler3D uNoise;
-vec3 haze(vec3 dir) { return mix(uFogB, uFogA, 0.5 + 0.5 * dir.y); }
+const vec3 COLD = vec3(0.34, 0.39, 0.56);
+vec3 haze(vec3 dir) { vec3 c = mix(uFogB, uFogA, 0.5 + 0.5 * dir.y); return mix(c, dot(c, vec3(0.3, 0.55, 0.15)) * COLD * 1.1, uDread * 0.9) * lamp(); }
 float hazeAt(float d) { return 1.0 - exp(-pow(d * uFogDensity, 1.35)); }
 vec3 foggy(vec3 c, vec3 world) { vec3 v = world - uCam; float d = length(v); return mix(c, haze(v / max(d, 0.001)), hazeAt(d)); }
 vec3 tone(vec3 c) { c = max(c, 0.0); c = c * (1.0 + c * 0.18) / (1.0 + c * 0.55) * 1.28; return pow(c, vec3(1.0 / 2.2)); }
+// The body is the stage, not the play: less colour and less light than germs, white cells and things to take, which never go through here.
+vec3 backdrop(vec3 c) { float l = dot(c, vec3(0.3, 0.55, 0.15)); return mix(mix(vec3(l), c, 0.8) * 0.8, l * COLD * 1.2, uDread * 0.9) * lamp(); }
 float dither() { vec2 p = floor(gl_FragCoord.xy); return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
 // Scenery between the lens and the player dissolves.
 void partForPlayer(vec3 world, float wide) {
@@ -236,7 +248,8 @@ void main() {
   vec3 thin = uCyto * vTint;
   float lit = 0.5 + 0.5 * dot(N, uKey);
   vec3 col = mix(thin * 1.05, uDeep * vTint, 1.0 - exp(-path * 1.15));
-  col = mix(col, uOrg, clamp(org * 0.55, 0.0, 0.75));
+  // What is inside is only hinted at. As sharp flecks it was the loudest thing in the picture.
+  col = mix(col, uOrg, clamp(org * 0.16, 0.0, 0.3));
   if (hit < L) {
     vec3 np = ro + rd * hit; vec3 nn = normalize(np - hc);
     float chrom = textureLod(uNoise, np * 1.5 + 9.0 * seed, 0.0).r;
@@ -248,7 +261,9 @@ void main() {
   col += thin * pow(1.0 - ndv, 2.6) * uRim;
   vec3 H = normalize(uKey + V);
   float s = max(dot(N, H), 0.0);
-  col += vec3(1.0, 0.96, 0.9) * (pow(s, 70.0) * 0.4 + pow(s, 14.0) * 0.05) * uGloss;
+  // A broad soft sheen. White is the colour of the immune system.
+  col += uCyto * pow(s, 9.0) * 0.16 * uGloss;
+  col = backdrop(col);
   float pick = step(2.0, vLook.z), sick = vLook.z - 4.0 * pick;
   // Below zero someone else is infecting it.
   col = mix(col, (sick < 0.0 ? FOE_GLOW : uGlowColor) * (0.45 + 0.9 * pow(1.0 - ndv, 1.4) + 0.5 * org), abs(sick));
@@ -316,6 +331,7 @@ void main() {
   col += uWallB * vec3(1.0, 0.5, 0.35) * pow(1.0 - ndv, 2.2) * 0.42;
   // Wet, not polished: a broad soft sheen. A sharp one shows every facet of the mesh.
   col += mix(uWallB, vec3(1.0, 0.86, 0.78), 0.4) * (pow(max(dot(N, V), 0.0), 26.0) * 0.12 * head + pow(max(dot(N, normalize(uKey + V)), 0.0), 22.0) * 0.1);
+  col = backdrop(col);
   #ifdef OUTSIDE
   // Clear in the middle and dense at the rim, so a vessel reads as a tube and what is behind it still shows.
   float alpha = mix(0.2, 0.82, pow(1.0 - max(dot(n0, V), 0.0), 1.9));
@@ -384,13 +400,14 @@ void main() {
     vec2 f1 = fibres(p, 0.1), f2 = fibres(vec2(p.x * 0.5 + p.y * 0.87, p.y * 0.5 - p.x * 0.87), 0.55), f3 = fibres(vec2(p.x * 0.5 - p.y * 0.87, p.y * 0.5 + p.x * 0.87), 0.8);
     float h = max(f1.x, max(f2.x, f3.x));
     float slope = h == f1.x ? f1.y : h == f2.x ? f2.y : f3.y;
-    N = normalize(N0 + vec3(slope, slope * 0.6, -slope) * mix(0.9, 0.2, hazeAt(d)));
-    col = mix(uWallA * 0.55, uWallB, smoothstep(0.42, 0.82, h) * (0.55 + 0.6 * bend.g) + 0.2 * big);
+    N = normalize(N0 + vec3(slope, slope * 0.6, -slope) * mix(0.35, 0.1, hazeAt(d)));
+    col = mix(uWallA * 0.8, uWallB, smoothstep(0.35, 1.0, h) * (0.3 + 0.35 * bend.g) + 0.2 * big);
   }
   float key = 0.5 + 0.5 * dot(N, uKey);
   float head = 1.0 / (1.0 + d * d * 0.0012);
   col *= 0.3 + 0.62 * key + 0.35 * head * max(dot(N, V), 0.0);
   col += uWallB * pow(1.0 - max(dot(N, V), 0.0), 2.5) * 0.18;
+  col = backdrop(col);
   frag = vec4(tone(foggy(col, vWorld)), 1.0);
 }`;
 
@@ -418,7 +435,7 @@ void main() {
   col += vec3(1.0) * pow(max(dot(N, normalize(uKey + V)), 0.0), 24.0) * 0.05;
   // Nerve signals run along the threads that carry them.
   col += uPulse * 0.3 * pow(max(0.0, sin(dot(vWorld, vec3(0.21, 0.17, 0.19)) - uTime * 6.0 + vExtra * 37.0)), 24.0);
-  frag = vec4(tone(foggy(col, vWorld)), 1.0);
+  frag = vec4(tone(foggy(backdrop(col) * 0.85, vWorld)), 1.0);
 }`;
 
 /**
@@ -471,7 +488,9 @@ void main() {
 export const RED_FRAG = /* glsl */ `
 in vec3 vWorld; in vec3 vN; in float vR; in float vShade; uniform vec3 uVeil; uniform float uVeiled; out vec4 frag;
 void main() {
+  #ifndef STAND
   partForPlayer(vWorld, 2.2);
+  #endif
   float near = distance(uCam, vWorld);
   vec3 V = normalize(uCam - vWorld); vec3 N = normalize(vN); if (dot(N, V) < 0.0) N = -N;
   vec3 g = textureLod(uNoise, vWorld * 0.05, 0.0).ggg;
@@ -487,7 +506,8 @@ void main() {
   vec3 col = through * vec3(0.9, 0.56, 0.46) * (0.10 + 0.9 * key * key + 0.5 * back + 0.3 * head) * vShade * (0.8 + 0.4 * g);
   col += vec3(0.62, 0.09, 0.05) * pow(1.0 - ndv, 3.0) * 0.45;
   vec3 H = normalize(uKey + V);
-  col += vec3(1.0, 0.85, 0.75) * (pow(max(dot(N, H), 0.0), 38.0) * 0.26 + pow(ndv, 40.0) * 0.08 * head);
+  col += vec3(0.8, 0.36, 0.26) * pow(max(dot(N, H), 0.0), 16.0) * 0.16;
+  col = backdrop(col) * mix(0.62, 1.12, key) * mix(1.0, 0.55, smoothstep(10.0, 75.0, near));
   // From outside, blood is seen through the vessel wall: duller, and never as bright as something that matters.
   col = mix(col, uVeil * (0.35 + dot(col, vec3(0.6, 0.3, 0.1))), uVeiled);
   frag = vec4(tone(foggy(col, vWorld)), 1.0);
@@ -508,9 +528,10 @@ void main() {
   vec3 N = normalize(-vN + (a.gra - 0.5) * 0.7);
   float ndv = max(dot(N, V), 0.0);
   float net = smoothstep(0.42, 0.62, 1.0 - a.r) * 0.6 + smoothstep(0.55, 0.8, b.b) * 0.5;
-  vec3 col = mix(uWallA, uWallB, 0.35 + 0.65 * (0.5 + 0.5 * dot(N, uKey))) * (0.5 + 0.6 * net);
-  col += uWallB * pow(1.0 - ndv, 2.0) * 0.45;
-  col = mix(col, (uGlow < 0.0 ? FOE_GLOW : uGlowColor) * (0.35 + net), abs(uGlow) * (0.55 + 0.25 * sin(uTime * 7.0 + vWorld.x)));
+  vec3 col = mix(uWallA, uWallB, 0.25 + 0.5 * (0.5 + 0.5 * dot(N, uKey))) * (0.72 + 0.16 * net);
+  col += uWallB * pow(1.0 - ndv, 2.0) * 0.25;
+  col = backdrop(col);
+  col = mix(col, (uGlow < 0.0 ? FOE_GLOW : uGlowColor) * (0.35 + net), abs(uGlow) * (0.5 + 0.09 * sin(uTime * 3.0 + vWorld.x * 0.4)));
   frag = vec4(tone(foggy(col, vWorld)), 1.0);
 }`;
 

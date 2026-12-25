@@ -2,7 +2,7 @@ import type { Way } from "./act.ts";
 import type { Body, Input } from "./body.ts";
 import { WEAPON_IDS, type Carried, type Item, type WeaponId } from "./items.ts";
 import { TAU, clamp } from "./math.ts";
-import { IMMUNE_KINDS, type Germ, type ImmuneKind, type Mode } from "./rules.ts";
+import { IMMUNE_KINDS, type Germ, type ImmuneKind, type Mode, type Wanted } from "./rules.ts";
 import type { Where } from "./world.ts";
 
 /** What a room code looks like. Long enough that nobody guesses their way into someone else's room. */
@@ -29,7 +29,7 @@ export type ClientMsg =
   | JoinMsg
   | { t: "team"; team: number }
   | { t: "start" }
-  /** Has seen enough of the opening. When everyone has, it ends early. */
+  /** Has seen enough of the opening, or of the results. When everyone has, it ends early. */
   | { t: "skip" }
   | { t: "setup"; mode: Mode }
   | { t: "germ"; germ: Germ; tint: number }
@@ -252,8 +252,8 @@ export interface SelfSnap {
   speed: number;
   rooted: boolean;
   weapon: Carried | null;
-  /** 0..100, how strongly the immune system notices this germ. */
-  alert: number;
+  /** What the immune system thinks of this germ. */
+  wanted: Wanted;
   /** Seconds until the trait is ready. */
   traitIn: number;
   /** 0..1: the infection of the cell you are in, or the revival of a teammate. */
@@ -348,7 +348,7 @@ export function encodeSnapshot(s: Snapshot, eye: { x: number; y: number; z: numb
     u8(s.self.weapon?.charges ?? 0);
     u8(Math.round(s.self.speed * 100));
     u8(Math.round(b.dashCd * 100));
-    u8(Math.round(clamp(s.self.alert, 0, 100)));
+    u8(s.self.wanted);
     u8(Math.min(255, Math.ceil(s.self.traitIn * 10)));
     u8(Math.round(clamp(s.self.progress, 0, 1) * 255));
     near(s.self.way ?? eye);
@@ -439,12 +439,12 @@ export function decodeSnapshot(buf: ArrayBuffer): Snapshot {
     const charges = u8();
     const speed = u8() / 100;
     const dashCd = u8() / 100;
-    const alert = u8();
+    const wanted = u8() as Wanted;
     const traitIn = u8() / 10;
     const progress = u8() / 255;
     const way = near();
     self = {
-      ack, speed, alert, traitIn, progress, way: bits >> 6 ? { ...way, to: WAYS[(bits >> 6) - 1] } : null, rooted: (bits & 2) !== 0,
+      ack, speed, wanted, traitIn, progress, way: bits >> 6 ? { ...way, to: WAYS[(bits >> 6) - 1] } : null, rooted: (bits & 2) !== 0,
       weapon: bits & 4 ? { id: WEAPON_IDS[(bits >> 3) & 7], charges } : null,
       body: { x, y, z, vx, vy, vz, kx, ky, kz, push, crossT, tx, ty, tz, dashT, dashX, dashY, dashZ, dashCd, where, to, dashHeld: (bits & 1) !== 0 },
     };

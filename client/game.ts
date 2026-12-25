@@ -64,6 +64,8 @@ const FOLLOW = {
   /** Seconds the view stays on somebody who is out of sight, and on somebody who has slipped into a cell: there one can go after them. */ lost: 0.6, hidden: 2.5,
 } as const;
 
+/** Milliseconds after which somebody who has never pressed the lit button has probably not understood what it is. */
+const UNSEEN_MS = 2500;
 const burns = (organ: OrganId): string => `${ORGAN_TEXT[organ].name} ${organ === "lungs" ? "burn" : "burns"}`;
 
 export class Game {
@@ -481,6 +483,7 @@ export class Game {
   }
   /** The action button. */
   act(): void {
+    if (!this.opening) this.s.coach.learn("act");
     if (this.opening || !this.shownAct || !this.line.latest?.self) return;
     this.pilot.press();
     this.s.sounds.play("ui", { gain: 0.7 });
@@ -881,6 +884,8 @@ export class Game {
       act: alive ? this.shownAct : null, key: controls.touch ? null : "F", stop: alive ? this.pilot.stop : null, scent: this.scent, pings: this.pings.filter((p) => p.near && p.until > tick), tag: riding || (own?.life === "alive" && tick < this.outAt + 5 * TICK_HZ) ? this.at : null, tick: Math.round(tick), fever,
     });
     const inCell = this.where >= 0;
+    const act = this.button(riding, alive);
+    if (!act || riding || act.busy || act.tone === "quiet") this.litAt = performance.now();
     const { condemned } = this;
     // Nothing grows then, and the ring would only cover the enemy.
     const contested = inCell && !condemned && this.held().has(this.where);
@@ -902,9 +907,9 @@ export class Game {
       },
       markers,
       body: (own?.life === "alive" || own?.life === "spore") && !this.s.chase.inside ? this.s.chase.spot(this.at, 1.7) : null,
-      act: this.button(riding, alive),
+      act,
       hint: this.s.world.missing ? `Loading the ${ORGAN_TEXT[this.s.world.missing].name.toLowerCase()}`
-        : alive || riding ? this.doing(place) ?? coach.hint({ place, condemned, contested, weak: self !== null && this.weak, struck: this.struck(), turns: this.help.turns, foeMarked: marked, touch: controls.touch, trait: self && self.traitIn === 0 && own && this.traitFits(this.info[own.id].germ, germs) ? this.info[own.id].germ : null }) : null,
+        : alive || riding ? this.doing(place) ?? coach.hint({ place, condemned, contested, weak: self !== null && this.weak, struck: this.struck(), turns: this.help.turns, lit: performance.now() - this.litAt > UNSEEN_MS ? (act?.short ?? null) : null, foeMarked: marked, touch: controls.touch, trait: self && self.traitIn === 0 && own && this.traitFits(this.info[own.id].germ, germs) ? this.info[own.id].germ : null }) : null,
       out: self && own?.life !== "spore" ? null : own?.life === "spore"
         ? { title: "You are a spore", text: `A teammate next to you wakes you.${this.sporeUntil > tick ? ` ${Math.ceil((this.sporeUntil - tick) / TICK_HZ)} s left` : ""}`, again: false }
         : { title: "You are out", text: watching === null ? "" : `Watching ${watching}`, again: !this.m.private },
@@ -927,6 +932,7 @@ export class Game {
     if (tick < fever.at[4]) return { text: "The safe zone shrinks in", seconds: seconds(fever.at[4]), told: true, urgent: status === "closed", organs: [] };
     return { text: status !== "last" ? `Get to the ${last} within` : outside ? "Get into the safe zone within" : "The safe zone closes in", seconds: seconds(fever.endTick), told: true, urgent: status !== "last" || outside, organs: [] };
   }
+  private litAt = 0;
   /** What is written on the action button. */
   private button(riding: boolean, alive: boolean): HudState["act"] {
     const { going } = this.pilot;

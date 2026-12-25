@@ -51,11 +51,13 @@ around and shoots. `shared/act.ts` decides and steers; the game, the tests and t
 | Near a teammate's spore | Wake them | - |
 
 Which cell: near, and near to where the player looks, in a straight line. Where there is none (often in the lungs) the server sends a way,
-spot by spot, through a vessel if need be: an air sac is walled in by them. The cell glows and carries the key. A step through a wall goes on once it has begun, and only "back" stops it. On a longer way the
-player's own sideways keys win for as long as they are held, and the button says "Stop".
+spot by spot, through a vessel if need be: an air sac is walled in by them. The cell glows and carries the key. A step through a wall goes
+on once it has begun, and only "back" stops it. On a longer way the player's own sideways keys win for as long as they are held, and the
+button says "Stop".
 
 People press a button twice to be sure, and they press it just as its words change. So a second press stops nothing at first, and a press in the
-quarter of a second after a change still means what the button said before.
+quarter of a second after a change still means what the button said before. One player in nine took the sign on the cell for a direction to steer
+in and left the button alone; whoever does that for 2.5 s and has never used it is told, once.
 
 In the great vessels the germ keeps to the middle, where the stream is three times as quick as at the wall. At an opening the current pulls in
 whoever wants to get off (`Space.flow`), because nobody can swim across 150 units a second. From an organ that burns into the next one takes 15 to
@@ -78,29 +80,31 @@ loop. Organs are built by `assets-src/world/<organ>.ts` and dressed by `client/r
    Space; swimming does not count, or whoever tries the keys would fall out by accident. It ends in a vein, and who is still in it goes
    into the blood. Nobody can be hurt for 4 s after leaving. Attacking, or a trait that hurts someone, ends that protection.
 3. **Spread.** Ride the blood to other organs. The next stop has a lit ring and a sign, and one gets off there without doing anything.
-4. **Fever.** Organs close in pairs, with 22 s of warning: five are open, then three, then one. Before that the screen says what burns next, but
-   not when: a countdown that leads nowhere made players look for the way out instead of playing. The map has the time. Players are told that they "burn", which
-   says what happens to those who stay. A closed organ's vessels
-   clamp shut, so the blood carries nobody into the fire. From the warning on, its vessel walls let germs in but not back out, blood
-   runs 2.2 times faster there (fever widens vessels), and the view turns with the stream: whoever takes the "Way out" gets out. It goes to the next spot in plain
-   sight on a way that exists (`Nav.guide`), and it also leads into the safe zone of the last organ. In the blood the fever does half its damage.
-   With one organ left, all blood goes there. Waves of medicine run through the great vessels, each stronger than the last.
+4. **Fever.** Organs close in pairs, with 22 s of warning: five are open, then three, then one. Before that the screen says what burns next,
+   but not when: a countdown that leads nowhere made players look for the way out instead of playing. The map has the time. Players are told
+   that they "burn", which says what happens to those who stay. A closed organ's vessels clamp shut, so the blood carries nobody into the
+   fire. From the warning on, its vessel walls let germs in but not back out, blood runs 2.2 times faster there (fever widens vessels), and
+   the view turns with the stream: whoever takes the "Way out" gets out. It goes to the next spot in plain sight on a way that exists
+   (`Nav.guide`), and it also leads into the safe zone of the last organ. In the blood the fever does half its damage. With one organ left,
+   all blood goes there. Waves of medicine run through the great vessels, each stronger than the last.
 5. **Last organ.** Its fever closes in on one spot. Last team alive wins. About four minutes in all.
 
-**Infecting.** Be inside a cell for 3 s, a little less with every level. It bursts: health, progress to the next level (up to five: more damage, more health), two
-items. A ring on the cell shows everyone outside that somebody is busy in it. With two sides in one cell nothing grows, and whoever is left
-gets it. Before, a cell was a trap door: who fled into one was healed when it burst, and who followed got hurt. The levels take 1, 3, 7, 13 and 21 cells: the first come fast, the last is for whoever keeps at it to the end. The screen says "Level"; players did not know what a strain is.
+**Infecting.** Be inside a cell for 3 s, a little less with every level. It bursts: health, progress to the next level (up to five: more
+damage, more health), two items. A ring on the cell shows everyone outside that somebody is busy in it. With two sides in one cell nothing
+grows, and whoever is left gets it. Before, a cell was a trap door: who fled into one was healed when it burst, and who followed got hurt.
+The levels take 1, 3, 7, 13 and 21 cells: the first come fast, the last is for whoever keeps at it to the end. The screen says "Level";
+players did not know what a strain is.
 
-**Items.** Touch to take. A better weapon replaces a worse one; weapons have a few charges and then your own attack is back. Sugar heals,
+**Items.** Swim close by to take them. A better weapon replaces a worse one; weapons have a few charges and then your own attack is back. Sugar heals,
 membrane is armour. `takes` in `shared/items.ts` decides what is taken. What it refuses has no golden bubble and no sign for that player:
 when it had, simulated beginners circled such things until somebody killed them.
 
 **Fighting.** Hold attack. The target nearest the crosshair is marked and shots go for it (`shared/aim.ts`). While attack is held the view
-goes with the target, at up to 4.2 radians a second, because nobody can keep a crosshair by hand on something that swims in three dimensions. A
-sharp swing of the view lets go of it. Whoever holds nothing but Attack also swims after the target until it is well within reach, into a cell as
-well; any key or thumb of their own ends that. With nothing marked it turns to whoever has just hurt the player, or to the nearest germ; an arrow always
-points at that one. Out of a fight for 5 s, wounds close. The marker only lights when the attack will reach. A germ in its coat gets no such
-help: it has to be hit straight on. An enemy who flees into a cell can be followed with the button.
+goes with the target, at up to 4.2 radians a second, because nobody can keep a crosshair by hand on something that swims in three
+dimensions. A sharp swing of the view lets go of it. Whoever holds nothing but Attack also swims after the target until it is well within
+reach, into a cell as well; any key or thumb of their own ends that. With nothing marked it turns to whoever has just hurt the player, or to
+the nearest germ; an arrow always points at that one. Out of a fight for 5 s, wounds close. The marker only lights when the attack will
+reach. A germ in its coat gets no such help: it has to be hit straight on. An enemy who flees into a cell can be followed with the button.
 
 **How hard it is.** A kill takes about two seconds of hits. When it took four, most targets got away: into a cell, out of reach, or healed.
 For the same reason a bot that a person has just hit stays in the open and faces them, instead of slipping away with its last bit of health.
@@ -128,9 +132,10 @@ comes close and waits for them to come out of their cell. One at a time.
 
 **The quiet start.** Until 12 s after the needle is empty no bot attacks a person and no immune cell hunts anyone.
 
-**Immune system.** Attacking and infecting make you noticed (0-100). Noticed germs are searched for, hunted ones are chased through
-vessel walls. Nothing immune can get into a cell, but killer T cells spot sick cells and kill them with you inside. That takes them
-2.4 s, in which the infection stands still and you are told to get out, which takes about one. They come with the first organ that closes. The immune system is gentle until then. The spleen is its home: most guards, best loot.
+**Immune system.** Attacking and infecting make you noticed (0-100). Noticed germs are searched for, hunted ones are chased through vessel
+walls. Nothing immune can get into a cell, but killer T cells spot sick cells and kill them with you inside. That takes them 2.4 s, in which
+the infection stands still and you are told to get out, which takes about one. They come with the first organ that closes. The immune system
+is gentle until then. The spleen is its home: most guards, best loot.
 
 **Dying in a team** leaves a spore. A teammate next to it for 2.4 s wakes you. In a vessel it drifts with the blood, as the teammate does.
 
@@ -161,8 +166,8 @@ Tested on AI viewers who knew nothing about the game and only saw pictures (no r
 an arrow that pointed down at the spot. Signs in view now give a distance instead (micrometres, or seconds in the great vessels), and a third
 viewer went the right way in 10 of 10 pictures.
 
-Colours: you and healthy choices `#c4f22a` lime; enemies `#ff2e93` magenta (red would drown in blood); teammates `#39b6ff`; items `#ffc21a`; immune white with
-`#6b3cff`; danger `#ff2146`. Nothing in the scenery may come near these.
+Colours: you and healthy choices `#c4f22a` lime; enemies `#ff2e93` magenta (red would drown in blood); teammates `#39b6ff`; items `#ffc21a`;
+immune white with `#6b3cff`; danger `#ff2146`. Nothing in the scenery may come near these.
 
 A hit or a status effect never repaints a body: hits flash the outline, effects add something to it. No scenery may look like
 something to pick up: no loose little balls or capsules at item size.
@@ -171,12 +176,13 @@ Never more than one line of instruction on screen. No text that only decorates.
 
 ## Controls
 
-Swim where you look. Desktop: WASD and mouse, F for the action button, left button attack, right button or E trait, Shift dash, Space and C up
-and down, M map, Z marks a spot for the team. The first key catches the mouse; the map lets it go again. Phone: left thumb swims, right thumb looks,
-four buttons (attack, action, trait, dash); dragging from the attack button also looks. In a vessel the view turns with the stream, while the germ
-does something by itself it turns there, and in a fight it goes with the target. On a phone the germ's own attack fires by itself at what is marked
-(Settings); a found weapon never does, because nobody wants to lose its few charges without having pressed anything. Whoever looks around themselves is left alone, and Settings has a
-switch for all three, which starts off where the system asks for less motion.
+Swim where you look. Desktop: WASD and mouse, F for the action button, left button attack, right button or E trait, Shift dash, Space and C
+up and down, M map, Z marks a spot for the team. The first key catches the mouse; the map lets it go again. Phone: left thumb swims, right
+thumb looks, four buttons (attack, action, trait, dash); dragging from the attack button also looks. In a vessel the view turns with the
+stream, while the germ does something by itself it turns there, and in a fight it goes with the target. On a phone the germ's own attack
+fires by itself at what is marked (Settings); a found weapon never does, because nobody wants to lose its few charges without having pressed
+anything. Whoever looks around themselves is left alone, and Settings has a switch for all three, which starts off where the system asks for
+less motion.
 
 ## Life of a germ
 
@@ -193,7 +199,8 @@ Anything else is a bug and throws (`server/fighter.ts`).
 ## How it is built
 
 - Bun, TypeScript, Three.js. No other runtime dependencies.
-- `shared/` runs on both sides: the body and its walls (`world.ts`), swimming (`body.ts`), the action button (`act.ts`), aiming, rules, items, protocol.
+- `shared/` runs on both sides: the body and its walls (`world.ts`), swimming (`body.ts`), the action button (`act.ts`), aiming, rules,
+  items, protocol.
 - `server/` is authoritative: 30 ticks a second, 15 snapshots a second, each client only gets what is within 170 units.
 - `client/` predicts its own germ with the same `stepBody`, draws others a few ticks in the past.
 - A room nobody is connected to stands still and closes after 20 s. Matches with only bots left share one small time budget per tick

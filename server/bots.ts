@@ -113,7 +113,7 @@ export class BotMind {
     const hit = f.lastHit;
     if (!hit || match.tickNo - hit.tick > PINNED * TICK_HZ || f.where === TUBE) return null;
     const by = match.fighters[hit.by];
-    return !by.mind && by.life === "alive" && by.where === f.where && gap(by.body, f.body) < 45 && !this.leaving(match, f) ? by : null;
+    return !by.mind && by.life === "alive" && !by.cloaked && by.where === f.where && gap(by.body, f.body) < 45 && !this.leaving(match, f) ? by : null;
   }
 
   private input(match: Match, dx: number, dy: number, dz: number, buttons: number): Input {
@@ -239,9 +239,9 @@ export class BotMind {
   }
 
   private visitUntil = 0;
-  /** Somebody who can be visited: in the same organ, and not in the blood. */
+  /** Somebody who can be visited: in the same organ, not in the blood, and not where it burns. */
   private atHome(match: Match, f: Fighter, o: Fighter): boolean {
-    return o.life === "alive" && o.where !== TUBE && match.organOf(o.body) === match.organOf(f.body);
+    return o.life === "alive" && o.where !== TUBE && match.organOf(o.body) === match.organOf(f.body) && feverDps(match.fever, match.world, o.body, match.tickNo) === 0;
   }
 
   private choose(match: Match, f: Fighter): void {

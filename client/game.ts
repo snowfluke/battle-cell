@@ -380,6 +380,8 @@ export class Game {
       }
     }
     if (alive && this.outAt === Infinity) this.outAt = this.line.clock;
+    // What a germ was on its way to is over when it falls. Woken up again it stays with whoever woke it.
+    if (!alive && !riding) this.pilot.stopIt();
     if (this.help.turns && !this.followPrey(dt, alive) && !this.followAct(dt, alive)) this.followStream(dt, alive);
     const { yaw, pitch } = s.controls;
     s.chase.update(this.at, this.where, yaw, pitch, s.space, dt, now * 1000, riding ? NEEDLE_ARM : undefined);
@@ -529,6 +531,7 @@ export class Game {
     }
     const { world } = this.s.space;
     if (world.organAt(this.at.x, this.at.y, this.at.z) !== i) this.pilot.travel(i);
+    else this.pilot.stopIt();
     if (this.m.mode === "solo") return;
     const [x, y, z] = world.data.organs[i].c;
     this.net.send({ t: "ping", x, y, z });
@@ -874,7 +877,7 @@ export class Game {
     const marked = this.target.germ !== null;
     const alive = own?.life === "alive";
     const markers = this.signs.build(chase.camera, {
-      eye: this.at, where: this.where, germs, immune, items, sick: l.sick, mates: l.mates, nameOf: (id) => this.info[id].name, meId: this.m.you, locked: this.target, alive,
+      eye: this.at, where: this.where, germs, immune, items, sick: l.sick, mates: l.mates, nameOf: (id) => this.info[id].name, sideOf: (id) => this.side(id), held: this.held(), meId: this.m.you, locked: this.target, alive,
       act: alive ? this.shownAct : null, key: controls.touch ? null : "F", stop: alive ? this.pilot.stop : null, scent: this.scent, pings: this.pings.filter((p) => p.near && p.until > tick), tag: riding || (own?.life === "alive" && tick < this.outAt + 5 * TICK_HZ) ? this.at : null, tick: Math.round(tick), fever,
     });
     const inCell = this.where >= 0;
@@ -901,7 +904,7 @@ export class Game {
       body: (own?.life === "alive" || own?.life === "spore") && !this.s.chase.inside ? this.s.chase.spot(this.at, 1.7) : null,
       act: this.button(riding, alive),
       hint: this.s.world.missing ? `Loading the ${ORGAN_TEXT[this.s.world.missing].name.toLowerCase()}`
-        : alive || riding ? this.doing(place) ?? coach.hint({ place, condemned, contested, weak: self !== null && this.weak, struck: this.struck(), foeMarked: marked, touch: controls.touch, trait: self && self.traitIn === 0 && own && this.traitFits(this.info[own.id].germ, germs) ? this.info[own.id].germ : null }) : null,
+        : alive || riding ? this.doing(place) ?? coach.hint({ place, condemned, contested, weak: self !== null && this.weak, struck: this.struck(), turns: this.help.turns, foeMarked: marked, touch: controls.touch, trait: self && self.traitIn === 0 && own && this.traitFits(this.info[own.id].germ, germs) ? this.info[own.id].germ : null }) : null,
       out: self && own?.life !== "spore" ? null : own?.life === "spore"
         ? { title: "You are a spore", text: `A teammate next to you wakes you.${this.sporeUntil > tick ? ` ${Math.ceil((this.sporeUntil - tick) / TICK_HZ)} s left` : ""}`, again: false }
         : { title: "You are out", text: watching === null ? "" : `Watching ${watching}`, again: !this.m.private },
@@ -959,7 +962,8 @@ export class Game {
     if (pilot.stop) return `Getting off at ${the(pilot.stop.organ)} in ${seconds(pilot.stop.seconds)}`;
     if (place.in === "blood") {
       if (this.s.space.leaving[ORGANS.indexOf(place.organ)]) return `The blood carries you out of the ${ORGAN_TEXT[place.organ].name.toLowerCase()}`;
-      if (pilot.goal < 0 && !pilot.going && pilot.leavesIn !== null) return `You leave the blood in ${seconds(pilot.leavesIn)}`;
+      // At zero it waits for the end of a fight, or for room behind the wall.
+      if (pilot.goal < 0 && !pilot.going && pilot.leavesIn) return `You leave the blood in ${seconds(pilot.leavesIn)}`;
     }
     if (pilot.goal >= 0) return `On the way to ${the(pilot.goal)}`;
     if (pilot.going?.do === "way") return pilot.going.to === "zone" ? "Swimming to the safe zone" : pilot.going.to === "blood" ? "Swimming to the way out" : "Swimming to a cell";
@@ -1060,12 +1064,12 @@ export class Game {
       if (organ >= 0) ui.banner(ORGAN_TEXT[ORGANS[organ]].name, "plain", 1.6);
     }
     // Whoever comes into the player's cell is announced: nobody watches its wall all the time, and it looked like any other infection.
-    const guest = this.where >= 0 && this.held().has(this.where) ? l.fighters.find((f) => f.where === this.where && f.life === "alive" && this.side(f.id) === "foe") : undefined;
+    const guest = hud.self && this.where >= 0 && this.held().has(this.where) ? l.fighters.find((f) => f.where === this.where && f.life === "alive" && this.side(f.id) === "foe") : undefined;
     if (guest && this.alone === this.where) {
       ui.banner(`${this.info[guest.id].name} has come into your cell`, "bad", 2.4);
       sounds.play("hunted");
     }
-    this.alone = this.where >= 0 && !guest ? this.where : null;
+    this.alone = hud.self && this.where >= 0 && !guest ? this.where : null;
     // A lesson about a cell comes when it is there to be seen, and not in the middle of a fight.
     const busy = this.target.germ !== null || hud.next?.urgent === true;
     if (hud.self && !busy) for (const c of immune) {
@@ -1091,6 +1095,7 @@ export class Game {
   }
   dispose(): void {
     if (!this.over) this.end();
+    env.uMyVeil.value = 0;
     const { s } = this;
     s.germs.update([], 0, 0);
     s.germs.updateTwins([]);

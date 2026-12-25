@@ -96,7 +96,8 @@ export type Marker = { x: number; y: number; dist: number; edge: boolean } & (
   | { kind: "act"; what: "cell" | "door"; label: string; key: string | null }
   /** The player's own germ, named for the first moments. */
   | { kind: "you" }
-  | { kind: "sick"; progress: number; mine: boolean }
+  /** Somebody infects or has begun to infect it. `held`: with an enemy in it right now. */
+  | { kind: "sick"; progress: number; side: Side; held: boolean }
   /** Where the germ gets off next. */
   | { kind: "exit"; organ: OrganId; closing: boolean; seconds: number }
   /** The next spot on the way out of a burning organ (`into` false) or into the last circle. */

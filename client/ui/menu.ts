@@ -66,10 +66,11 @@ export interface MenuActions {
 /** The start screen: a panel of choices beside the germ in the live picture. */
 export class Menu {
   private readonly root = byId("menu");
+  private readonly picker: ReturnType<typeof germPicker>;
 
-  constructor(settings: Settings, invited: string | null, act: MenuActions) {
+  constructor(private readonly settings: Settings, invited: string | null, act: MenuActions) {
     const sheet = byId<HTMLFormElement>("strip");
-    const picker = germPicker(settings.germ, settings.tint, (germ, tint) => {
+    const picker = this.picker = germPicker(settings.germ, settings.tint, (germ, tint) => {
       settings.germ = germ;
       settings.tint = tint;
       act.changed();
@@ -126,6 +127,8 @@ export class Menu {
     sheet.addEventListener("submit", (e) => e.preventDefault());
   }
   visible(on: boolean): void {
+    // The lobby has a picker too.
+    if (on) this.picker.set(this.settings.germ, this.settings.tint);
     show(this.root, on);
   }
 }

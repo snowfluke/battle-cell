@@ -560,7 +560,7 @@ export class MarkerLayer {
   private sick(p: Placed, m: Extract<Marker, { kind: "sick" }>): void {
     const g = this.g;
     const r = 17 * p.k;
-    const color = m.mine ? COLOR.you : COLOR.foe;
+    const color = m.side === "me" ? COLOR.you : m.side === "mate" ? COLOR.mate : COLOR.foe;
     this.dot(p.x, p.y, r, "rgba(28,11,38,0.6)", "rgba(255,255,255,0.35)", 4);
     g.strokeStyle = color;
     g.lineWidth = 4;
@@ -571,7 +571,7 @@ export class MarkerLayer {
     g.lineCap = "round";
     // A germ inside, spiked so it reads as a germ and not as a clock.
     this.icon("M12 7a5 5 0 1 0 0 10a5 5 0 0 0 0-10zM12 7V3M12 17v4M7 12H3M17 12h4", p.x, p.y, r * 1.25, color, 2.4, 0);
-    if (p.named && !m.mine) this.text("Enemy inside", p.x, p.y + r + 12, 13, COLOR.foeText, 800);
+    if (p.named && m.held) this.text("Enemy inside", p.x, p.y + r + 12, 13, COLOR.foeText, 800);
   }
 
   private exit(p: Placed, m: Extract<Marker, { kind: "exit" }>, next: number | null): void {

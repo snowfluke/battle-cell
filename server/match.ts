@@ -250,7 +250,7 @@ export class Match {
     if (f.life !== "alive" || organ < 0) return null;
     const along = (to: Way["to"], p: V3 | null): Way | null => p && { x: p.x, y: p.y, z: p.z, to };
     const status = organStatus(this.fever, organ, this.tickNo);
-    if (f.goal === organ) f.goal = -1;
+    if (f.goal === organ || (f.goal >= 0 && ["closing", "closed"].includes(organStatus(this.fever, f.goal, this.tickNo)))) f.goal = -1;
     if (status === "closing" || status === "closed" || f.goal >= 0) return f.where === TUBE ? null : along("blood", this.nav.guide(this.space, f.body, f.where, (s) => s.where === TUBE));
     const c = this.circle;
     if (status === "last" && this.tickNo >= this.fever.at[4] && gap(f.body, c) >= c.r * 0.8) {
@@ -526,6 +526,8 @@ export class Match {
     o.traitT = 0;
     o.lunge = null;
     o.firing = false;
+    o.goal = -1;
+    o.way = null;
     if (spore) {
       o.setLife("spore");
       o.sporeTick = this.tickNo;
@@ -635,6 +637,9 @@ export class Match {
     f.mind = null;
     f.queue = [];
     f.ack = 0;
+    // A journey belongs to whoever picked it. The page that comes back does not know of it and could never call it off.
+    f.goal = -1;
+    f.way = null;
     if (wasBot) this.emit({ e: "swap", id: f.id, name: f.name, germ: f.germ, tint: f.tint, bot: false });
   }
   leaveToBot(f: Fighter): void {

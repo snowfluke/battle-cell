@@ -6,7 +6,7 @@ import { gap, type V3 } from "../shared/math.ts";
 import { FLAG, type FeverState, type MateSnap, type SickSnap } from "../shared/protocol.ts";
 import { IMMUNE } from "../shared/rules.ts";
 import { ORGANS, TISSUE, TUBE, type Space, type Where } from "../shared/world.ts";
-import type { GermState, ImmuneState, ItemState, Marker } from "./state.ts";
+import type { GermState, ImmuneState, ItemState, Marker, Side } from "./state.ts";
 
 /** How far away each kind of sign still shows, in units. */
 const SHOW = { foe: 80, /** Germs smell each other this far, even out of view. */ smell: 62, immune: 70, item: 46, sick: 95 } as const;
@@ -23,6 +23,9 @@ export interface Seen {
   sick: SickSnap[];
   mates: MateSnap[];
   nameOf(id: number): string;
+  sideOf(id: number): Side;
+  /** Cells with an enemy in them right now. */
+  held: ReadonlySet<Where>;
   meId: number | null;
   /** Id of the marked target, germ or immune cell. */
   locked: { germ: number | null; immune: number | null };
@@ -166,7 +169,7 @@ export class Signs {
       const d = gap(at, s.eye);
       if (d > SHOW.sick || s.where !== TISSUE) continue;
       const p = this.spot(camera, at, 0, d, false);
-      if (p) out.push({ ...p, kind: "sick", progress: c.progress, mine: c.by === s.meId });
+      if (p) out.push({ ...p, kind: "sick", progress: c.progress, side: s.sideOf(c.by), held: s.held.has(c.cell) });
     }
     const { act, stop } = s;
     const mark = (at: V3, d: number, what: "cell" | "door", label: string) => {
@@ -175,7 +178,7 @@ export class Signs {
       out.push({ ...p, kind: "act", what, label, key: s.key });
       swimTo(p, at);
     };
-    if (act?.do === "enter") mark(act.at, Math.max(0, world.cellDistance(act.cell, s.eye.x, s.eye.y, s.eye.z)), "cell", s.sick.some((c) => c.cell === act.cell && c.by !== s.meId) ? "Go in and fight" : "Infect");
+    if (act?.do === "enter") mark(act.at, Math.max(0, world.cellDistance(act.cell, s.eye.x, s.eye.y, s.eye.z)), "cell", s.held.has(act.cell) ? "Go in and fight" : "Infect");
     else if (act?.do === "blood") mark(act.at, gap(act.at, s.eye), "door", "Into the blood");
     else if (act?.do === "out" && s.where === TUBE) mark(act.at, gap(act.at, s.eye), "door", "Way out");
     else if (act?.do === "way" && act.to === "cell") mark(act.at, gap(act.at, s.eye), "cell", "Cells");

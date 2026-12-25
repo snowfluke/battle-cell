@@ -1,6 +1,6 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
-import { BODY_R, BTN, newBody, stepBody, type Input } from "../shared/body.ts";
-import { makeRng } from "../shared/math.ts";
+import { BODY_R, BTN, newBody, stepBody, swimKeys, type Input } from "../shared/body.ts";
+import { lookDir, makeRng } from "../shared/math.ts";
 import { Space, TISSUE, TUBE, World, type WorldData } from "../shared/world.ts";
 
 // All files run at once, and on a busy machine even loading the body can take longer than the usual five seconds.
@@ -51,6 +51,23 @@ test("random swimmers never end up in a wall, and see every kind of place", () =
   console.log(`deepest pinch ${worst.toFixed(2)}, ticks spent`, seen);
   expect(Math.min(seen.tube, seen.tissue, seen.cell)).toBeGreaterThan(2000);
   expect(seen.crossings).toBeGreaterThan(50);
+});
+
+test("the keys lead where they should, however steep the view", () => {
+  const rng = makeRng(15);
+  for (let n = 0; n < 2000; n++) {
+    const [a, b] = [rng() * 6.28, Math.asin(rng() * 2 - 1)];
+    const d = lookDir(a, b);
+    const [yaw, pitch] = [rng() * 6.28, (rng() * 2 - 1) * 1.35];
+    const k = swimKeys(d.x, d.y, d.z, yaw, pitch);
+    const f = lookDir(yaw, pitch);
+    // The same sum as in stepBody.
+    const w = { x: f.x * k.mz + Math.cos(yaw) * k.mx, y: f.y * k.mz + k.up, z: f.z * k.mz - Math.sin(yaw) * k.mx };
+    const l = Math.hypot(w.x, w.y, w.z);
+    expect((w.x * d.x + w.y * d.y + w.z * d.z) / l).toBeCloseTo(1, 6);
+    expect(l).toBeGreaterThan(0.2);
+    expect(Math.max(Math.abs(k.mx), Math.abs(k.mz), Math.abs(k.up))).toBeLessThanOrEqual(1 + 1e-9);
+  }
 });
 
 test("the blood carries whatever drifts into an organ back out of it", () => {

@@ -137,6 +137,57 @@ test("with two sides in one cell nothing grows, and whoever is left gets it", ()
   expect([first.infected, second.infected]).toEqual([0, 1]);
 });
 
+test("a journey is over when its player falls, or hands the germ over and comes back", () => {
+  const m = quiet(["virus", "virus", "virus"], "duo", [0, 0, 1]);
+  const [me, mate, other] = m.fighters;
+  const spots = nav.tissue[0].map((i) => nav.spots[i]);
+  put(me, spots[10]);
+  put(mate, spots[60]);
+  put(other, nav.spots[nav.tissue[1][20]]);
+  const idle = () => [me, mate, other].forEach((f) => m.receive(f, still()));
+  me.goal = 2;
+  run(m, 1, idle, () => false);
+  expect(me.way?.to).toBe("blood");
+  m.leaveToBot(me);
+  m.giveBack(me);
+  expect([me.goal, me.way]).toEqual([-1, null]);
+  me.goal = 2;
+  run(m, 1, idle, () => false);
+  m.strike(me, 999, other, "attack", null, 0);
+  expect(me.life).toBe("spore");
+  expect([me.goal, me.way]).toEqual([-1, null]);
+});
+
+test("a bot faces the person who hits it, but not one it cannot see", () => {
+  for (const coat of [false, true]) {
+    const m = new Match("solo", [{ name: "P", germ: "parasite", tint: 0, team: 0, touch: false }], 3, world, nav);
+    const [me, bot] = m.fighters;
+    for (const f of m.fighters.slice(2, -1)) {
+      f.setLife("alive");
+      f.setLife("dead");
+    }
+    m.immune.cells.length = 0;
+    m.items.clear();
+    m.tickNo = m.emptyTick + 30 * TICK_HZ;
+    const [a, b] = pair(m, 14);
+    put(me, a);
+    put(bot, b);
+    m.strike(bot, 5, me, "attack", null, 0);
+    if (coat) me.traitT = 4;
+    let attacks = 0;
+    for (let i = 0; i < TICK_HZ; i++) {
+      const before = bot.attacks;
+      m.receive(me, still());
+      m.tick();
+      m.immune.cells.length = 0;
+      if (coat) me.traitT = 4;
+      attacks += bot.attacks - before;
+    }
+    if (coat) expect(attacks).toBe(0);
+    else expect(attacks).toBeGreaterThan(0);
+  }
+});
+
 test("with one organ left, the blood takes everybody there", () => {
   const m = quiet(["virus"]);
   const [me] = m.fighters;

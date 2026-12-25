@@ -218,11 +218,11 @@ export function stepBody(b: Body, input: Input, space: Space, lim: Limits): void
 
 /** Turns a direction in the world into the swim keys of someone who looks along yaw and pitch. */
 export function swimKeys(dx: number, dy: number, dz: number, yaw: number, pitch: number): { mx: number; mz: number; up: number } {
-  const c = Math.cos(pitch);
-  const s = Math.sin(pitch);
-  const mx = clamp(dx * Math.cos(yaw) - dz * Math.sin(yaw), -1, 1);
+  const mx = dx * Math.cos(yaw) - dz * Math.sin(yaw);
   const flat = -dx * Math.sin(yaw) - dz * Math.cos(yaw);
-  // Forward carries the pitch with it. What it cannot reach is left to the up and down keys.
-  const mz = Math.abs(c) > 0.25 ? clamp(flat * c + dy * s, -1, 1) : clamp(dy * s, -1, 1);
-  return { mx, mz, up: dy - s * mz };
+  // Ahead means where one looks, so a steep view needs a lot of it to get on, and the up and down keys to make up for the climb.
+  const mz = flat / Math.max(Math.cos(pitch), 0.05);
+  const up = dy - Math.sin(pitch) * mz;
+  const k = 1 / Math.max(1, Math.abs(mx), Math.abs(mz), Math.abs(up));
+  return { mx: mx * k, mz: mz * k, up: up * k };
 }

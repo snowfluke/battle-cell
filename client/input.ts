@@ -254,6 +254,11 @@ export class Controls {
   private mouse(e: MouseEvent): void {
     // Browsers fake a mouse press after a touch; the finger has already been handled.
     if (this.touch) return;
+    // Beside the open map: that puts it away.
+    if (this.reading) {
+      this.onMap();
+      return;
+    }
     if (e.button === 0) this.onTap();
     if (!this.enabled || this.watching) return;
     if (document.pointerLockElement !== this.surface) {
@@ -275,6 +280,10 @@ export class Controls {
       return;
     }
     this.touch = true;
+    if (this.reading) {
+      this.onMap();
+      return;
+    }
     // The left thumb gets a stick wherever it lands in the lower left of the screen.
     if (this.enabled && this.stickId === null && e.clientX < innerWidth * 0.45 && e.clientY > innerHeight * 0.3) {
       this.stickId = e.pointerId;

@@ -145,6 +145,58 @@ test("in the great vessels a germ gets off where the screen says, and rides past
   expect(share(true)).toBeGreaterThan(0.93);
 });
 
+test("a second press rides past a second organ, but not when it comes right after the first", () => {
+  const rng = makeRng(13);
+  const loop = new Loop(world);
+  for (const [wait, skips] of [[6, 1], [30, 2]] as const) {
+    let tries = 0;
+    while (tries < 10) {
+      const space = new Space(world);
+      const b = at(nav.spots[nav.trunk[Math.floor(rng() * nav.trunk.length)]], TUBE);
+      const order = ORGANS.map((_, organ) => ({ organ, far: loop.to(b, organ) ?? 0 })).sort((p, q) => p.far - q.far);
+      // Nearer than that it can no longer be avoided, and the button does not offer it.
+      if (order[0].far < 420) continue;
+      tries++;
+      const pilot = new Pilot(world);
+      const idle = { mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0 };
+      for (let t = 0; t < 4; t++) swim(space, b, pilot, idle);
+      expect(pilot.stop?.organ).toBe(order[0].organ);
+      pilot.press();
+      for (let t = 0; t < wait; t++) swim(space, b, pilot, idle);
+      pilot.press();
+      for (let t = 0; t < 6; t++) swim(space, b, pilot, idle);
+      expect(pilot.stop?.organ).toBe(order[skips].organ);
+    }
+  }
+});
+
+test("leaving a cell leads into the open, and into the blood only where there is nothing else", () => {
+  const rng = makeRng(14);
+  let blood = 0;
+  let left = 0;
+  for (const [cell, id] of nav.cellSpot) {
+    if (cell % 4 !== 0) continue;
+    const space = new Space(world);
+    const b = at(nav.spots[id], cell);
+    const pilot = new Pilot(world);
+    const yaw = rng() * 6.28;
+    for (let t = 0; t < 4 * TICK_HZ && b.where === cell; t++) {
+      swim(space, b, pilot, { mx: 0, mz: 0, yaw, pitch: rng() - 0.5, buttons: 0 });
+      if (!pilot.going && pilot.offer?.do === "out") pilot.press();
+    }
+    if (b.where === cell) continue;
+    left++;
+    if (b.where !== TUBE) continue;
+    blood++;
+    // Then at least it gets out again by itself.
+    for (let t = 0; t < 8 * TICK_HZ && b.where === TUBE; t++) swim(space, b, pilot, { mx: 0, mz: 0, yaw, pitch: 0, buttons: 0 });
+    expect(b.where).not.toBe(TUBE);
+  }
+  console.log(`${left} cells left, ${blood} of them into the blood`);
+  expect(left).toBeGreaterThan(100);
+  expect(blood / left).toBeLessThan(0.03);
+});
+
 test("the seconds until the next stop are right", () => {
   const rng = makeRng(9);
   const off: number[] = [];

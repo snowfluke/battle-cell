@@ -145,8 +145,9 @@ export class Hud {
     this.root.classList.toggle("map-open", this.map.open);
     // An organ is picked with the mouse, so the map needs it free.
     this.controls.reading = this.map.open;
-    if (!this.map.open) this.controls.lock();
-    else if (document.pointerLockElement) document.exitPointerLock();
+    if (this.map.open) {
+      if (document.pointerLockElement) document.exitPointerLock();
+    } else if (!this.controls.watching) this.controls.lock();
   }
 
   visible(on: boolean): void {

@@ -222,8 +222,8 @@ function outOfCell(s: Scene, before: Act | null): Act | null {
     if (x * dir.x + y * dir.y + z * dir.z < 0.3) continue;
     const hit = space.beyond(where, end.p, -x, -y, -z, BODY_R);
     if (!hit) continue;
-    // Better into the open than into the next cell.
-    const score = dot(dir, look) - end.s / 25 + (hit.where === TISSUE ? 0.6 : 0) + (before?.do === "out" ? dot(dir, before.dir) * 0.6 : 0);
+    // Better into the open than into the next cell, and into a vessel only if there is nothing else: nobody who wants out means the blood.
+    const score = dot(dir, look) - end.s / 25 + (hit.where === TISSUE ? 0.6 : hit.where === TUBE ? -6 : 0) + (before?.do === "out" ? dot(dir, before.dir) * 0.6 : 0);
     if (score <= bestScore) continue;
     bestScore = score;
     best = { do: "out", at: at(end.p, dir, BODY_R), dir };
@@ -380,8 +380,9 @@ export class Pilot {
   stop: Stop | null = null;
   /** The organ picked on the body map, or -1. The germ goes there: into the blood, round, off, and out. */
   goal = -1;
-  /** Let go by, until it is behind. */
-  private past = -1;
+  /** Organs let go by, until they are behind, and the tick at which the last one was. */
+  private readonly past = new Set<number>();
+  private passedAt = -TWICE;
   private readonly loop: Loop;
   private ticks = 0;
   private since = 0;
@@ -406,7 +407,9 @@ export class Pilot {
     const act = this.before && this.ticks - this.changed < LATE ? this.before : this.offer;
     if (!act) return;
     if (act.do === "ride") {
-      this.past = act.organ;
+      if (this.ticks - this.passedAt < TWICE) return;
+      this.passedAt = this.ticks;
+      this.past.add(act.organ);
       this.stop = null;
       this.offer = null;
       return;
@@ -428,7 +431,7 @@ export class Pilot {
   travel(organ: number): void {
     this.goal = organ;
     this.going = null;
-    this.past = -1;
+    this.past.clear();
   }
   /** Seconds until it gets out of the blood by itself, or null when it will not. */
   get leavesIn(): number | null {
@@ -471,9 +474,9 @@ export class Pilot {
     // It is there, or it burns by now.
     if (this.goal >= 0 && (organ === this.goal || s.space.leaving[this.goal])) this.goal = -1;
     if (s.where === TUBE) {
-      // From the needle or out of the great vessels: nobody chose to be in here. On the way to a cell it is only passing through: an air sac is
-      // walled in by vessels, and the next cell may be in the one beside it.
-      if (moved && this.ticks > 1) this.broughtFor = this.going?.do === "way" && this.going.to !== "blood" ? OUT_BY_ITSELF - PASSING : null;
+      // From the needle, out of the great vessels, or out of a cell that lies against a vessel: nobody chose to be in here. On the way to a cell it
+      // is only passing through: an air sac is walled in by vessels, and the next cell may be in the one beside it.
+      if (moved && this.ticks > 1) this.broughtFor = this.going?.do === "way" ? (this.going.to === "blood" ? null : OUT_BY_ITSELF - PASSING) : this.wasIn >= 0 ? 0 : null;
       else if (organ !== this.wasAt) this.broughtFor = 0;
       else if (this.broughtFor !== null) this.broughtFor++;
     }
@@ -507,12 +510,12 @@ export class Pilot {
 
   /** Ten times a second: what there is to do. */
   private look(s: Scene, moved: boolean): void {
-    if (this.past >= 0 && (s.where !== TUBE || this.wasAt >= 0 || (this.loop.to(s.p, this.past) ?? 0) > this.loop.length * 0.9)) this.past = -1;
+    for (const organ of this.past) if (s.where !== TUBE || this.wasAt >= 0 || (this.loop.to(s.p, organ) ?? 0) > this.loop.length * 0.9) this.past.delete(organ);
     if (s.where === TUBE && this.wasAt < 0) {
       // Where a vein joins the great vessels a germ is in neither for a moment.
       if (this.stop && !this.loop.has(s.p)) return;
       const chosen = this.stop?.organ;
-      const open = (organ: number) => organ !== this.past && !s.space.shut[organ];
+      const open = (organ: number) => !this.past.has(organ) && !s.space.shut[organ];
       this.stop = (this.goal >= 0 ? this.loop.next(s.p, (organ) => organ === this.goal && open(organ), chosen) : null)
         ?? this.loop.next(s.p, (organ) => open(organ) && s.worth(organ), chosen) ?? this.loop.next(s.p, open, chosen);
       // Too close to an opening it draws the germ in whatever one does.

@@ -1,4 +1,3 @@
-import { appendFile } from "node:fs/promises";
 import { NO_MARK } from "../shared/aim.ts";
 import { gap } from "../shared/math.ts";
 import type { DeathCause, GameEvent } from "../shared/protocol.ts";
@@ -38,6 +37,9 @@ export interface Play {
   byFever: number;
   end: DeathCause | "won" | "left";
 }
+
+/** Takes the lines of a match that is over. */
+export type Recorder = (lines: string) => void;
 
 /** Units within which an enemy shows on the screen, through anything. */
 const NEAR = 62;
@@ -91,11 +93,10 @@ export class PlayLog {
   summary(): Play[] {
     return this.plays.map(({ f, play, gone }) => (gone ? play : { ...play, place: f.place, end: f.place === 1 && f.life !== "dead" ? "won" : play.end }));
   }
-  write(file: string): void {
-    if (this.plays.length === 0) return;
+  /** One line for each person, or nothing. */
+  lines(): string {
     const at = new Date().toISOString();
     const round = (_: string, v: unknown) => (typeof v === "number" ? Math.round(v * 10) / 10 : v);
-    const lines = this.summary().map((p) => `${JSON.stringify({ at, ...p }, round)}\n`);
-    appendFile(file, lines.join("")).catch((err: unknown) => console.warn(`The match could not be written to ${file}`, err));
+    return this.summary().map((p) => `${JSON.stringify({ at, ...p }, round)}\n`).join("");
   }
 }

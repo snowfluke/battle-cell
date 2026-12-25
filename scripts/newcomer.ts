@@ -9,7 +9,8 @@ import { ASSIST, DT, GERMS, IMMUNE, TICK_HZ } from "../shared/rules.ts";
 import { OPEN } from "../shared/land.ts";
 import { WayIn, along } from "../shared/ways.ts";
 import type { Fighter } from "../server/fighter.ts";
-import { loadLand, type Ground } from "../server/land-file.ts";
+import type { Ground } from "../server/ground.ts";
+import { loadLand } from "../server/land-file.ts";
 import { Match } from "../server/match.ts";
 import { inviting, sceneOf } from "./scene.ts";
 

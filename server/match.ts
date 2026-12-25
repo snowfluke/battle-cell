@@ -11,7 +11,7 @@ import { BOT_NAMES, BotMind } from "./bots.ts";
 import { fight } from "./combat.ts";
 import { Fighter } from "./fighter.ts";
 import { Immune, type ImmuneCell } from "./immune.ts";
-import type { Ground } from "./land-file.ts";
+import type { Ground } from "./ground.ts";
 import { Shots, type Prey } from "./shots.ts";
 import { reset, tickTrait, useTrait } from "./traits.ts";
 
@@ -27,6 +27,8 @@ const COMPANY_EVERY = 8;
 const MAX_QUEUE = 12;
 /** Inputs that may wait their turn, to even out a line that delivers in bursts. */
 const KEEP_QUEUED = 2;
+/** Ticks after which it is looked whether some of them were ever needed. */
+const SPARE_EVERY = 45;
 const TAPS = BTN.jump | BTN.dash | BTN.trait | BTN.leave;
 const STILL: Input = { seq: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0, seenTick: 0, target: NO_MARK };
 const NO_INPUT_GRACE = 6;
@@ -285,13 +287,25 @@ export class Match {
   private playQueued(f: Fighter): void {
     f.budget = Math.min(f.budget + 1, 5);
     let played = 0;
-    while (f.queue.length > 0 && f.budget >= 1) {
+    // One a tick, as they were made: played all at once, whoever has a line that delivers in bursts stood and jumped for everybody else. More only if more
+    // are waiting than it takes to even that out, or if some of them have waited all the time and were never needed.
+    const spare = this.tickNo % SPARE_EVERY === f.id % SPARE_EVERY;
+    let turns = Math.max(1, f.queue.length - KEEP_QUEUED) + (spare && f.spare > 0 && f.spare < Infinity ? 1 : 0);
+    if (spare) f.spare = Infinity;
+    // Whoever presses something does not wait: a blow that comes late is felt, a step that is taken early is not.
+    let held = f.buttons;
+    f.queue.forEach((i, k) => {
+      if ((i.buttons & ~held) !== 0) turns = Math.max(turns, k + 1);
+      held = i.buttons;
+    });
+    while (f.queue.length > 0 && f.budget >= 1 && turns-- > 0) {
       const input = f.queue.shift() as Input;
       f.budget--;
       f.ack = input.seq;
       this.play(f, input);
       played++;
     }
+    f.spare = Math.min(f.spare, f.queue.length);
     // One input comes in per tick and one is played, so what a stalled line delivers late would stay late for the rest of the match.
     if (f.queue.length > KEEP_QUEUED + 1) {
       // A button tapped meanwhile still counts.
@@ -334,6 +348,7 @@ export class Match {
   }
 
   private play(f: Fighter, input: Input): void {
+    f.buttons = input.buttons;
     f.yaw = input.yaw;
     f.pitch = input.pitch;
     f.seenTick = input.seenTick;

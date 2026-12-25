@@ -1560,6 +1560,7 @@ kbd {
   z-index: 9;
   width: max-content;
   max-width: 62vw;
+  text-wrap: balance;
   padding: 0.8em 2.4em 1.2em;
   /* Readable over whatever it comes upon. */
   background: radial-gradient(closest-side, rgba(28, 11, 38, 0.85) 45%, transparent);

@@ -33,6 +33,10 @@ export class Fighter {
   queue: Input[] = [];
   /** Saved-up right to play inputs: one per tick, a few in reserve for network jitter. */
   budget = 0;
+  /** The fewest inputs that were waiting after a tick, for a while. */
+  spare = Infinity;
+  /** What was held down in the last one that was played. */
+  buttons = 0;
   idleTicks = 0;
   ack = 0;
   seenTick = 0;

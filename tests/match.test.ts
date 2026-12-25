@@ -7,11 +7,12 @@ import { Fight, type Candidate, type Look } from "../shared/fight.ts";
 import { WEAPONS, takes, type Carried, type Item } from "../shared/items.ts";
 import { OPEN, PLACES, type PlaceId } from "../shared/land.ts";
 import { gap, lookDir, makeRng, pitchOf, yawOf, type V3 } from "../shared/math.ts";
-import { FLAG, decodeInput, decodeSnapshot, encodeInput, encodeSnapshot } from "../shared/protocol.ts";
+import { FLAG, decodeInput, decodeInputs, decodeSnapshot, encodeInput, encodeSnapshot, joinInputs } from "../shared/protocol.ts";
 import { BITE, DROP, FEVER, GERM, GERMS, HUNT, IMMUNE, INFECT_SECONDS, MAX_MEMBRANE, REVIVE_SECONDS, TICK_HZ, type Germ, type ImmuneKind, type Mode } from "../shared/rules.ts";
 import type { Fighter } from "../server/fighter.ts";
 import type { ImmuneCell } from "../server/immune.ts";
-import { loadLand, type Ground } from "../server/land-file.ts";
+import type { Ground } from "../server/ground.ts";
+import { loadLand } from "../server/land-file.ts";
 import { preyOf } from "../server/combat.ts";
 import { Match } from "../server/match.ts";
 import { parseClientMsg } from "../server/parse.ts";
@@ -710,6 +711,50 @@ test("a line that sends one input in seven does not hang in the air for it", () 
     if (o.tickNo % 7 === 0) o.receive(me2, still({ seq: ++seq }));
   }, () => me2.body.crossT === 0);
   expect(through as number).toBeLessThan(1);
+});
+
+test("inputs that come in together are played one after the other, and a press at once", () => {
+  const m = quiet(["virus", "virus"]);
+  const [me, other] = m.fighters;
+  put(other, far());
+  put(me, outside(m, cellIn("liver", 2), 14));
+  let seq = 0;
+  const send = (n: number, over: Partial<Input> = {}) => {
+    for (let i = 0; i < n; i++) m.receive(me, still({ seq: ++seq, mz: 1, ...over }));
+  };
+  // Two at a time, as the page sends them: every tick plays one, so that nobody sees this germ stand and jump.
+  const acks: number[] = [];
+  for (let i = 0; i < 12; i++) {
+    if (i % 2 === 0) send(2);
+    m.tick();
+    acks.push(me.ack);
+  }
+  expect(acks).toEqual(Array.from({ length: 12 }, (_, i) => i + 1));
+  // With one more in reserve it is the same, until it shows that the reserve is never needed.
+  send(1);
+  for (let i = 0; i < 100; i++) {
+    if (i % 2 === 0) send(2);
+    m.tick();
+  }
+  expect(seq - me.ack).toBeLessThanOrEqual(1);
+  // The line is silent for a moment. What was made meanwhile comes in late, and whoever presses something does not wait behind it. Nobody gets more turns
+  // than time has passed, so the one input too many from above has to be paid for first.
+  for (let i = 0; i < 4; i++) m.tick();
+  send(2);
+  send(1, { buttons: BTN.jump });
+  m.tick();
+  expect(me.ack).toBe(seq);
+  expect(me.body.vy).toBeGreaterThan(0);
+});
+
+test("a message holds one input or two, and nothing else", () => {
+  const one = encodeInput(still({ seq: 7, mz: 1 }));
+  const two = encodeInput(still({ seq: 8, buttons: BTN.attack }));
+  expect(decodeInputs(one).map((i) => i.seq)).toEqual([7]);
+  expect(decodeInputs(new Uint8Array(joinInputs([one, two]))).map((i) => [i.seq, i.buttons])).toEqual([[7, 0], [8, BTN.attack]]);
+  expect(decodeInputs(joinInputs([one, two, one]))).toEqual([]);
+  expect(decodeInputs(new ArrayBuffer(0))).toEqual([]);
+  expect(decodeInputs(new ArrayBuffer(17))).toEqual([]);
 });
 
 test("what lies in a cell that bursts is announced where it is now, and can be picked up", () => {

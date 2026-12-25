@@ -6,23 +6,50 @@ computers. Play solo, in duos or in squads of four. Bots fill every empty place.
 
 ## Play now
 
+Open <https://battlecell.awala.my.id>. To play with friends, press "Friends", open a room and send them its link. The
+link always leads to that room, also tomorrow.
+
+To run it on your own computer:
+
 ```sh
 bun install
-bun run share
+bun run build && bun run start
 ```
 
-`share` builds the game, starts it on this computer and prints a public link for your friends.
-It needs `cloudflared` (`brew install cloudflared`). The link works until you press Ctrl+C, and it changes each time.
-
-To play on one computer or on the same Wi-Fi, run `bun run build && bun run start` and open the address it prints. It runs the same on a Mac, on Linux and on Windows.
+Open the address it prints, also from a phone on the same Wi-Fi. It runs the same on a Mac, on Linux and on Windows.
+`bun run share` does this too, and prints a public link for friends that works until you press Ctrl+C. It needs `cloudflared` (`brew install cloudflared`).
 
 `bun run start` writes one line about every person in every match to `plays.jsonl`: how long they lived, whom they met, hits, kills, what hurt them. No names
 and no addresses, and the file stays on this computer. It is there to find out what goes wrong for real players. `PLAYLOG= bun server/index.ts` plays without it.
 
-## Put it online for good
+## Put it online
 
-The game is one process that serves the page and the matches. Any host that runs a Docker container and
-allows WebSockets will do, such as Fly.io, Railway, Render or a small VPS.
+```sh
+bun run release
+```
+
+This checks the game and puts it on Cloudflare, at the address in `wrangler.jsonc`. It needs a login once: `bunx wrangler login`. Matches that are running go on for up to
+five minutes and are cut then.
+
+It is made for the **free plan**:
+
+- The page and its files cost nothing, however many people open them.
+- Whoever presses Play and finds nobody else within 14 seconds plays in their own browser, against bots. That costs nothing either. Only matches with two people or more, and rooms
+  for friends, run on the server.
+- All matches share one Durable Object. It is awake only while somebody is there.
+- The free limits hold for the **whole Cloudflare account**, from 07:00 to 07:00 in Jakarta. Once they are reached, every other project on the account that has a Durable Object stands still
+  as well. So the game counts what it uses (`server/budget.ts`). At 65% of the day no new match begins, at 80% it stops until the next day, and people are told when it opens again.
+- A person who is alive sends about 15 messages a second. Cloudflare counts 20 of them as one request on its bills, but does not say whether the free limit counts like that. Until somebody
+  has tried it out, the game counts each one in full: that is about 70 minutes of play a day, for all people together, dead time and lobby not counted. If 20 count as one, set
+  `MESSAGES` to 20 in `server/budget.ts`, and it is 24 hours.
+- The dashboard keeps the log for a few days, under Workers, battle-cell: what has been used up today, once a minute, and the lines about every person in every match (see above). Matches
+  that somebody plays alone in the browser are not in there.
+- A stranger with a script can use up the game's share of a day, or hold all its places. Then friends cannot meet until the next day, and everybody else plays against bots. Against somebody who asks for `/ws` a
+  hundred thousand times a day, which stops every Worker of the account, only a rate limiting rule in the dashboard of the domain helps. One is free.
+
+### On another host
+
+The same game also runs as one process that serves the page and the matches. Any host that runs a Docker container and allows WebSockets will do, such as Fly.io, Railway, Render or a small VPS.
 
 ```sh
 docker build -t battle-cell .

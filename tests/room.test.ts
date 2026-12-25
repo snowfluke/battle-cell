@@ -1,11 +1,14 @@
 import { beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { NO_MARK } from "../shared/aim.ts";
-import { loadLand, type Ground } from "../server/land-file.ts";
-import { Lobby } from "../server/lobby.ts";
+import type { Ground } from "../server/ground.ts";
+import { loadLand } from "../server/land-file.ts";
+import { Connection, type Line } from "../server/connection.ts";
+import { Budget, noneLeft } from "../server/budget.ts";
+import { Lobby, OWN } from "../server/lobby.ts";
 import { Match } from "../server/match.ts";
 import { PlayLog } from "../server/playlog.ts";
-import type { Room, Socket } from "../server/room.ts";
-import { decodeSnapshot, type JoinMsg, type MatchMsg, type RoomMsg, type ServerMsg, type Snapshot, type Standing } from "../shared/protocol.ts";
+import { Room, type Socket } from "../server/room.ts";
+import { PROTOCOL, decodeSnapshot, type JoinMsg, type MatchMsg, type RoomMsg, type ServerMsg, type Snapshot, type Standing } from "../shared/protocol.ts";
 import { BTN } from "../shared/body.ts";
 import { BITE, DROP, SLOTS, SNAP_EVERY, TICK_HZ } from "../shared/rules.ts";
 
@@ -27,6 +30,11 @@ class Guest implements Socket {
   rooms = 0;
   pings = 0;
   notices: string[] = [];
+  /** Was told that nobody else has come, and what else it was told that ended it. */
+  alone = false;
+  stale = false;
+  error: string | null = null;
+  again: number | undefined;
   id = -1;
   sendText(text: string): void {
     const m = JSON.parse(text) as ServerMsg;
@@ -38,17 +46,23 @@ class Guest implements Socket {
       this.matches++;
     } else if (m.t === "results") this.results = m.standings;
     else if (m.t === "notice") this.notices.push(m.text);
+    else if (m.t === "alone") this.alone = true;
+    else if (m.t === "stale") this.stale = true;
+    else if (m.t === "error") {
+      this.error = m.text;
+      this.again = m.again;
+    }
     else if (m.t === "ev") this.pings += m.list.filter((e) => e.e === "ping").length;
   }
   sendBytes(bytes: ArrayBuffer): void {
     this.snap = decodeSnapshot(bytes);
   }
 }
-const ask = (o: Partial<JoinMsg>): JoinMsg => ({ t: "join", name: "Guest", germ: "virus", tint: 0, code: null, mode: "solo", private: true, key: null, touch: false, ...o });
+const ask = (o: Partial<JoinMsg>): JoinMsg => ({ t: "join", v: PROTOCOL, name: "Guest", germ: "virus", tint: 0, code: null, mode: "solo", private: true, key: null, touch: false, ...o });
 function enter(lobby: Lobby, o: Partial<JoinMsg>): { guest: Guest; room: Room } {
   const msg = ask(o);
   const room = lobby.find(msg);
-  if (typeof room === "string") throw new Error(room);
+  if (!(room instanceof Room)) throw new Error(room === "alone" ? room : room.text);
   const guest = new Guest();
   const id = room.join(msg, guest);
   if (id === null) throw new Error("full");
@@ -222,6 +236,199 @@ test("the flight recorder writes down what became of somebody, and no name", () 
   expect(JSON.stringify(p)).not.toContain("Somebody");
 });
 
+test("whoever finds nobody else in quick play plays at home; two of them, and whoever waits for friends, play here", () => {
+  const lobby = new Lobby(ground, { ...OWN, sendsHome: true });
+  const { guest: lone, room: empty } = enter(lobby, { private: false });
+  seconds(lobby, 13);
+  expect(lone.alone).toBe(false);
+  seconds(lobby, 2);
+  expect(lone.alone).toBe(true);
+  expect(lone.match).toBeNull();
+  expect(lobby.rooms.has(empty.code)).toBe(false);
+  // The next one does not end up in the room that is gone.
+  const { guest: a, room } = enter(lobby, { private: false });
+  const { guest: b } = enter(lobby, { private: false });
+  expect(b.room?.code).toBe(room.code);
+  seconds(lobby, 15);
+  expect(a.match).not.toBeNull();
+  expect(b.match).not.toBeNull();
+  // A friend may still come to a room of one's own.
+  const { guest: host, room: own } = enter(lobby, { private: true });
+  own.handle(host.id, { t: "start" });
+  expect(host.match).not.toBeNull();
+  expect(host.alone).toBe(false);
+});
+
+test("the game stops before the free day of the whole account is used up", () => {
+  const noon = 20_000 * 86_400_000 + 43_200_000;
+  const midnight = 20_001 * 86_400_000;
+  const budget = new Budget({ day: 20_000, requests: 64_000, seconds: 0 });
+  expect(budget.stage(noon)).toBe("open");
+  for (let i = 0; i < 999; i++) budget.message(noon);
+  expect(budget.stage(noon)).toBe("open");
+  budget.connection(noon);
+  expect(budget.stage(noon)).toBe("last");
+  for (let i = 0; i < 15_000; i++) budget.message(noon);
+  expect(budget.stage(noon)).toBe("shut");
+  // At midnight UTC everything is there again, also for an object that has slept meanwhile.
+  expect(noneLeft(noon).again).toBe(midnight);
+  expect(new Budget(budget.state).stage(midnight - 1)).toBe("shut");
+  expect(new Budget(budget.state).stage(midnight)).toBe("open");
+  // Awake all day it would take 85 of 100 for itself.
+  budget.awake(midnight, 24 * 3600);
+  expect(budget.stage(midnight)).toBe("shut");
+});
+
+test("when nothing is left for today, matches are played to the end, but none begins", () => {
+  let left = true;
+  const lobby = new Lobby(ground, { ...OWN, sendsHome: true, shut: () => (left ? null : noneLeft(0)) });
+  const { guest: host, room } = enter(lobby, {});
+  room.handle(host.id, { t: "start" });
+  const { guest: waiting, room: later } = enter(lobby, {});
+  const { guest: quick } = enter(lobby, { private: false });
+  const { guest: quick2 } = enter(lobby, { private: false });
+  left = false;
+  const match = matchOf(room);
+  const at = match.tickNo;
+  seconds(lobby, 1);
+  expect(match.tickNo - at).toBe(TICK_HZ);
+  // Friends are told when it goes on.
+  later.handle(waiting.id, { t: "start" });
+  expect(waiting.error).toContain("no time left");
+  expect(waiting.again).toBe(86_400_000);
+  expect(lobby.find(ask({}))).toEqual(noneLeft(0));
+  expect(lobby.find(ask({ code: room.code }))).toEqual(noneLeft(0));
+  // Whoever only lost the line comes back to the match.
+  expect(lobby.find(ask({ code: room.code, key: "k" }))).toBe(room);
+  // Whoever just wants to play does so at home, also the two who had already met.
+  expect(lobby.find(ask({ private: false }))).toBe("alone");
+  seconds(lobby, 20);
+  expect([quick.alone, quick2.alone]).toEqual([true, true]);
+});
+
+test("whoever invites from quick play waits for their friends", () => {
+  const lobby = new Lobby(ground, { ...OWN, sendsHome: true });
+  const { guest, room } = enter(lobby, { private: false });
+  seconds(lobby, 5);
+  room.handle(guest.id, { t: "invite" });
+  seconds(lobby, 60);
+  expect(guest.alone).toBe(false);
+  expect([guest.room?.private, guest.room?.endsIn]).toEqual([true, null]);
+  // Nobody from quick play ends up among them, and the friend does.
+  expect(enter(lobby, { private: false }).room).not.toBe(room);
+  const { guest: friend } = enter(lobby, { code: room.code, private: false });
+  room.handle(guest.id, { t: "start" });
+  expect(friend.match).not.toBeNull();
+  // With somebody else there already, one of them cannot make the other one wait.
+  const two = enter(lobby, { private: false, mode: "duo" });
+  enter(lobby, { private: false, mode: "duo" });
+  two.room.handle(two.guest.id, { t: "invite" });
+  seconds(lobby, 15);
+  expect(two.guest.match).not.toBeNull();
+});
+
+test("a match that everybody has left does not keep others from starting one", () => {
+  const lobby = new Lobby(ground, { ...OWN, most: 1 });
+  const { guest, room } = enter(lobby, {});
+  room.handle(guest.id, { t: "start" });
+  expect(lobby.find(ask({}))).toEqual({ text: "The server is full. Try again in a few minutes." });
+  room.leave(guest.id, guest);
+  const { guest: next, room: other } = enter(lobby, {});
+  other.handle(next.id, { t: "start" });
+  expect(next.match).not.toBeNull();
+});
+
+test("the clock makes up for a short stall and forgets a long one", () => {
+  const lobby = new Lobby(ground);
+  const { guest, room } = enter(lobby, {});
+  room.handle(guest.id, { t: "start" });
+  const match = matchOf(room);
+  lobby.advance(1e6);
+  const from = match.tickNo;
+  lobby.advance(1e6 + 310);
+  expect(match.tickNo - from).toBe(9);
+  lobby.advance(1e6 + 60_000);
+  expect(match.tickNo - from).toBe(10);
+});
+
+test("a line is cut when it sends too much, and a page from before is told to load again", () => {
+  const lobby = new Lobby(ground);
+  const talk = (allowed = { aSecond: 45, atOnce: 60 }) => {
+    const guest = new Guest();
+    const closed: string[] = [];
+    const line: Line = { sendText: (t) => guest.sendText(t), sendBytes: (b) => guest.sendBytes(b), close: (_, why) => void closed.push(why) };
+    return { guest, closed, connection: new Connection(lobby, line, allowed) };
+  };
+  const old = talk();
+  old.connection.message(JSON.stringify({ ...ask({}), v: PROTOCOL - 1 }));
+  expect(old.guest.stale).toBe(true);
+  expect(old.guest.room).toBeNull();
+  // Right after a release it can also be the server that is older. To load the page again would not help then.
+  const early = talk();
+  early.connection.message(JSON.stringify({ ...ask({}), v: PROTOCOL + 1 }));
+  expect(early.guest.error).toContain("being updated");
+  const loud = talk();
+  loud.connection.message(JSON.stringify(ask({})));
+  expect(loud.guest.room).not.toBeNull();
+  for (let i = 0; i < 80; i++) loud.connection.message(JSON.stringify({ t: "sync", at: i }));
+  expect(loud.closed[0]).toBe("Too many messages");
+  // Neither of these ever comes from the page.
+  for (const [what, why] of [["[" + "{},".repeat(900) + "{}]", "Message too long"], ["{", "Not understood"], ['{"t":"dance"}', "Not understood"]]) {
+    const odd = talk();
+    odd.connection.message(what);
+    expect(odd.closed, what.slice(0, 20)).toEqual([why]);
+  }
+});
+
+test("a link leads to the same place, long after the room has been left", () => {
+  const lobby = new Lobby(ground);
+  const talk = (o: Partial<JoinMsg>) => {
+    const guest = new Guest();
+    const line: Line = { sendText: (t) => guest.sendText(t), sendBytes: (b) => guest.sendBytes(b), close: () => {} };
+    const connection = new Connection(lobby, line, { aSecond: 45, atOnce: 300 });
+    connection.message(JSON.stringify(ask(o)));
+    return { guest, connection };
+  };
+  const host = talk({ mode: "duo", name: "Host" });
+  const { code, key } = host.guest.room as RoomMsg;
+  // Off to another app to send the link: the phone drops the line.
+  host.connection.closed();
+  seconds(lobby, 60);
+  expect(lobby.rooms.size).toBe(0);
+  const friend = talk({ code, mode: "duo", private: false, name: "Friend" });
+  expect(friend.guest.room?.code).toBe(code);
+  expect(friend.guest.room?.private).toBe(true);
+  expect(friend.guest.notices).toEqual([`Nobody else is in room ${code} yet.`]);
+  const back = talk({ code, key, mode: "duo", name: "Host" });
+  seconds(lobby, 1);
+  expect(back.guest.notices).toEqual([]);
+  expect(friend.guest.room?.players.map((p) => [p.name, p.team])).toEqual([["Friend", 0], ["Host", 0]]);
+  // Somebody has to be able to start.
+  friend.connection.message(JSON.stringify({ t: "start" }));
+  expect(back.guest.match).not.toBeNull();
+});
+
+test("what breaks in one room ends that room and no other", () => {
+  const lobby = new Lobby(ground);
+  const a = enter(lobby, {});
+  const b = enter(lobby, {});
+  for (const { room, guest } of [a, b]) room.handle(guest.id, { t: "start" });
+  const broken = matchOf(a.room);
+  const fine = matchOf(b.room);
+  broken.tick = () => {
+    throw new Error("made to break by a test");
+  };
+  const report = console.error;
+  const reports: unknown[] = [];
+  console.error = (...what: unknown[]) => void reports.push(what);
+  seconds(lobby, 1);
+  console.error = report;
+  expect(reports.length).toBe(1);
+  expect(a.guest.error).toContain("Something broke");
+  expect(lobby.rooms.has(a.room.code)).toBe(false);
+  expect(fine.tickNo).toBe(TICK_HZ);
+});
+
 test("rooms that everybody left cost nothing, and many unwatched matches share one small budget", () => {
   const lobby = new Lobby(ground);
   const rooms = Array.from({ length: 8 }, () => enter(lobby, {}));
@@ -233,10 +440,12 @@ test("rooms that everybody left cost nothing, and many unwatched matches share o
   for (const { guest, room } of rooms) matchOf(room).strike(matchOf(room).fighters[guest.match?.you ?? -1], 9999, null, "fever", null, 0);
   seconds(lobby, 5.2);
   expect(rooms.every(({ room }) => room.skipping)).toBe(true);
-  const start = performance.now();
+  // Counted and not timed: see FAST in server/lobby.ts.
+  const played = () => rooms.reduce((all, { room }) => all + matchOf(room).tickNo, 0);
+  const before = played();
   for (let i = 0; i < 20; i++) lobby.tick();
-  // 16 ms at the most, plus the one tick that was still running.
-  expect((performance.now() - start) / 20).toBeLessThan(25);
+  expect(played() - before).toBeLessThanOrEqual(20 * 24);
+  expect(played() - before).toBeGreaterThan(20 * 12);
   for (const { guest, room } of rooms) room.leave(guest.id, guest);
   const at = rooms.map(({ room }) => matchOf(room).tickNo);
   seconds(lobby, 2);
@@ -330,7 +539,7 @@ test("a full server lets rooms gather, but starts no more matches than it can ru
   expect(all.filter(({ room }) => room.phase.name === "match").length).toBe(30);
   expect(late.room.phase.name).toBe("lobby");
   expect(late.guest.notices.length).toBe(1);
-  expect(typeof lobby.find(ask({ private: true }))).toBe("string");
+  expect(lobby.find(ask({ private: true }))).toEqual({ text: "The server is full. Try again in a few minutes." });
   // As soon as others are done it starts by itself.
   for (const { room } of all.slice(0, 29)) room.phase = { name: "closed" };
   seconds(lobby, 9);

@@ -422,8 +422,20 @@ Anything else is a bug and throws (`server/fighter.ts`).
   circle (`fever.ts`), the needle (`flight.ts`), aiming, rules, items, protocol.
 - `server/` is authoritative: 30 ticks a second, 15 snapshots a second, each client only gets what is within 190 units. A tick of a full match takes about 0.3 ms.
 - `client/` predicts its own germ with the same `stepBody`, draws others a few ticks in the past.
-- A room nobody is connected to stands still and closes after 20 s. Matches with only bots left share one small time budget per tick
-  (`server/lobby.ts`). `MAX_MATCHES` limits how many run at once.
+- A room nobody is connected to stands still and closes after 20 s. Of the matches that only bots still play, one a tick is played on by 24 ticks
+  (`server/lobby.ts`), so that the others stay smooth. How many run at once is limited.
+- The server runs in three places, and only what differs between them has a file of its own: with Bun (`server/index.ts`), on Cloudflare (`server/cloud.ts`), and in the page itself, in a
+  thread of its own (`server/page.ts`), for whoever plays alone. `lobby.ts`, `room.ts`, `connection.ts` and everything below know nothing of the place, and use neither files nor clocks.
+- On Cloudflare the clock stands still while code runs. So nothing there measures how long something takes; work is counted in ticks.
+- The page sends two inputs in one message, because on the free plan messages are what runs out first. Something pressed is sent at once, and the server plays everything up to it at once.
+  Otherwise it plays one input a tick, so that a germ moves evenly for the others even if the line delivers in bursts.
+- `server/budget.ts` counts what a day on Cloudflare has cost and closes the game before other projects of the account would suffer.
+- A room code is a place and does not wear out: whoever comes with a code finds the room, or it is opened again (`Lobby.find`). Whoever makes a room on a phone goes to another app to send the
+  link, and the phone drops the line meanwhile. It also brings everybody together again when the server has been restarted.
+- Whoever presses Invite in quick play waits for the friend: the countdown ends and the room is theirs.
+- Lines die without a word on phones. The page asks for a sign of life when somebody comes back to it, and says one itself every half minute; the server cuts a line on which it has heard
+  nothing for two and a half minutes.
+- What breaks in one room ends that room only (`Lobby.contain`), because on Cloudflare all rooms live in one process.
 - The page fetches the land and the models, shows the menu, and then fetches the film and the sounds.
 - `assets-src/land` writes `public/land` and, with Blender, `public/models/land.glb`; `assets-src/blender` writes the other models; `assets-src/audio`
   writes `public/audio`.

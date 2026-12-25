@@ -4,10 +4,13 @@ import { basename, join } from "node:path";
 const ROOT = join(import.meta.dir, "..");
 export const DIST = join(ROOT, "dist");
 
+/** What index.html names by its source, and the start of what that is called once it is built. */
+const PARTS = { "./main.ts": "main-", "./style.css": "style-", "./page.ts": "page-" } as const;
+
 /** Bundles the client into dist/, next to the models, sounds, fonts and icons from public/. */
 export async function buildClient(minify: boolean): Promise<void> {
   const out = await Bun.build({
-    entrypoints: [join(ROOT, "client/main.ts"), join(ROOT, "client/style.css")],
+    entrypoints: [join(ROOT, "client/main.ts"), join(ROOT, "client/style.css"), join(ROOT, "server/page.ts")],
     naming: "[name]-[hash].[ext]",
     minify,
     sourcemap: minify ? "none" : "linked",
@@ -21,10 +24,10 @@ export async function buildClient(minify: boolean): Promise<void> {
   for (const file of out.outputs) {
     const name = basename(file.path);
     await Bun.write(join(fresh, name), file);
-    if (name.startsWith("main-") && name.endsWith(".js")) html = html.replace("./main.ts", `/${name}`);
-    if (name.endsWith(".css")) html = html.replace("./style.css", `/${name}`);
+    if (name.endsWith(".map")) continue;
+    for (const [source, start] of Object.entries(PARTS)) if (name.startsWith(start)) html = html.replace(source, `/${name}`);
   }
-  if (html.includes("./main.ts") || html.includes("./style.css")) throw new Error("The bundle is missing its script or stylesheet");
+  for (const source of Object.keys(PARTS)) if (html.includes(source)) throw new Error(`The bundle has no ${source}`);
   await Bun.write(join(fresh, "index.html"), html);
   const old = `${fresh}-old`;
   const had = await rename(DIST, old).then(() => true, () => false);

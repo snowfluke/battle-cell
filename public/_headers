@@ -1,0 +1,7 @@
+# For Cloudflare. It compresses only the types it knows, and these files shrink to between a sixth and a half. Nobody reads the type of them.
+/land/land.bin
+  Content-Type: application/x-protobuf
+/models/*
+  Content-Type: application/x-protobuf
+/*
+  X-Content-Type-Options: nosniff

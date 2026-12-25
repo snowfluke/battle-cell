@@ -4,7 +4,8 @@ import { BODY_R } from "../shared/body.ts";
 import { OPEN, Space } from "../shared/land.ts";
 import { makeRng, type V3 } from "../shared/math.ts";
 import { FEVER, TICK_HZ } from "../shared/rules.ts";
-import { loadLand, type Ground } from "../server/land-file.ts";
+import type { Ground } from "../server/ground.ts";
+import { loadLand } from "../server/land-file.ts";
 
 // All files run at once, and on a busy machine even loading the land can take longer than the usual five seconds.
 setDefaultTimeout(40_000);

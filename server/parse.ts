@@ -28,12 +28,14 @@ export function parseClientMsg(raw: string): ClientMsg | null {
       const code = typeof m.code === "string" && ROOM_CODE.test(m.code.toUpperCase()) ? m.code.toUpperCase() : null;
       if (m.code !== null && code === null) return null;
       const key = typeof m.key === "string" && m.key.length <= 64 ? m.key : null;
-      return { t: "join", name: cleanName(m.name), germ: m.germ, tint: isTint(m.tint) ? m.tint : 0, code, mode: m.mode, private: m.private === true, key, touch: m.touch === true };
+      return { t: "join", v: typeof m.v === "number" ? m.v : 0, name: cleanName(m.name), germ: m.germ, tint: isTint(m.tint) ? m.tint : 0, code, mode: m.mode, private: m.private === true, key, touch: m.touch === true };
     }
     case "team":
       return typeof m.team === "number" && Number.isInteger(m.team) && m.team >= 0 && m.team < SLOTS ? { t: "team", team: m.team } : null;
     case "start":
       return { t: "start" };
+    case "invite":
+      return { t: "invite" };
     case "skip":
       return { t: "skip" };
     case "setup":

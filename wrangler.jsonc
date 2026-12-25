@@ -1,0 +1,17 @@
+/** The game on Cloudflare: server/cloud.ts. "bun run release" builds it, checks it and puts it online. */
+{
+  "$schema": "https://unpkg.com/wrangler/config-schema.json",
+  "name": "battle-cell",
+  "main": "server/cloud.ts",
+  "compatibility_date": "2026-12-21",
+  /** Files come from here without any of our own code, which is free and not limited. Only the path named here goes to server/cloud.ts, and counts. */
+  "assets": { "directory": "./dist", "binding": "ASSETS", "not_found_handling": "404-page", "run_worker_first": ["/ws"] },
+  "durable_objects": { "bindings": [{ "name": "ARENA", "class_name": "Arena" }] },
+  "exports": { "Arena": { "type": "durable-object", "storage": "sqlite" } },
+  /** workers.dev is off: internet providers in Indonesia block it. */
+  "routes": [{ "pattern": "battlecell.awala.my.id", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false,
+  /** Only what server/cloud.ts writes itself, not a line for every request. */
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } }
+}

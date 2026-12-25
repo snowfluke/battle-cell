@@ -1,14 +1,15 @@
 import * as THREE from "three";
-import { ROOM_CODE, type FighterInfo, type RoomMsg, type ServerMsg } from "../shared/protocol.ts";
+import { PROTOCOL, ROOM_CODE, type FighterInfo, type JoinMsg, type RoomMsg, type ServerMsg } from "../shared/protocol.ts";
 import { Land, Space } from "../shared/land.ts";
 import { Ways } from "../shared/ways.ts";
+import { Alone } from "./alone.ts";
 import { Sounds } from "./audio.ts";
 import { ChaseCamera } from "./camera.ts";
 import { Coach } from "./coach.ts";
 import { Game, type Stage } from "./game.ts";
 import { Controls } from "./input.ts";
 import { Opener } from "./intro/opener.ts";
-import { Net } from "./net.ts";
+import { Net, type Link } from "./net.ts";
 import { Fx } from "./render/fx.ts";
 import { GermsView } from "./render/germs-view.ts";
 import { ImmuneView } from "./render/immune-view.ts";
@@ -56,7 +57,7 @@ const controls = new Controls(canvas, byId("stick"), byId("knob"));
 let stage: Stage;
 let menuScene: MenuScene;
 let game: Game | null = null;
-let net: Net | null = null;
+let net: Link | null = null;
 let room: RoomMsg | null = null;
 let lastMe: number | null = null;
 /** Who played in the last match, for their colours on the podium. */
@@ -113,6 +114,19 @@ function toMenu(): void {
   menu.visible(true);
 }
 
+/** Plays on without a server, or without waiting for one any longer. `why`: said to the player, if it is not what they had asked for. */
+function playAlone(join: JoinMsg, why: string | null): void {
+  net?.close();
+  // There is no room behind the address that anybody could come to.
+  history.replaceState(null, "", location.pathname);
+  if (why) notice(why);
+  net = new Alone(join, { message: onMessage, snapshot: (s) => game?.onSnapshot(s), closed: given }, () => connect({ code: null, private: false }));
+}
+/** There is no way to go on. */
+function given(reason: string): void {
+  toMenu();
+  notice(reason);
+}
 function connect(o: { code: string | null; private: boolean }): void {
   sounds.unlock();
   net?.close();
@@ -121,18 +135,15 @@ function connect(o: { code: string | null; private: boolean }): void {
   if (coarse && document.fullscreenEnabled && !document.fullscreenElement) void root.requestFullscreen().catch(() => {});
   // On its way since the menu opened. This only matters when the line dropped it.
   stage.opener.load().catch((err: unknown) => console.error(err));
-  net = new Net(
-    { t: "join", name: settings.name, germ: settings.germ, tint: settings.tint, code: o.code, mode: settings.mode, private: o.private, key: null, touch: controls.touch },
-    {
-      message: (m) => onMessage(m),
-      snapshot: (s) => game?.onSnapshot(s),
-      lost: () => notice("Connection lost. Reconnecting"),
-      closed: (reason) => {
-        toMenu();
-        notice(reason);
-      },
-    },
-  );
+  const join: JoinMsg = { t: "join", v: PROTOCOL, name: settings.name, germ: settings.germ, tint: settings.tint, code: o.code, mode: settings.mode, private: o.private, key: null, touch: controls.touch };
+  const quick = o.code === null && !o.private;
+  net = new Net(join, {
+    message: (m) => (m.t === "alone" ? playAlone(join, null) : onMessage(m)),
+    snapshot: (s) => game?.onSnapshot(s),
+    lost: () => notice("Connection lost. Reconnecting"),
+    // Whoever only wanted to play can do that without a server as well. Whoever wanted to meet friends has to know why that is not possible.
+    closed: (reason) => (quick && room === null ? playAlone(join, `${reason} You play against bots.`) : given(reason)),
+  });
 }
 
 function onMessage(m: ServerMsg): void {
@@ -140,7 +151,7 @@ function onMessage(m: ServerMsg): void {
     case "room": {
       const first = room === null;
       room = m;
-      if (first) history.replaceState(null, "", `${location.pathname}?r=${m.code}`);
+      if (first && !(net instanceof Alone)) history.replaceState(null, "", `${location.pathname}?r=${m.code}`);
       menu.visible(false);
       if (m.phase === "lobby") {
         if (game) openMenuScene();
@@ -194,7 +205,12 @@ function onMessage(m: ServerMsg): void {
     case "notice":
       notice(m.text);
       return;
+    case "stale":
+      given("There is a new version of the game. Reload the page.");
+      return;
+    // Both are dealt with where the line is.
     case "error":
+    case "alone":
     case "sync":
       return;
   }
@@ -202,6 +218,7 @@ function onMessage(m: ServerMsg): void {
 
 async function invite(): Promise<void> {
   if (!room) return;
+  net?.send({ t: "invite" });
   const url = `${location.origin}${location.pathname}?r=${room.code}`;
   if (coarse && navigator.share) {
     // Rejects when the player closes the share sheet, which is not an error.
@@ -247,7 +264,7 @@ const lobby = new LobbyView({
 lobby.onSecond = (left) => {
   if (left > 0 && left <= 5) sounds.play("tick");
 };
-const results = new ResultsView({ leave: toMenu, again: () => net?.send({ t: "skip" }) });
+const results = new ResultsView({ leave: toMenu, again: () => (net instanceof Alone ? connect({ code: null, private: false }) : net?.send({ t: "skip" })) });
 controls.onMenu = openSettings;
 controls.onPing = () => game?.ping();
 controls.onAct = () => game?.act();

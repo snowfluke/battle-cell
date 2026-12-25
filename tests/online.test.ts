@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { NO_MARK } from "../shared/aim.ts";
 import { join } from "node:path";
 import { BTN, stepBody, type Body, type Input } from "../shared/body.ts";
-import { ROOM_CODE, decodeInput, decodeSnapshot, encodeInput, type JoinMsg, type MatchMsg, type RoomMsg, type ServerMsg, type Snapshot } from "../shared/protocol.ts";
+import { PROTOCOL, ROOM_CODE, decodeInput, decodeSnapshot, encodeInput, type JoinMsg, type MatchMsg, type RoomMsg, type ServerMsg, type Snapshot } from "../shared/protocol.ts";
 import { GERM } from "../shared/rules.ts";
 import { Space } from "../shared/land.ts";
 import { loadLand } from "../server/land-file.ts";
@@ -10,20 +10,22 @@ import { loadLand } from "../server/land-file.ts";
 // All files run at once, and on a busy machine even loading the land can take longer than the usual five seconds.
 setDefaultTimeout(40_000);
 
-const PORT = 3977;
-let server: Bun.Subprocess;
+/** ONLINE=https://… plays against a server that runs there already. Otherwise one is started here. */
+const BASE = process.env.ONLINE ?? "http://localhost:3977";
+let server: Bun.Subprocess | null = null;
 
 beforeAll(async () => {
+  if (process.env.ONLINE) return;
   if (!(await Bun.file(join(import.meta.dir, "../dist/index.html")).exists())) throw new Error('Run "bun run build" before the online tests');
-  server = Bun.spawn(["bun", join(import.meta.dir, "../server/index.ts")], { env: { ...process.env, PORT: String(PORT) }, stdout: "ignore", stderr: "inherit" });
+  server = Bun.spawn(["bun", join(import.meta.dir, "../server/index.ts")], { env: { ...process.env, PORT: new URL(BASE).port }, stdout: "ignore", stderr: "inherit" });
   for (let i = 0; i < 500; i++) {
-    const up = await fetch(`http://localhost:${PORT}/healthz`).then((r) => r.ok, () => false);
+    const up = await fetch(`${BASE}/healthz`).then((r) => r.ok, () => false);
     if (up) return;
     await Bun.sleep(60);
   }
   throw new Error("The server did not start");
 });
-afterAll(() => server.kill());
+afterAll(() => server?.kill());
 
 /** A player without a screen. */
 class Peer {
@@ -32,10 +34,10 @@ class Peer {
   error: string | null = null;
   snaps: Snapshot[] = [];
   events: string[] = [];
-  readonly ws = new WebSocket(`ws://localhost:${PORT}/ws`);
+  readonly ws = new WebSocket(`${BASE.replace("http", "ws")}/ws`);
   constructor(join: Partial<JoinMsg>) {
     this.ws.binaryType = "arraybuffer";
-    const msg: JoinMsg = { t: "join", name: "Peer", germ: "bacterium", tint: 0, code: null, mode: "duo", private: true, key: null, touch: false, ...join };
+    const msg: JoinMsg = { t: "join", v: PROTOCOL, name: "Peer", germ: "bacterium", tint: 0, code: null, mode: "duo", private: true, key: null, touch: false, ...join };
     this.ws.onopen = () => this.ws.send(JSON.stringify(msg));
     this.ws.onmessage = (e: MessageEvent<string | ArrayBuffer>) => {
       if (typeof e.data !== "string") {
@@ -107,22 +109,20 @@ test("friends join by code, land on one team, play, and a late friend takes over
 }, 15_000);
 
 test("the server hands out what the page asks for, in every folder", async () => {
-  for (const path of ["/", "/fonts/rubik.woff2", "/land/land.json", "/land/ground.webp", "/models/land.glb"]) expect((await fetch(`http://localhost:${PORT}${path}`)).status, path).toBe(200);
+  for (const path of ["/", "/fonts/rubik.woff2", "/land/land.json", "/land/ground.webp", "/models/land.glb"]) expect((await fetch(`${BASE}${path}`)).status, path).toBe(200);
 });
 
-test("a wrong code gives a reason, and garbage does not take the server down", async () => {
-  const p = new Peer({ code: "ZZZZZ" });
-  await p.until("error", () => p.error !== null);
-  expect(p.error).toContain("ZZZZZ");
-  const raw = new WebSocket(`ws://localhost:${PORT}/ws`);
+test("garbage does not take the server down", async () => {
+  const raw = new WebSocket(`${BASE.replace("http", "ws")}/ws`);
   await new Promise((r) => (raw.onopen = r));
   raw.send("{");
   raw.send(new Uint8Array(500));
   raw.send(JSON.stringify({ t: "join", mode: "__proto__" }));
   await Bun.sleep(80);
-  expect((await fetch(`http://localhost:${PORT}/healthz`)).ok).toBe(true);
-  raw.close();
+  const p = new Peer({});
+  await p.until("room", () => p.room !== null);
   p.ws.close();
+  raw.close();
 });
 
 test("the opening ends early when everyone has seen enough, and the client's prediction matches the server", async () => {

@@ -16,7 +16,7 @@ import type { ChaseCamera } from "./camera.ts";
 import { IMMUNE_WORD, type Coach, type Thing } from "./coach.ts";
 import type { Controls } from "./input.ts";
 import { OPENER_CUES, type Opener } from "./intro/opener.ts";
-import type { Net } from "./net.ts";
+import type { Link } from "./net.ts";
 import { Predictor } from "./predict.ts";
 import type { Fx } from "./render/fx.ts";
 import type { GermsView } from "./render/germs-view.ts";
@@ -126,6 +126,8 @@ export class Game {
   private readonly info: FighterInfo[];
   private readonly items = new Map<number, Item>();
   private seq = 0;
+  /** What was held down with the last input. */
+  private pressed = 0;
   private due = 0;
   private cells = 0;
   private kills: number;
@@ -169,7 +171,7 @@ export class Game {
   /** How far each cell nearby is infected, eased, for its glow. */
   private readonly glow = new Map<number, number>();
   /** `help` is read all the time, so a change in the settings counts at once. */
-  constructor(private readonly s: Stage, private readonly net: Net, private readonly m: MatchMsg, private readonly help: Readonly<Pick<Settings, "auto" | "turns">>) {
+  constructor(private readonly s: Stage, private readonly net: Link, private readonly m: MatchMsg, private readonly help: Readonly<Pick<Settings, "auto" | "turns">>) {
     s.space.burst.fill(0);
     for (const c of m.burst) s.space.burst[c] = 1;
     for (const i of m.items) this.items.set(i.id, i);
@@ -716,7 +718,9 @@ export class Game {
       const input: Input = { seq: ++this.seq, ...keys, seenTick: this.line.shown, target: this.marked?.mark ?? NO_MARK };
       // The server gets the rounded numbers, so the prediction has to use them too.
       const wire = encodeInput(input);
-      this.net.sendInput(wire);
+      // Nobody listens to the dead, and in the needle there is nothing to do but to jump. Every message counts.
+      if (alive || (riding && (input.buttons & BTN.leave) !== 0)) this.net.sendInput(wire, (input.buttons & ~this.pressed) !== 0);
+      this.pressed = input.buttons;
       if (alive) this.me.step(quantize(input));
     }
   }

@@ -12,8 +12,11 @@ export const ROOM_CODE = new RegExp(`^[A-Z]{${CODE_LENGTH}}$`);
 
 // ---------- Client to server ----------
 
+/** Goes up whenever a page from before no longer understands the server. */
+export const PROTOCOL = 1;
 export interface JoinMsg {
   t: "join";
+  v: number;
   name: string;
   germ: Germ;
   tint: number;
@@ -30,6 +33,8 @@ export type ClientMsg =
   | JoinMsg
   | { t: "team"; team: number }
   | { t: "start" }
+  /** The link has been handed out. */
+  | { t: "invite" }
   /** Has seen enough of the opening, or of the results. When everyone has, it ends early. */
   | { t: "skip" }
   | { t: "setup"; mode: Mode }
@@ -127,7 +132,12 @@ export type ServerMsg =
   | { t: "ev"; list: GameEvent[] }
   | { t: "results"; standings: Standing[] }
   | { t: "skipping" }
-  | { t: "error"; text: string }
+  /** The end of this line, worded for the player. `again`: when the server opens again, in milliseconds since 1970. */
+  | { t: "error"; text: string; again?: number }
+  /** The page is older than the server and has to be loaded again. */
+  | { t: "stale" }
+  /** Nobody else has come, or there is no place. The page plays this match by itself: see client/alone.ts. */
+  | { t: "alone" }
   /** Something to know. Nothing changes because of it. */
   | { t: "notice"; text: string }
   | { t: "sync"; at: number };
@@ -147,6 +157,20 @@ export function encodeInput(i: Input): ArrayBuffer {
   v.setUint32(12, i.seenTick);
   v.setUint16(16, i.target);
   return v.buffer;
+}
+/** Inputs that go into one message. On the free plan of Cloudflare every message counts, and the day has only so many. */
+export const INPUTS_AT_ONCE = 2;
+export function joinInputs(list: readonly ArrayBuffer[]): ArrayBuffer {
+  const all = new Uint8Array(list.length * INPUT_BYTES);
+  list.forEach((one, i) => all.set(new Uint8Array(one), i * INPUT_BYTES));
+  return all.buffer;
+}
+/** The inputs of one message, or none when the bytes are not that. */
+export function decodeInputs(buf: ArrayBuffer | ArrayBufferView): Input[] {
+  const n = buf.byteLength / INPUT_BYTES;
+  if (!Number.isInteger(n) || n > INPUTS_AT_ONCE) return [];
+  const bytes = buf instanceof ArrayBuffer ? new Uint8Array(buf) : new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+  return Array.from({ length: n }, (_, i) => decodeInput(bytes.subarray(i * INPUT_BYTES, (i + 1) * INPUT_BYTES))).filter((i) => i !== null);
 }
 /** Null when the bytes are not a well-formed input. */
 export function decodeInput(buf: ArrayBuffer | ArrayBufferView): Input | null {

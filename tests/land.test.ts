@@ -7,7 +7,8 @@ import { clamp, gap, makeRng, type Rng } from "../shared/math.ts";
 import { TAKE_REACH } from "../shared/items.ts";
 import { TICK_HZ } from "../shared/rules.ts";
 import { Route, WayIn } from "../shared/ways.ts";
-import { loadLand, type Ground } from "../server/land-file.ts";
+import type { Ground } from "../server/ground.ts";
+import { loadLand } from "../server/land-file.ts";
 
 // All files run at once, and on a busy machine even loading the land can take longer than the usual five seconds.
 setDefaultTimeout(40_000);

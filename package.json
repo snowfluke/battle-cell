@@ -9,6 +9,7 @@
     "start": "NODE_ENV=production PLAYLOG=plays.jsonl bun server/index.ts",
     "share": "bun scripts/share.ts",
     "check": "tsc --noEmit && bun scripts/build.ts && bun test --parallel",
+    "release": "bun run check && bunx wrangler@4.177.0 deploy",
     "fly": "bun scripts/fly.ts",
     "play": "bun scripts/play.ts",
     "sim": "bun scripts/sim.ts",

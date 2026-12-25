@@ -4,8 +4,9 @@ import { MODES, SLOTS, SNAP_EVERY, TICK_HZ, type Germ, type Mode } from "../shar
 import { gap, type V3 } from "../shared/math.ts";
 import type { Fighter } from "./fighter.ts";
 import { Match } from "./match.ts";
+import type { Hosting } from "./lobby.ts";
 import { PlayLog } from "./playlog.ts";
-import type { Ground } from "./land-file.ts";
+import type { Ground } from "./ground.ts";
 
 export interface Socket {
   sendText(text: string): void;
@@ -35,7 +36,8 @@ const LOBBY_SECONDS = 14;
 const RESULT_SECONDS = 12;
 /** How long a room waits before it asks again for a place among the running matches. */
 const RETRY_SECONDS = 8;
-const EMPTY_SECONDS = 20;
+/** A room stays this long after the last one has left: they may only have lost the signal. */
+export const EMPTY_SECONDS = 20;
 /** Someone who lost the line keeps their place this long, even when the room is full. */
 const AWAY_SECONDS = 20;
 /** A private room in which nobody starts a match closes after this. */
@@ -44,6 +46,7 @@ const IDLE_MINUTES = 20;
 const WATCH_SECONDS = 5;
 const JOIN_MATCH_SECONDS = 75;
 const PING_SECONDS = 0.6;
+const QUIET_SECONDS = 30;
 /** News of who is in the room goes out at most this often. */
 const ROOM_EVERY = 3;
 
@@ -70,11 +73,13 @@ export class Room {
 
   constructor(
     readonly code: string,
-    readonly isPrivate: boolean,
+    /** Only for those who have the link. */
+    public isPrivate: boolean,
     private mode: Mode,
     private readonly ground: Ground,
     /** Whether the server can take on one more match. */
     private readonly mayStart: () => boolean,
+    private readonly hosting: Hosting,
   ) {}
 
   get closed(): boolean {
@@ -227,6 +232,14 @@ export class Room {
       case "start":
         if (this.phase.name === "lobby" && id === this.hostId) this.startMatch();
         return;
+      case "invite":
+        // Whoever asks friends to come waits for them. If somebody else is there already, the match begins as it would, and friends come into it.
+        if (this.phase.name !== "lobby" || this.isPrivate || this.size > 1) return;
+        this.isPrivate = true;
+        this.phase.endTick = null;
+        this.gatheringSince = this.clock;
+        this.changed = true;
+        return;
       case "skip":
         c.skip = true;
         this.countSkips();
@@ -280,12 +293,13 @@ export class Room {
       }
       return;
     }
+    // Lines on which nothing is said for a minute and a half are cut on the way, and in a room where people wait nothing may be said for longer.
+    if (this.phase.name !== "match" && this.clock % (QUIET_SECONDS * TICK_HZ) === 0) this.changed = true;
     if (this.changed && this.clock % ROOM_EVERY === 0) this.sendRoom();
     switch (this.phase.name) {
       case "lobby":
         if (this.clock - this.gatheringSince > IDLE_MINUTES * 60 * TICK_HZ) {
-          this.broadcast({ t: "error", text: "The room closed because nobody started a match. Open a new one when everyone is there." });
-          this.phase = { name: "closed" };
+          this.end("The room closed because nobody started a match. Open the link again when everyone is there.");
           return;
         }
         if (this.phase.endTick !== null && this.clock >= this.phase.endTick) this.startMatch();
@@ -299,8 +313,21 @@ export class Room {
     }
   }
 
+  /** Sends everybody away, with the reason. */
+  end(text: string): void {
+    this.broadcast({ t: "error", text });
+    this.phase = { name: "closed" };
+  }
   private startMatch(): void {
     if (this.phase.name !== "lobby" || this.size === 0) return;
+    const people = this.people;
+    const home = this.hosting.sendsHome && !this.isPrivate;
+    const shut = this.hosting.shut();
+    if (shut || (home && people.length === 1)) {
+      this.broadcast(shut && !home ? { t: "error", ...shut } : { t: "alone" });
+      this.phase = { name: "closed" };
+      return;
+    }
     if (!this.mayStart()) {
       // Many rooms can gather while few play. Whoever comes too late waits here and need not press anything again.
       this.phase.endTick = this.clock + RETRY_SECONDS * TICK_HZ;
@@ -308,7 +335,6 @@ export class Room {
       this.changed = true;
       return;
     }
-    const people = this.people;
     const match = new Match(this.mode, people, Math.floor(Math.random() * 2 ** 31), this.ground);
     // Match keeps entrants in order, so the first fighters are the people.
     people.forEach((c, i) => {
@@ -317,7 +343,7 @@ export class Room {
       c.skip = false;
     });
     this.phase = { name: "match", match, nobodySince: null, skipping: false };
-    this.log = process.env.PLAYLOG ? new PlayLog() : null;
+    this.log = this.hosting.record && new PlayLog();
     this.sendRoom();
     for (const c of people) this.sendMatch(c, match, false);
   }
@@ -337,19 +363,20 @@ export class Room {
     phase.skipping = true;
     this.broadcast({ t: "skipping" });
   }
-  /** Plays on for this long at full speed. The lobby hands out the time, so that many such rooms do not slow down the others. */
-  fastForward(ms: number): void {
+  /** Plays on by so many ticks. The lobby hands them out, so that many such rooms do not slow down the others. */
+  fastForward(ticks: number): void {
     if (this.phase.name !== "match") return;
     const { match } = this.phase;
-    const until = performance.now() + ms;
-    while (!match.over && performance.now() < until) match.tick();
+    for (let i = 0; i < ticks && !match.over; i++) match.tick();
     match.drain();
     if (!match.over) return;
     this.sendState(match);
     this.finish(match);
   }
-  private record(): void {
-    if (process.env.PLAYLOG) this.log?.write(process.env.PLAYLOG);
+  /** Writes down what became of everybody, if that has not been done yet. */
+  record(): void {
+    const lines = this.log?.lines() ?? "";
+    if (lines !== "") this.hosting.record?.(lines);
     this.log = null;
   }
   private finish(match: Match): void {

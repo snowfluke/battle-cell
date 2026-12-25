@@ -51,7 +51,7 @@ around and shoots. `shared/act.ts` decides and steers; the game, the tests and t
 | Near a teammate's spore | Wake them | - |
 
 Which cell: near, and near to where the player looks, in a straight line. Where there is none (often in the lungs) the server sends a way,
-spot by spot. The cell glows and carries the key. A step through a wall goes on once it has begun, and only "back" stops it. On a longer way the
+spot by spot, through a vessel if need be: an air sac is walled in by them. The cell glows and carries the key. A step through a wall goes on once it has begun, and only "back" stops it. On a longer way the
 player's own sideways keys win for as long as they are held, and the button says "Stop".
 
 People press a button twice to be sure, and they press it just as its words change. So a second press stops nothing at first, and a press in the
@@ -87,7 +87,7 @@ loop. Organs are built by `assets-src/world/<organ>.ts` and dressed by `client/r
    With one organ left, all blood goes there. Waves of medicine run through the great vessels, each stronger than the last.
 5. **Last organ.** Its fever closes in on one spot. Last team alive wins. About four minutes in all.
 
-**Infecting.** Be inside a cell for 3 s. It bursts: health, progress to the next level (up to five: more damage, more health), two
+**Infecting.** Be inside a cell for 3 s, a little less with every level. It bursts: health, progress to the next level (up to five: more damage, more health), two
 items. A ring on the cell shows everyone outside that somebody is busy in it. With two sides in one cell nothing grows, and whoever is left
 gets it. Before, a cell was a trap door: who fled into one was healed when it burst, and who followed got hurt. The levels take 1, 3, 7, 13 and 21 cells: the first come fast, the last is for whoever keeps at it to the end. The screen says "Level"; players did not know what a strain is.
 
@@ -108,6 +108,20 @@ Bots hit people harder than each other (`BOT_HITS`), and that number alone sets 
 beginners (slow to react, half a circle a second, several degrees off, always holding "ahead"). They kill about four others a match, win four
 of five fights, and one in ten kills nobody. Similar ones under the rules before (1.7 times less damage, no button, no view that follows) killed
 1.6 and won 43% of their fights.
+
+**First-time players.** Eight AI players who had never seen the game played one match each in the real page: it stood still while they looked at a
+picture and decided what their hands do for the next second. They are no replacement for people, who have no time to think, but they press a button
+twice, get lost and get bored. Out of ten, 1 for very hard:
+
+| | Rules before | With the button | After what they said about it |
+|---|---|---|---|
+| Players | 2 | 2 | 4, two of them on a phone |
+| Get out of the blood | 2, 3 | 8, 9 | 9, 9, 10, 9 |
+| Infect a cell | 2, 9 | 9, 9 | 10, 10, 10, 10 |
+| Fight and kill | 2, 3 | 4, 5 | 7, 8, 6, 7 |
+| Kills | 0, 0 | 0, 0 | 3, 5, 2, 1 |
+
+What still bores them is the ride in the great vessels and the tenth cell.
 
 **Visitors.** In a body this size people hardly meet anybody by chance. Whoever has seen no enemy for 8 s gets a visitor (`VISIT`): a bot that
 comes close and waits for them to come out of their cell. One at a time.
@@ -160,7 +174,8 @@ Never more than one line of instruction on screen. No text that only decorates.
 Swim where you look. Desktop: WASD and mouse, F for the action button, left button attack, right button or E trait, Shift dash, Space and C up
 and down, M map, Z marks a spot for the team. The first key catches the mouse; the map lets it go again. Phone: left thumb swims, right thumb looks,
 four buttons (attack, action, trait, dash); dragging from the attack button also looks. In a vessel the view turns with the stream, while the germ
-does something by itself it turns there, and in a fight it goes with the target. Whoever looks around themselves is left alone, and Settings has a
+does something by itself it turns there, and in a fight it goes with the target. On a phone the germ's own attack fires by itself at what is marked
+(Settings); a found weapon never does, because nobody wants to lose its few charges without having pressed anything. Whoever looks around themselves is left alone, and Settings has a
 switch for all three, which starts off where the system asks for less motion.
 
 ## Life of a germ

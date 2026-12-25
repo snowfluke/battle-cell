@@ -8,7 +8,7 @@ export const ARM = { trunk: 13, tube: 8.5, tissue: 11, cell: 8 };
  * How far the lens may be outside a vessel or a cell. Their walls are only drawn from inside, so from there one looks into them as into a
  * cutaway. That beats squeezing the camera into the player's back.
  */
-const OUTSIDE = { tube: 2.4, cell: 7, /** Units of the arm that count even beyond the edge of the organ. The edge is cut open towards the lens then. */ tissue: 6.5 };
+const OUTSIDE = { tube: 2.4, cell: 7, /** Units of the arm that count even beyond the edge of the organ. The edge is cut open towards the lens then. */ tissue: 9 };
 
 /** Degrees from top to bottom. */
 export const FOV = { wide: 66, tall: 82 };
@@ -60,7 +60,7 @@ export class ChaseCamera {
       const y = at.y + dy * k;
       const z = at.z + dz * k;
       // Cells and vessels in the way dissolve. Only the edge of the organ stops the camera there, but never so near that one's own germ fills the picture.
-      if (where === TISSUE) return k * want < OUTSIDE.tissue || world.room(x, y, z) > 0.5;
+      if (where === TISSUE) return k * want < OUTSIDE.tissue * this.back || world.room(x, y, z) > 0.5;
       if (where === TUBE) return world.tube(x, y, z) < OUTSIDE.tube;
       return world.cellDistance(where, x, y, z) < OUTSIDE.cell;
     };

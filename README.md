@@ -66,7 +66,7 @@ or stay until it breaks into a vein and let the blood take you.
 |---|---|---|
 | Swim, look | WASD, mouse | left thumb, right thumb |
 | Do what the button says | F | orange button |
-| Attack | left button | big button, or by itself (Settings) |
+| Attack | left button | big button. Your own attack also fires by itself (Settings) |
 | Up, down | Space, C | look that way |
 | Trait, dash | E or right button, Shift | buttons |
 | Body map, pick an organ to go there | M, then 1 to 5 or a click | tap the small body |
